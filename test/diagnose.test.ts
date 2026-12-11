@@ -57,7 +57,7 @@ describe("taskbox about", () => {
     // Its status reply carried no list of ops: an older taskbox.
     here.agent.peers.ops.set("box", undefined);
     expect(await cli(fm, here, ["about", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't answer taskbox about. Update it: taskbox update, on box (or Check for updates in Taskbox's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't answer taskbox about. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
     // Not read yet: it's asked, and an older Mac's refusal of a message it doesn't know reads the same way.
     here.agent.peers.ops.delete("box");
     here.agent.send = async () => ({ ok: false, why: "box's answer: not a taskbox message for this Mac" });
@@ -85,7 +85,7 @@ describe("taskbox update MAC", () => {
     // A box older than taskbox update MAC.
     here.agent.peers.ops.set("box", ["about", "vm-list", "vm-stop"]);
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Check for updates in Taskbox's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
   }, 30_000);
 });
 

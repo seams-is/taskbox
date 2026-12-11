@@ -19,7 +19,8 @@ export const APP = {
   // The menu (MenuContent.swift).
   "app.menu.connecting": { kind: "progress", text: "Connecting to taskbox…", app: true },
   "app.menu.set-up": { kind: "label", text: "Set up…", app: true },
-  "app.menu.update": { kind: "label", text: "Check for updates", app: true },
+  // Sparkle's own check (UpdateChoice.swift): Sparkle shows what it finds, or that this is the newest version.
+  "app.menu.update": { kind: "label", text: "Check for Updates…", app: true },
   "app.menu.remove": { kind: "label", text: "Remove…", app: true },
   "app.menu.remove-ask": { kind: "label", text: "Remove taskbox from {mac}?", app: true },
   "app.menu.remove-confirm": { kind: "label", text: "Remove taskbox", app: true },
@@ -32,11 +33,8 @@ export const APP = {
   "app.menu.pause": { kind: "label", text: "Pause", app: true },
   "app.menu.pair-again": { kind: "label", text: "Pair again", app: true },
   "app.menu.open-setup": { kind: "label", text: "Open setup", app: true },
-  "app.menu.update-now": { kind: "label", text: "Check for updates", app: true },
   "app.menu.open-login-items": { kind: "label", text: "Open Login Items", app: true },
   "app.menu.show-log": { kind: "label", text: "Show the log", app: true },
-  "app.menu.looking": { kind: "progress", text: "Looking for a newer version of Taskbox…", app: true },
-  "app.menu.update-started": { kind: "progress", text: "Looking for a newer version of Taskbox. A newer one installs by itself, and taskbox restarts on it once no work runs. If macOS asks for an admin, Taskbox is where only an admin may replace it: an admin approves this once, then open the Taskbox pkg once more and later updates won't ask.", app: true },
 
   // The menu's settings: what this Mac offers. Titles shared with the CLI are setting.* and cli.ask-help.
   "app.settings.title": { kind: "label", text: "Settings: what this Mac offers", app: true },
@@ -49,6 +47,13 @@ export const APP = {
   "app.settings.private-help": {
     kind: "label",
     text: "only the Mac that sent a job sees its steps, log and outputs; every Mac still sees that it runs, its size and who sent it. Not a sandbox: you could still look at its files here",
+    app: true,
+  },
+  // Taskbox's own updates (UpdateChoice.swift): Sparkle's switch, on by default.
+  "app.settings.updates": { kind: "label", text: "Install updates automatically", app: true },
+  "app.settings.updates-help": {
+    kind: "label",
+    text: "a new version of Taskbox installs as soon as it's out, and taskbox restarts on it once no work runs. Off, Taskbox still checks every hour and shows you a new version: choose Install Update there",
     app: true,
   },
 
@@ -203,7 +208,7 @@ export const APP = {
   "app.github.org-help": { kind: "label", text: "The org whose jobs this Mac runs: the name in its github.com address. Your browser opens GitHub to make and install the App.", app: true },
   "app.fix.retry-download": { kind: "fix", text: "On {mac}, check the internet connection: taskbox downloads the image again with the next job.", app: true },
   "app.fix.stop-vm": { kind: "fix", text: "On {mac}, open Activity Monitor, find the tart process of the VM that won't stop, and quit it.", app: true },
-  "app.fix.update": { kind: "fix", text: "On {mac}, choose Check for updates in Taskbox's menu. Both Macs need the same version of taskbox to work together.", app: true },
+  "app.fix.update": { kind: "fix", text: "On {mac}, choose Check for Updates… in Taskbox's menu. Both Macs need the same version of taskbox to work together.", app: true },
   "app.fix.other": { kind: "bug", text: "On {mac}: {action}. If you can't tell how, it's {BUG}.", app: true },
 
   // A copy of the app outside Applications (App.swift Misplaced).

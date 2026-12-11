@@ -18,15 +18,15 @@ export interface AgentPart {
   updates?: { open: boolean; said?: UpdateSaid };
 }
 
-// What Taskbox said of its last update check (the update-said op): newer one found and installing, none newer,
-// or failed and why (Sparkle's own words).
-export type UpdateSaid = { at: number; state: "found" | "up-to-date" | "checked" | "failed"; version?: string; why?: string };
+// What Taskbox said of its last update check (the update-said op): newer one found and installing (or waiting for
+// the person: waits, with Install updates automatically off), none newer, or failed and why (Sparkle's own words).
+export type UpdateSaid = { at: number; state: "found" | "up-to-date" | "checked" | "failed"; version?: string; why?: string; waits?: boolean };
 export const UPDATE_STATES = ["found", "up-to-date", "checked", "failed"] as const;
 
 // The last check, in words, at time (how the caller writes a time).
 export function updateSaidText(u: UpdateSaid, time: string): string {
   if (u.state === "failed") return say("update.said-failed", { time, why: u.why || say("about.unread") });
-  if (u.state === "found") return say("update.said-found", { time, version: u.version || say("about.unread") });
+  if (u.state === "found") return say(u.waits ? "update.said-ready" : "update.said-found", { time, version: u.version || say("about.unread") });
   return say(u.state === "up-to-date" ? "update.said-newest" : "update.said-checked", { time });
 }
 

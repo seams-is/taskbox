@@ -16,6 +16,7 @@ import { say } from "../src/copy/copy.ts";
 import { tmp } from "./tmpclean.ts";
 import { cliFor } from "./cli-kit.ts";
 import { aboutLines } from "../src/shell/about.ts";
+import { buildSwift, run, source, SWIFTC } from "./swift-kit.ts";
 
 // A Taskbox.app holding version v, as far as plutil reads it.
 const setVersion = (a: string, v: string) =>
@@ -253,4 +254,94 @@ describe("setup's Tools step", () => {
     const bad = await ensureTart({ run: realRun, fetch, support: tmp("taskbox-support-"), pin: { ...pin, sha256: "0".repeat(64) } });
     expect(bad.ok ? "" : bad.why).toContain("isn't the one taskbox pins");
   }, 30_000);
+});
+
+describe("Install updates automatically, off", () => {
+  // Updates.swift says waits when Sparkle found an update it won't install by itself: about and the log say it
+  // waits for the person, and how to install it; a waits on any other state is ignored.
+  test("a found update waits for the person, and about says what to do", async () => {
+    const m = mac("mac-a", { clock: new FakeClock() });
+    await m.agent.start({ loop: false });
+    shellInstalled(m.agent);
+    m.agent.appOpen = 1;
+    const c = cliFor(m.agent);
+    const updates = async () => aboutLines(await m.agent.about()).find((x) => x.startsWith("  updates"));
+    expect(await c.io.call({ op: "update-said", state: "found", version: "4.0.0-rc.8", waits: true })).toMatchObject({ ok: true });
+    expect(await updates()).toMatch(/v4\.0\.0-rc\.8 is ready, and waits for you because Install updates automatically is off in Taskbox's settings: choose Install Update/);
+    expect(m.logs).toContainEqual(expect.stringMatching(/^update check: checked at \d\d:\d\d: v4\.0\.0-rc\.8 is ready, and waits for you/));
+    expect(await c.io.call({ op: "update-said", state: "found", version: "4.0.0-rc.8", waits: false })).toMatchObject({ ok: true });
+    expect(await updates()).toMatch(/v4\.0\.0-rc\.8 is installing/);
+    expect(await c.io.call({ op: "update-said", state: "up-to-date", waits: true })).toMatchObject({ ok: true });
+    expect(m.agent.updateSaid).not.toHaveProperty("waits");
+  });
+
+  test("Updates.swift says waits from Sparkle's own switch, and hands Sparkle's updater to the menu", () => {
+    const swift = readFileSync(join(import.meta.dir, "..", "app", "Sources", "Updates.swift"), "utf8");
+    expect(swift).toContain('"waits": !updater.automaticallyDownloadsUpdates');
+    expect(swift).toContain("UpdateChoice.shared.attach(SparkleControl(updater))");
+    expect(swift).toContain("observe(\\.canCheckForUpdates, options: [.initial, .new])");
+  });
+
+  // The menu's Check for Updates… and the Settings switch (UpdateChoice.swift), against a stand-in for Sparkle's
+  // SPUUpdater: nothing of Sparkle's, and no window, runs.
+  test.skipIf(!SWIFTC)("the switch is Sparkle's own setting, and the menu item checks only while Sparkle can", async () => {
+    const { bin } = await buildSwift({
+      dir: tmp("update-choice-swift-"),
+      name: "update-choice",
+      sources: [source("UpdateChoice.swift")],
+      main: `@MainActor final class Fake: UpdaterControl {
+  var stored: Bool        // what Sparkle keeps in the app's user defaults
+  var allows = true       // Info.plist's SUAllowsAutomaticUpdates
+  var checks = 0
+  init(_ on: Bool) { stored = on }
+  var automaticallyDownloadsUpdates: Bool {
+    get { allows && stored }
+    set { if allows { stored = newValue } }
+  }
+  func checkForUpdates() { checks += 1 }
+}
+func say(_ s: Any) { print(s) }
+let none = UpdateChoice()
+none.canCheckChanged(true)
+none.check()
+none.setAutoInstall(false)
+say("none \\(none.attached) \\(none.autoInstall)")
+let fake = Fake(true)
+let c = UpdateChoice()
+c.attach(fake)
+say("attached \\(c.attached) \\(c.autoInstall) \\(fake.stored)")
+c.check()
+say("before can \\(fake.checks)")
+c.canCheckChanged(true)
+c.check()
+say("can \\(fake.checks)")
+c.canCheckChanged(false)
+c.check()
+say("cannot \\(fake.checks)")
+c.setAutoInstall(false)
+say("off \\(c.autoInstall) \\(fake.stored)")
+c.setAutoInstall(true)
+say("on \\(c.autoInstall) \\(fake.stored)")
+let kept = UpdateChoice()
+kept.attach(Fake(false))
+say("kept \\(kept.autoInstall)")
+fake.allows = false
+c.setAutoInstall(true)
+say("disallowed \\(c.autoInstall)")
+`,
+    });
+    const r = await run([bin]);
+    expect(r.stderr).toBe("");
+    expect(r.stdout.trim().split("\n")).toEqual([
+      "none false false",
+      "attached true true true", // on by default: what Sparkle holds, read, not set, at launch
+      "before can 0", // dimmed until Sparkle says it can check
+      "can 1",
+      "cannot 1",
+      "off false false", // the person's choice goes to Sparkle, which keeps it
+      "on true true",
+      "kept false", // a choice made before is read back as Sparkle kept it
+      "disallowed false", // Sparkle's word wins when it won't take the switch
+    ]);
+  });
 });

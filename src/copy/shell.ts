@@ -45,6 +45,7 @@ export const SHELL = {
   "update.app-closed": { kind: "fix", text: "Taskbox isn't open on {mac}, so nothing there checks for updates: open Taskbox on {mac} (Screen Sharing works for a Mac you reach remotely), then try again" },
   // What Taskbox said of its last update check (about.ts updateSaidText), in taskbox about, status and the log.
   "update.said-found": { kind: "progress", text: "checked at {time}: v{version} is installing, and taskbox restarts on it once no work runs" },
+  "update.said-ready": { kind: "fix", text: "checked at {time}: v{version} is ready, and waits for you because Install updates automatically is off in Taskbox's settings: choose Install Update in Taskbox's update window, or Check for Updates… in Taskbox's menu to show it again" },
   "update.said-newest": { kind: "progress", text: "checked at {time}: this is the newest version" },
   "update.said-checked": { kind: "progress", text: "checked at {time}" },
   "update.said-failed": { kind: "fix", text: "the check at {time} failed: {why}. Taskbox tries again within the hour, and taskbox update checks now" },
@@ -563,7 +564,7 @@ export const SHELL = {
   // A paired Mac too old for a request, and taskbox restart (agent.ts).
   "older.version": { kind: "label", text: "taskbox {version}" },
   "older.unknown": { kind: "label", text: "an older taskbox" },
-  "older.cant": { kind: "fix", text: "{peer} runs {version}, which can't {does}. Update it: taskbox update, on {peer} (or Check for updates in Taskbox's menu there)." },
+  "older.cant": { kind: "fix", text: "{peer} runs {version}, which can't {does}. Update it: taskbox update, on {peer} (or Check for Updates… in Taskbox's menu there)." },
   "restart.by-hand": { kind: "fix", text: "taskbox on {mac} was started by hand, so it can't restart itself: quit it there, then open Taskbox to start it again" },
   "restart.job": { kind: "label", text: "{shape} {id}" },
   "restart.service": { kind: "label", text: "service {id}" },
