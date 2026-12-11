@@ -71,6 +71,27 @@ describe("the agent", () => {
     expect(exec.seen.filter((e) => e.do === "start-item" && e.id === "gone")).toHaveLength(1);
   });
 
+  test("a job that never fits doesn't flap or flood the log: each look at the host finds no room, and the job waits longer each time", async () => {
+    const clock = new FakeClock();
+    // The executor's own check, as host.ts and vm.ts make it: no room each time, whatever the engine counted.
+    const exec = new FakeExecutor(false);
+    let looks = 0;
+    exec.handle = async (e, ctx) => {
+      exec.ctx = ctx;
+      if (e.do === "start-item") looks++, ctx.report({ type: "item-no-room", id: e.id, why: "memory full: 2.0 GB free, 12.0 GB needed" });
+    };
+    const a = mac("box", { clock, exec });
+    await a.agent.start();
+    installed(a.agent);
+    a.agent.local(job("big", 8), undefined, { command: ["make"] });
+    await clock.advance(10 * 60_000);
+    // 10 min: tried at 0 s, then 15, 30, 60 and 120 s apart, never more than once a turn.
+    expect(looks).toBeLessThanOrEqual(8);
+    expect(a.logs.filter((l) => l.includes("no room yet"))).toHaveLength(1);
+    expect(a.agent.model.items.big!.state).toBe("waiting");
+    a.agent.stop();
+  });
+
   test("a reboot or a clean stop isn't a crash; three crashes in 6 h read Failing", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });

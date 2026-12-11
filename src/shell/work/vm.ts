@@ -288,9 +288,8 @@ export class VmExecutor implements Executor {
     if (bad) return this.failed(run, "prestart", bad);
     const no = await this.d.guard.room(run.vm, { kind: run.kind, memoryGB: it.memoryGB, vm: run.vm });
     if (no) {
-      ctx.log(say("job.no-room-yet", { id, why: no }));
       this.runs.delete(run.vm);
-      ctx.report({ type: "item-no-room", id });
+      ctx.report({ type: "item-no-room", id, why: no });
       return;
     }
     try {

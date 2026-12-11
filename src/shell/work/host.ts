@@ -97,9 +97,8 @@ export class HostExecutor implements Executor {
     if (it.wholeMac && o.command.length) return this.failed(run, say("whole.no-command-here", { id }));
     const no = await this.d.guard.room(id, { kind: "host", memoryGB: it.memoryGB });
     if (no) {
-      ctx.log(say("job.no-room-yet", { id, why: no }));
       this.runs.delete(id);
-      ctx.report({ type: "item-no-room", id });
+      ctx.report({ type: "item-no-room", id, why: no });
       return;
     }
     try {

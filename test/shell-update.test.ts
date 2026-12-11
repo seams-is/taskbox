@@ -103,23 +103,32 @@ describe("the restart onto an updated app", () => {
     await settle();
     noRoom();
     await settle();
+    // No room: held a moment (W15), then the engine starts it again; the app's check finds it starting, so not yet.
+    expect(a.agent.model.items.q!.state).toBe("waiting");
+    clock.t += 20_000;
+    await a.agent.turn();
+    await settle();
     expect(a.agent.model.items.q!.state).toBe("starting");
     expect(exec.seen.filter((e) => e.do === "start-item")).toHaveLength(1);
     setVersion(ap, "4.1.0");
     await r.turn();
     expect(r.restartDue()).toBe("4.1.0");
     expect(restarts).toBe(0);
-    // From the next turn the due restart holds new starts: the job goes back to waiting, saying why, and stays.
+    // From the next turn the due restart holds new starts: the job goes back to waiting and stays, past its
+    // no-room hold too. The restart is what it waits for first, so that is the reason it shows.
+    noRoom();
+    await settle();
     await a.agent.turn();
     await settle();
-    noRoom();
+    expect(a.agent.model.items.q!.state).toBe("waiting");
+    expect(a.agent.model.items.q!.noRoom).toBeDefined();
+    expect(waitingFor(a.agent.model, a.agent.model.items.q!, a.agent.now)).toBe(say("item.wait-restart"));
+    clock.t += 3 * 60_000;
+    await a.agent.turn();
     await settle();
     expect(a.agent.model.items.q!.state).toBe("waiting");
     expect(exec.seen).toEqual([]);
     expect(waitingFor(a.agent.model, a.agent.model.items.q!, a.agent.now)).toBe(say("item.wait-restart"));
-    await a.agent.turn();
-    await settle();
-    expect(a.agent.model.items.q!.state).toBe("waiting");
     await r.turn();
     expect(restarts).toBe(1);
     a.agent.stop();
@@ -128,6 +137,7 @@ describe("the restart onto an updated app", () => {
     await b.agent.start({ loop: false });
     await settle();
     expect(b.agent.model.items.q!.state).not.toBe("failed");
+    clock.t += 3 * 60_000;
     await b.agent.turn();
     await settle();
     expect(b.agent.model.items.q!.state).toBe("running");

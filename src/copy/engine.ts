@@ -86,6 +86,8 @@ export const ENGINE = {
   "item.wait-not-installed": { kind: "progress", text: "not installed" },
   "item.wait-paused": { kind: "progress", text: "paused" },
   "item.wait-restart": { kind: "progress", text: "taskbox restarts first, once what runs here ends" },
+  "item.wait-no-room": { kind: "progress", text: "no room yet: {why}" },
+  "item.no-room-yet": { kind: "progress", text: "{id}: no room yet: {why}" },
   "item.wait-failing": { kind: "progress", text: "taskbox is failing" },
   "item.wait-blocked": { kind: "progress", text: "blocked: {check}" },
   "item.wait-not-offered": { kind: "progress", text: "no longer offered" },

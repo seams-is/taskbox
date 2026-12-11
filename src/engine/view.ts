@@ -6,7 +6,7 @@ import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { say } from "../copy/copy.ts";
-import { canStart } from "./tables.ts";
+import { canStart, noRoomYet } from "./tables.ts";
 
 export interface Headline {
   word: Word;
@@ -20,7 +20,7 @@ export interface Headline {
 // What a waiting item waits for, worked out now: why it can't start, and for whole-Mac work, what holds the Mac.
 export function waitingFor(m: Model, it: Item, now: number): string | undefined {
   if (it.state !== "waiting") return it.reason;
-  const why = canStart(m, it, now);
+  const why = canStart(m, it, now) ?? noRoomYet(it, now);
   if (!why) return say("item.starting-next");
   if (!it.wholeMac) return why;
   const s = status(m, now, false);

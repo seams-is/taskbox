@@ -124,7 +124,6 @@ export const SHELL = {
   // Host jobs as it runs (work/host.ts), and VM jobs (work/vm.ts): why it didn't start, ended or was noted.
   "job.cant-start": { kind: "bug", text: "taskbox couldn't start it: {why}. This is {BUG}." },
   "job.not-host-here": { kind: "bug", text: "it isn't a host job this Mac holds. This is {BUG}." },
-  "job.no-room-yet": { kind: "progress", text: "{id}: no room yet: {why}" },
   "job.step-unpack": { kind: "label", text: "Unpack the code" },
   "job.didnt-start": { kind: "fix", text: "the command didn't start ({exit}): check the command is right, then run it again" },
   "job.outside-signal": { kind: "progress", text: "ended by a signal from outside taskbox ({exit})" },
