@@ -83,7 +83,7 @@ export class GithubHub implements RunnerHub {
 
   // Connected, with both runners here: only then is a warm VM worth starting.
   ready(): boolean {
-    return !!readGithub(this.d.support) && (["linux", "macos"] as const).every((k) => existsSync(this.tarball(k)));
+    return !!readGithub(this.d.support, this.d.sys.key) && (["linux", "macos"] as const).every((k) => existsSync(this.tarball(k)));
   }
 
   failing(): CheckId[] {
@@ -113,8 +113,9 @@ export class GithubHub implements RunnerHub {
   }
 
   private async installationToken(): Promise<{ token: string; org: string }> {
-    const got = readGithub(this.d.support);
+    const got = readGithub(this.d.support, this.d.sys.key);
     if (!got) throw this.fail(say("need.github"));
+    if ("why" in got) throw new Error(got.why);
     const { org, slug } = got.rec;
     if (this.token && this.token.until > this.d.sys.now()) return { token: this.token.value, org };
     const app = new AppClient(this.d.sys, { secret: () => {} }, got.rec.appId, got.pem);

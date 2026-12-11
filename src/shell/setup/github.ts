@@ -1,14 +1,17 @@
 // What GitHub jobs need: one GitHub App for this Mac, made from a manifest in the person's own browser and
-// installed by them on their org (github-app.ts, listen.ts). The App's key stays in the user's own taskbox
-// folder (0700, the key 0600); nothing of it is sent anywhere but GitHub. The agent reads it from GitHub each time it is judged: the App answers, installed once, on the
-// org, on selected repositories, with its own rights and no more.
+// installed by them on their org (github-app.ts, listen.ts). The App's record stays in the user's own taskbox
+// folder (0700, 0600), and its private key in the login keychain, readable without a prompt only by taskbox's own
+// background process (keychainKey); nothing of it is sent anywhere but GitHub. The agent reads the App from GitHub
+// each time it is judged: it answers, installed once, on the org, on selected repositories, with its own rights and no more.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Clock, realClock } from "../clock.ts";
 import { CONNECT_WAIT_MS, type Fact } from "../../engine/index.ts";
 import { say } from "../../copy/copy.ts";
-import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubSys, hookProblem, installationProblem, installationPage, installationsOf, installPage, publicProblem, runnerGroup } from "./github-app.ts";
+import { NAME } from "../dev.ts";
+import { keychainItem } from "../security.ts";
+import { AppClient, apiCall, appName, bodyOf, conversionProblem, type GithubKey, type GithubSys, hookProblem, installationProblem, installationPage, installationsOf, installPage, publicProblem, runnerGroup } from "./github-app.ts";
 import { type ListenEvent, serveOnce } from "./listen.ts";
 
 export const ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -19,29 +22,75 @@ export interface GithubRecord {
   slug: string;
 }
 
-export type { GithubSys };
-export const realGithubSys: GithubSys = { ...realClock, fetch: (url, init) => fetch(url, init) };
+// The App's key in the login keychain, as a generic password the background process made: macOS lets only code
+// signed as it is read it without asking, and nothing here asks (security.ts). Kept in memory once read.
+export function keychainKey(item = keychainItem(`${NAME}-github-app`, "private-key", say("github.key-label"))): GithubKey {
+  let known: { pem: string | undefined } | undefined;
+  return {
+    read: () => (known ??= { pem: item.read() }).pem,
+    write(pem) {
+      known = undefined;
+      item.write(pem);
+      known = { pem };
+    },
+    forget() {
+      known = undefined;
+      item.forget();
+      known = { pem: undefined };
+    },
+  };
+}
+
+export type { GithubKey, GithubSys };
+export const realGithubSys: GithubSys = { ...realClock, fetch: (url, init) => fetch(url, init), key: keychainKey() };
 const quiet = { secret: () => {} };
 
 export const githubDir = (support: string) => join(support, "github");
 
-export function readGithub(support: string): { rec: GithubRecord; pem: string } | undefined {
+// The App's record and key, or undefined when GitHub isn't connected here, or why the key couldn't be read now.
+// Up to rc.6 the key was a file beside the record (app.pem): it moves into the keychain the first time it is read,
+// and the file goes. If the keychain won't keep it, the file stays and is used, and the move is tried at the next read.
+export function readGithub(support: string, key: GithubKey): { rec: GithubRecord; pem: string } | { why: string } | undefined {
+  let rec: GithubRecord;
   try {
-    const rec = JSON.parse(readFileSync(join(githubDir(support), "app.json"), "utf8")) as GithubRecord;
-    const pem = readFileSync(join(githubDir(support), "app.pem"), "utf8");
-    return ORG.test(rec.org) && Number.isSafeInteger(rec.appId) && typeof rec.slug === "string" ? { rec, pem } : undefined;
+    rec = JSON.parse(readFileSync(join(githubDir(support), "app.json"), "utf8")) as GithubRecord;
   } catch {
     return undefined;
   }
+  if (!ORG.test(rec.org) || !Number.isSafeInteger(rec.appId) || typeof rec.slug !== "string") return undefined;
+  const file = join(githubDir(support), "app.pem");
+  let pem: string | undefined;
+  try {
+    pem = key.read();
+  } catch (e) {
+    return { why: say("github.key-unread", { why: (e as Error).message }) };
+  }
+  if (pem !== undefined) {
+    rmSync(file, { force: true });
+    return { rec, pem };
+  }
+  try {
+    pem = readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+  try {
+    key.write(pem);
+    rmSync(file, { force: true });
+  } catch {
+    // Kept as it was: the file, until the keychain takes it.
+  }
+  return { rec, pem };
 }
 
-function writeGithub(support: string, rec: GithubRecord, pem: string): void {
+// The record, then the key. A key the keychain won't keep throws, and the record isn't written: the App isn't kept.
+function writeGithub(support: string, key: GithubKey, rec: GithubRecord, pem: string): void {
+  key.write(pem);
   const dir = githubDir(support);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const [n, body, mode] of [["app.pem", pem, 0o600], ["app.json", `${JSON.stringify(rec)}\n`, 0o600]] as const) {
-    writeFileSync(join(dir, `${n}.new`), body, { mode });
-    renameSync(join(dir, `${n}.new`), join(dir, n));
-  }
+  rmSync(join(dir, "app.pem"), { force: true });
+  writeFileSync(join(dir, "app.json.new"), `${JSON.stringify(rec)}\n`, { mode: 0o600 });
+  renameSync(join(dir, "app.json.new"), join(dir, "app.json"));
 }
 
 // What GitHub's answer says about the App, read fresh each time: nothing of an earlier answer is kept. open is the
@@ -57,8 +106,9 @@ const passing = (status: number) => status === 429 || status >= 500;
 // when the person looks): the App answers, installed once on the org, on selected repositories that are there,
 // not suspended, with its own rights. No webhook tells taskbox of a change, so this read is how it notices.
 export async function proveGithub(sys: GithubSys, support: string): Promise<GithubRead> {
-  const got = readGithub(support);
+  const got = readGithub(support, sys.key);
   if (!got) return { state: "waiting-on-you", detail: say("need.github") };
+  if ("why" in got) return { state: "failed", detail: got.why, blip: true };
   const { org, slug } = got.rec;
   const offline: GithubRead = { state: "failed", detail: say("github.offline"), blip: true };
   const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: say("github.odd", { status, slug, what }), ...(passing(status) ? { blip: true as const } : {}) });
@@ -116,8 +166,8 @@ export function githubConnector(d: ConnectDeps): Connector {
     const tell = (f: Told) => void (live === me && report({ ...f, attempt } as ConnectFact));
     // Again for the org it is connected to: GitHub is read again and the page that fixes it opens; a new App only
     // when GitHub refuses this one.
-    const had = readGithub(d.support);
-    if (had && had.rec.org.toLowerCase() === org.toLowerCase()) {
+    const had = readGithub(d.support, d.sys.key);
+    if (had && "rec" in had && had.rec.org.toLowerCase() === org.toLowerCase()) {
       const p = await proveGithub(d.sys, d.support);
       if (!p.remake) {
         if (p.open) d.open(p.open);
@@ -143,7 +193,11 @@ export function githubConnector(d: ConnectDeps): Connector {
     if (why) return tell({ type: "connect-failed", reason: "refused", app: conv.slug, why });
     // A newer connect started meanwhile: this App isn't kept, and the newer one goes on.
     if (live !== me) return d.log?.(say("github.stale-connect", { slug: conv.slug }));
-    writeGithub(d.support, { org, appId: conv.id, slug: conv.slug }, conv.pem);
+    try {
+      writeGithub(d.support, d.sys.key, { org, appId: conv.id, slug: conv.slug }, conv.pem);
+    } catch (e) {
+      return tell({ type: "connect-failed", reason: "refused", app: conv.slug, why: say("github.key-not-kept", { why: (e as Error).message }) });
+    }
     d.open(installPage(conv.slug));
     tell({ type: "connect-made", slug: conv.slug });
   };

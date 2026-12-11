@@ -130,7 +130,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
     });
     const person = personKey();
     const shell = await startShell({
-      paths, clock: realClock, uid: userInfo().uid, key: testKey(), person: () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(realClock),
+      paths, clock: realClock, uid: userInfo().uid, caller: () => undefined, key: testKey(), person: () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(realClock),
       binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l),
     });
     const app = fakeApp(paths.socket, person, await host.name(), () => realClock.now());

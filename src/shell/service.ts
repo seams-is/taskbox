@@ -20,6 +20,7 @@ import type { DataDeps } from "./remove-data.ts";
 import { Tart } from "./work/tart.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
+import { type CallerCheck, callerCheck } from "./security.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
@@ -45,6 +46,11 @@ export const SHELL_VERSION = "4.0.0-rc.5";
 // quit: stops taskbox here (Agent.quit), after the answer is sent.
 // What the CLI follows of GitHub's connection: its state, its words and the org it is for. Never the connect's attempt.
 const githubOf = (g: NeedRec) => ({ state: g.state, ...(g.detail ? { detail: g.detail } : {}), ...(g.org ? { org: g.org } : {}) });
+
+// The requests only Taskbox.app sends: a person's yes (a proof, which only the app makes, after Touch ID or the
+// password), its answer to an ask from the command line, and how its update check went. The socket takes them only
+// from Taskbox.app, by code signature (socket.ts Gate); every other request, from any process of this user.
+export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said";
 
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
   const viewOf = () => {
@@ -358,6 +364,7 @@ export interface ShellParts {
   paths: Paths;
   clock: Clock;
   uid: number;
+  caller: CallerCheck; // who may send what only Taskbox.app sends (fromAppOnly): the app this runs inside (security.ts)
   key: DeviceKey;
   person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
   handover?(): Handover | undefined; // the key from before rc.6's handover, until it is done (handover.ts)
@@ -376,6 +383,7 @@ export interface ShellParts {
   restart?(): void; // taskbox restart: ends this process cleanly, and launchd starts it again
   connect?: Connector; // Connect GitHub in the person's browser (setup/github.ts)
   data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
+  githubKey?: { forget(): void }; // the GitHub App's key, which Remove deletes (setup/github.ts)
   made?(a: Agent): void; // the agent, before it starts: the restarter reads its model from it
   // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (taskbox quit).
   exit?(): void;
@@ -390,7 +398,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const notice = (t: string) => (made ? made.notice(t) : notify(t));
   const agent = new Agent({
     paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), host: p.host, transport: p.transport, executors: p.executors,
-    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, wait: (ms) => p.clock.sleep(ms), ...(p.data ? { data: p.data } : {}), ending: () => (made ? busyWith(made.model) : 0) }), notify, log: p.log,
+    lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, wait: (ms) => p.clock.sleep(ms), ...(p.data ? { data: p.data } : {}), ...(p.githubKey ? { githubKey: p.githubKey } : {}), ending: () => (made ? busyWith(made.model) : 0) }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
     ...(u ? { restartDue: () => u.restartDue() } : {}),
@@ -412,7 +420,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
       p.exit?.();
     });
   };
-  const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u, quit), p.log);
+  const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u, quit), p.log, { needs: fromAppOnly, check: p.caller });
   const peers = peerListener(agent, () => p.host.tailnetAddress(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), ...(p.allow ? { allow: p.allow } : {}), log: p.log });
   peers.sync();
   const unsync = p.clock.every(TURN_MS, () => {
@@ -528,9 +536,9 @@ export async function runAgent(exe: string): Promise<never> {
   const restarter = DEV || !app ? undefined : new Restarter({ run: realRun, app, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
-      paths, clock: realClock, uid, key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      paths, clock: realClock, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
-      unregister: () => unregisterViaApp({ run: realRun, app }, log), log,
+      unregister: () => unregisterViaApp({ run: realRun, app }, log), log, githubKey: realGithubSys.key,
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
       ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),
