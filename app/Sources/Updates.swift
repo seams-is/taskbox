@@ -44,6 +44,23 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     version.contains("-rc.") ? ["beta"] : []
   }
 
+  // How each check went goes to the background process, which logs it and shows it in taskbox about and status:
+  // a check that failed (the feed unreachable, an update that didn't verify) is never silent. Sparkle ends a check
+  // that found nothing newer with its no-update error (SUNoUpdateError, 1001): that is up to date.
+  func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+    Updates.say(["state": "found", "version": item.displayVersionString])
+  }
+
+  func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+    guard let e = error as NSError? else { return }
+    if e.domain == SUSparkleErrorDomain && e.code == 1001 { return Updates.say(["state": "up-to-date"]) }
+    Updates.say(["state": "failed", "why": e.localizedDescription])
+  }
+
+  private static func say(_ said: [String: Any]) {
+    Task { @MainActor in _ = await Agent.ask(said.merging(["op": "update-said"]) { a, _ in a }) }
+  }
+
   // A menu-bar app rarely quits, so a downloaded update is installed now, not at quit. Only the app relaunches.
   func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
     DispatchQueue.main.async { immediateInstallHandler() }
