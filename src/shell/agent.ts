@@ -391,7 +391,7 @@ export class Agent {
     const text = (v: unknown) => (typeof v === "string" && v ? { value: v.slice(0, 200) } : undefined);
     const version = text(req.version)?.value;
     const why = text(req.why)?.value.replace(/[.\s]+$/, ""); // Sparkle's sentence, ended by taskbox's
-    this.updateSaid = { at: this.now, state, ...(version ? { version } : {}), ...(why ? { why } : {}) };
+    this.updateSaid = { at: this.now, state, ...(version ? { version } : {}), ...(why ? { why } : {}), ...(state === "found" && req.waits === true ? { waits: true } : {}) };
     this.d.log(say("update.log", { said: updateSaidText(this.updateSaid, new Date(this.now).toISOString().slice(11, 16)) }));
     this.tellWatchers();
     return { ok: true };

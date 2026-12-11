@@ -38,7 +38,7 @@ export const CLI = {
   "cli.help.unpair": { kind: "label", text: "stop trusting a Mac (also one whose key changed)" },
   "cli.help.quit": { kind: "label", text: "stop taskbox on this Mac (the menu's Quit): running work here ends, after a confirmation (--yes skips it); it stays stopped until you open Taskbox, run taskbox start, or log in again" },
   "cli.help.start": { kind: "label", text: "start it again" },
-  "cli.help.update": { kind: "label", text: "check for a newer version of taskbox now and install it, here or on a paired Mac (Taskbox also checks every hour by itself)" },
+  "cli.help.update": { kind: "label", text: "check for a newer version of taskbox now and install it, here or on a paired Mac (Taskbox also checks every hour by itself). With Install updates automatically off in Taskbox's settings, Taskbox shows the new version to install instead" },
   "cli.help.connect": { kind: "label", text: "connect GitHub for GitHub jobs: asks for the org, then GitHub makes and installs this Mac's App in the browser; run again, it reads GitHub again and opens what needs fixing" },
   "cli.help.version": { kind: "label", text: "which taskbox this is (or taskbox --version)" },
   "cli.help.help": { kind: "label", text: "this list, or one command's usage" },

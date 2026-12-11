@@ -37,7 +37,7 @@ struct MenuContent: View {
       HStack {
         Button(Copy.appAddMac) { show("add") }
         if let s = feed.snapshot, s.install != "installed" { Button(Copy.appMenuSetUp) { show("setup") } }
-        if let s = feed.snapshot, s.install == "installed" { Button(Copy.appMenuUpdate) { update() } }
+        CheckForUpdates()
         Spacer()
         if let s = feed.snapshot, s.install == "installed" {
           Button(Copy.appMenuRemove) { askRemove() }
@@ -111,7 +111,7 @@ struct MenuContent: View {
         } else if setupSteps.contains(n.action) || (n.action == "Set up" && on == nil) {
           Button(Copy.appMenuOpenSetup) { show("setup") }
         } else if n.action == "Update" && on == nil {
-          Button(Copy.appMenuUpdateNow) { update() }
+          CheckForUpdates()
         } else if GithubConnect.actions.contains(n.action) && on == nil {
           GithubConnect(action: n.action, org: s.github?.org ?? "", act: act)
         } else if !n.action.isEmpty {
@@ -133,18 +133,6 @@ struct MenuContent: View {
   private func steps(_ text: String?) {
     note = text
     noteIsSteps = text != nil
-  }
-
-  // taskbox update: Sparkle checks now, and installs a newer release at once (Updates.swift). The background
-  // process restarts on it once no work runs.
-  private func update() {
-    note = Copy.appMenuLooking
-    noteIsSteps = true
-    Task { @MainActor in
-      let r = await Agent.ask(["op": "update"])
-      if !r.ok { note = r.why ?? Copy.appRefusedNoReason; noteIsSteps = false; return }
-      note = Copy.appMenuUpdateStarted
-    }
   }
 
   // taskbox about for one Mac, here or paired, in its own window (Diagnose.swift).
@@ -188,6 +176,35 @@ struct MenuContent: View {
 }
 
 let setupSteps: Set<String> = ["installer", "offers", "account", "checks", "tailscale", "agent", "pair"]
+
+// Check for Updates…: Sparkle's own check, which shows what it finds (UpdateChoice.swift). Dimmed while Sparkle
+// can't check (a check or download is running) and in a dev build, which has no updater.
+struct CheckForUpdates: View {
+  var choice = UpdateChoice.shared
+
+  var body: some View {
+    Button(Copy.appMenuUpdate) { choice.check() }.disabled(!choice.canCheck)
+  }
+}
+
+// Install updates automatically: Sparkle's switch, kept by Sparkle (UpdateChoice.swift). Not shown in a dev build.
+struct AutoInstallRow: View {
+  var choice = UpdateChoice.shared
+
+  var body: some View {
+    if choice.attached {
+      HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: 1) {
+          Text(Copy.appSettingsUpdates)
+          Text(Copy.appSettingsUpdatesHelp).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        Toggle(Copy.appSettingsUpdates, isOn: Binding(get: { choice.autoInstall }, set: { choice.setAutoInstall($0) }))
+          .labelsHidden().toggleStyle(.switch).controlSize(.small).fixedSize()
+      }
+    }
+  }
+}
 
 // What this Mac offers its paired Macs, as switches. Only this Mac changes its own (the engine refuses a peer).
 // Each row: the title with its help wrapping under it, the switch at the right edge. A refusal shows under its
@@ -250,6 +267,7 @@ struct SettingsSection: View {
           }
         }
       }
+      AutoInstallRow()
     }
   }
 

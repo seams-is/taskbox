@@ -1,6 +1,7 @@
 // Taskbox's updates, by Sparkle (sparkle-project.org): it reads the feed in Info.plist about hourly (a jittered 60 to 75 minutes), downloads a newer
 // release by itself and checks it (the EdDSA key the app pins, or the same Developer ID team), and this app installs it
-// at once and relaunches. The background process runs from inside the app: it restarts on the new version by
+// at once and relaunches. With Install updates automatically off (UpdateChoice.swift), Sparkle shows the update it
+// found instead, and installs it when the person says. The background process runs from inside the app: it restarts on the new version by
 // itself once no work runs, so an update never cuts a job. A candidate (an rc) takes candidates and releases; a
 // release, releases only. taskbox update (from the CLI or a paired Mac) asks for a check now.
 import AppKit
@@ -15,6 +16,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 
   private var controller: SPUStandardUpdaterController?
   private var token: Int32 = 0
+  private var watch: NSKeyValueObservation?
 
   func start() {
     // A dev build names no feed (app/build.sh), so it never updates itself to a release.
@@ -23,6 +25,15 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     // Each start, this Mac checks at its own interval, 60 to 75 minutes, so Macs that wake or start together don't
     // all ask GitHub at the same moment, and the checks don't keep step with when a Mac is in use.
     controller?.updater.updateCheckInterval = Updates.interval(Double.random(in: 0..<1))
+    // The menu's Check for Updates… and the Settings switch, on Sparkle's own properties (UpdateChoice.swift).
+    if let updater = controller?.updater {
+      UpdateChoice.shared.attach(SparkleControl(updater))
+      // Sparkle changes canCheckForUpdates on the main thread; KVO tells it here as it changes.
+      watch = updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { _, change in
+        let can = change.newValue ?? false
+        DispatchQueue.main.async { MainActor.assumeIsolated { UpdateChoice.shared.canCheckChanged(can) } }
+      }
+    }
     notify_register_dispatch(Updates.checkNowName, &token, .main) { _ in
       MainActor.assumeIsolated { Updates.shared.checkNow() }
     }
@@ -47,8 +58,9 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   // How each check went goes to the background process, which logs it and shows it in taskbox about and status:
   // a check that failed (the feed unreachable, an update that didn't verify) is never silent. Sparkle ends a check
   // that found nothing newer with its no-update error (SUNoUpdateError, 1001): that is up to date.
+  // waits: Install updates automatically is off, so the update waits for the person to install it.
   func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-    Updates.say(["state": "found", "version": item.displayVersionString])
+    Updates.say(["state": "found", "version": item.displayVersionString, "waits": !updater.automaticallyDownloadsUpdates])
   }
 
   func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
@@ -62,8 +74,23 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   }
 
   // A menu-bar app rarely quits, so a downloaded update is installed now, not at quit. Only the app relaunches.
+  // Sparkle asks this only of an update it downloaded by itself (Install updates automatically on).
   func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
     DispatchQueue.main.async { immediateInstallHandler() }
     return true
   }
+}
+
+// SPUUpdater as UpdateChoice uses it.
+@MainActor
+final class SparkleControl: UpdaterControl {
+  private let updater: SPUUpdater
+  init(_ updater: SPUUpdater) { self.updater = updater }
+
+  var automaticallyDownloadsUpdates: Bool {
+    get { updater.automaticallyDownloadsUpdates }
+    set { updater.automaticallyDownloadsUpdates = newValue }
+  }
+
+  func checkForUpdates() { updater.checkForUpdates() }
 }
