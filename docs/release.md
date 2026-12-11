@@ -2,6 +2,8 @@
 
 ## How a release is made
 
+Run every release script from a clone of seams-is/taskbox on an up-to-date `main` with nothing changed; the scripts check, and say what to run if not.
+
 1. Merge the release PR into `main`. `SHELL_VERSION` in `src/shell/service.ts` is the version (`4.0.0-rc.7` for a candidate, `4.0.0` for a release); the run refuses a tag that doesn't match it.
 2. In Terminal: `bun release/tag.ts VERSION`. Once every check on main's head has passed, it tags it `vVERSION` and follows the run: `.github/workflows/release.yml` builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples the app and the pkg, and leaves a draft release with the zip, the pkg and an unsigned `appcast.xml`.
 3. In Terminal, from an up-to-date clone: `bun release/publish.ts VERSION`. It checks the draft's app and pkg (`codesign`, `spctl`, `stapler`), lists the changes since the last release, and once you type the version signs the zip and the feed with the Sparkle key in your login Keychain (allow the prompt) publishes the draft, and puts the signed `appcast.xml` up on the release channel: `bun feed.ts publish taskbox` in a temp clone of [seams-is/releases](https://github.com/seams-is/releases) opens a PR there that merges itself once its CI has checked the signature, then deploys it to `https://releases.seams.is/taskbox/appcast.xml` (`SUFeedURL`). Your gh login needs write access to seams-is/releases, and its `keys.json` must pin the key `app/Info.plist` pins; `publish.ts` checks both before it signs anything. `pages.yml` also puts the feed on GitHub Pages, for Macs on a release from before the channel (below).

@@ -43,6 +43,18 @@ trap on_exit EXIT
 # try CMD ...: the command's own error shows live (it never holds a secret); a failure adds what to do.
 try() { "$@" || fail "the GitHub call didn't work (its message is above). Check you can administer $REPO (gh auth status, then gh repo view $REPO), then run this again: it sets the same values."; }
 
+# Only from an up-to-date main (release/clone.ts); release/setup.ts checked it already when it runs this.
+if [ "${TASKBOX_CLONE_CHECKED:-}" != 1 ]; then
+  CURRENT="checking this clone"
+  if command -v bun > /dev/null; then
+    BUN=bun
+  else
+    BUN="$("$(dirname "$0")/../scripts/fetch.sh" bun)/bun-darwin-aarch64/bun" || fail "bun, which checks the clone, couldn't be fetched (its message is above). Check the network, then run this again."
+  fi
+  ARGS=()
+  [ "$MODE" = check ] && ARGS=(--check)
+  "$BUN" "$(dirname "$0")/clone.ts" ${ARGS[@]+"${ARGS[@]}"} || { REPORTED=1; exit 1; }
+fi
 command -v jq > /dev/null || { CURRENT="looking for jq"; fail "jq isn't on this Mac's PATH (macOS has it at /usr/bin/jq from macOS 15). Update macOS, then run this again."; }
 step "checking gh is logged in"
 gh auth status > /dev/null || fail "gh isn't logged in, or its login has expired (its message is above). Run gh auth login, then this again."
