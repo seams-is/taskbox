@@ -9,8 +9,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundleVersion, feedProblem, feedSignedBy, fill, parseSignature, pinnedKey, REPO, signedBy } from "./appcast.ts";
-import { byHand, CHANNEL, channelKeyProblem, putFeed } from "./channel.ts";
+import { bundleVersion, feedProblem, feedSignedBy, fill, itemsOf, parseSignature, pinnedKey, REPO, signedBy } from "./appcast.ts";
+import { byHand, CHANNEL, channelFeed, channelKeyProblem, feedPRs, offers, putFeed } from "./channel.ts";
 import { RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
 import { guardClone } from "./clone.ts";
 
@@ -36,6 +36,7 @@ export interface Draft {
 }
 
 export class Stop extends Error {}
+class Published extends Stop {} // check() found the release published: publish() then sees its feed is up
 
 // One key goes on: Enter. Ctrl-C stops; so does any typed answer, or no Terminal to answer in (ask gives undefined).
 export async function confirm(ask: (q: string) => Promise<string | undefined>, action: string, stopped: string): Promise<void> {
@@ -51,6 +52,7 @@ const DITTO = "/usr/bin/ditto";
 const PLUTIL = "/usr/bin/plutil";
 const PKGUTIL = "/usr/sbin/pkgutil";
 
+const startOver = (v: string) => `To start over: bun release/cancel.ts ${v} deletes the draft and its tag, then bun release/tag.ts ${v}.`;
 const lastLine = (r: Run) => (r.stderr.trim() || r.stdout.trim()).split("\n").pop()?.slice(0, 200) || `exit ${r.code}`;
 
 async function ghOut(d: Deps, args: string[], what: string): Promise<string> {
@@ -59,9 +61,9 @@ async function ghOut(d: Deps, args: string[], what: string): Promise<string> {
   return r.stdout;
 }
 
-async function must(d: Deps, path: string, args: string[], what: string): Promise<string> {
+async function must(d: Deps, version: string, path: string, args: string[], what: string): Promise<string> {
   const r = await d.tool(path, args);
-  if (r.code !== 0) throw new Stop(`${what}: ${lastLine(r)}. Nothing was signed or published; delete the draft and re-run the release run.`);
+  if (r.code !== 0) throw new Stop(`${what}: ${lastLine(r)}. Nothing was signed or published. ${startOver(version)}`);
   return r.stdout.trim();
 }
 
@@ -82,9 +84,9 @@ export async function check(d: Deps, version: string): Promise<Draft> {
   const pkgName = `Taskbox-${tag}.pkg`;
   d.out(`reading the draft ${tag}`);
   const view = JSON.parse(await ghOut(d, ["release", "view", tag, "--json", "isDraft,assets"], `there's no release ${tag}`)) as { isDraft: boolean; assets: { name: string }[] };
-  if (!view.isDraft) throw new Stop(`${tag} is published already: there's nothing to publish`);
+  if (!view.isDraft) throw new Published(`${tag} is published already: there's nothing to publish`);
   const names = view.assets.map((a) => a.name);
-  for (const n of [zipName, pkgName, FEED_ASSET]) if (!names.includes(n)) throw new Stop(`${tag}'s draft has no ${n}: the release run didn't finish. Re-run it.`);
+  for (const n of [zipName, pkgName, FEED_ASSET]) if (!names.includes(n)) throw new Stop(`${tag}'s draft has no ${n}. Start it over: bun release/cancel.ts ${version} deletes the draft and its tag, then bun release/tag.ts ${version}.`);
   const dir = join(d.work, "draft");
   mkdirSync(dir, { recursive: true });
   d.out(`downloading ${zipName}, ${pkgName} and ${FEED_ASSET}`);
@@ -93,23 +95,23 @@ export async function check(d: Deps, version: string): Promise<Draft> {
 
   d.out("checking the app: Developer ID of taskbox's team, notarized, stapled, this version, pinning this key");
   const unpacked = join(d.work, "app");
-  await must(d, DITTO, ["-x", "-k", draft.zip, unpacked], "the zip couldn't be unpacked");
+  await must(d, version, DITTO, ["-x", "-k", draft.zip, unpacked], "the zip couldn't be unpacked");
   const app = join(unpacked, "Taskbox.app");
-  await must(d, CODESIGN, ["--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], "the app isn't signed by taskbox's Developer ID team");
-  await must(d, SPCTL, ["--assess", "--type", "execute", app], "Gatekeeper refuses the app");
-  await must(d, STAPLER, ["validate", app], "the app has no notarization ticket stapled");
+  await must(d, version, CODESIGN, ["--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], "the app isn't signed by taskbox's Developer ID team");
+  await must(d, version, SPCTL, ["--assess", "--type", "execute", app], "Gatekeeper refuses the app");
+  await must(d, version, STAPLER, ["validate", app], "the app has no notarization ticket stapled");
   const plist = join(app, "Contents", "Info.plist");
-  const read = (k: string) => must(d, PLUTIL, ["-extract", k, "raw", "-o", "-", plist], `the app's Info.plist has no ${k}`);
+  const read = (k: string) => must(d, version, PLUTIL, ["-extract", k, "raw", "-o", "-", plist], `the app's Info.plist has no ${k}`);
   const short = await read("CFBundleShortVersionString");
-  if (short !== version) throw new Stop(`the draft's app is ${short}, not ${version}. Delete the draft and re-run the release run.`);
+  if (short !== version) throw new Stop(`the draft's app is ${short}, not ${version}. ${startOver(version)}`);
   if ((await read("SUPublicEDKey")) !== key) throw new Stop("the draft's app pins another Sparkle key than this clone's app/Info.plist. Pull main; if it still differs, delete the draft.");
   if ((await read("SURequireSignedFeed")) !== "true" || (await read("SUSignedFeedFailureExpirationInterval")) !== "0") throw new Stop("the draft's app doesn't require a signed feed (SURequireSignedFeed, SUSignedFeedFailureExpirationInterval 0). This is a bug to report.");
 
   d.out("checking the pkg: Developer ID Installer of taskbox's team, notarized, stapled");
-  const sig = await must(d, PKGUTIL, ["--check-signature", draft.pkg], "the pkg isn't signed");
+  const sig = await must(d, version, PKGUTIL, ["--check-signature", draft.pkg], "the pkg isn't signed");
   if (!sig.includes(`Developer ID Installer:`) || !sig.includes(`(${TEAM})`)) throw new Stop(`the pkg isn't signed by taskbox's Developer ID Installer (${TEAM}). Delete the draft.`);
-  await must(d, SPCTL, ["--assess", "--type", "install", draft.pkg], "Gatekeeper refuses the pkg");
-  await must(d, STAPLER, ["validate", draft.pkg], "the pkg has no notarization ticket stapled");
+  await must(d, version, SPCTL, ["--assess", "--type", "install", draft.pkg], "Gatekeeper refuses the pkg");
+  await must(d, version, STAPLER, ["validate", draft.pkg], "the pkg has no notarization ticket stapled");
 
   await showChanges(d, tag);
   return draft;
@@ -147,6 +149,7 @@ async function showChanges(d: Deps, tag: string): Promise<void> {
 // The zip and the feed signed with the Sparkle key in the login Keychain, each checked against the key the app
 // pins, and the signed feed uploaded to the draft. Publishes nothing.
 export async function sign(d: Deps, draft: Draft): Promise<void> {
+  if (signedBefore(draft)) return d.out(`the draft's ${FEED_ASSET} is signed by the pinned key already (an earlier run stopped after uploading it): publishing it as it is`);
   d.out("signing the zip with the Sparkle key in your login Keychain (allow it if macOS asks)");
   const z = await d.signUpdate([draft.zip]);
   if (z.code !== 0) throw new Stop(`sign_update didn't sign the zip: ${lastLine(z)}. If you denied the Keychain prompt, run this again when ready.`);
@@ -157,10 +160,10 @@ export async function sign(d: Deps, draft: Draft): Promise<void> {
   try {
     xml = fill(readFileSync(draft.feed, "utf8"), draft.version, s);
   } catch (e) {
-    throw new Stop(`${(e as Error).message}. Delete the draft and re-run the release run.`);
+    throw new Stop(`${(e as Error).message}. ${startOver(draft.version)}`);
   }
   const problem = feedProblem(xml, draft.version);
-  if (problem) throw new Stop(`the draft's ${FEED_ASSET} isn't one to sign: ${problem}. Delete the draft and re-run the release run.`);
+  if (problem) throw new Stop(`the draft's ${FEED_ASSET} isn't one to sign: ${problem}. ${startOver(draft.version)}`);
   writeFileSync(draft.feed, xml);
   d.out(`signing ${FEED_ASSET} with the same key`);
   const f = await d.signUpdate([draft.feed]);
@@ -171,11 +174,62 @@ export async function sign(d: Deps, draft: Draft): Promise<void> {
   await ghOut(d, ["release", "upload", draft.tag, draft.feed, "--clobber"], `the signed ${FEED_ASSET} couldn't be uploaded`);
 }
 
+// Whether the draft's feed is one an earlier run signed and uploaded: signed by the pinned key, its item for this
+// version signing exactly this zip, and nothing in it a feed may not offer.
+function signedBefore(draft: Draft): boolean {
+  const feed = readFileSync(draft.feed);
+  if (!feedSignedBy(feed, draft.key)) return false;
+  const xml = feed.toString("utf8");
+  const item = itemsOf(xml).get(bundleVersion(draft.version)) ?? "";
+  const m = / length="([0-9]+)" type="application\/octet-stream" sparkle:edSignature="([A-Za-z0-9+/]{86}==)"\/>/.exec(item);
+  const zip = readFileSync(draft.zip);
+  return !!m && Number(m[1]) === zip.length && signedBy(zip, m[2]!, draft.key) && !feedProblem(xml, draft.version);
+}
+
+// A release an earlier run published, stopped before its feed was up (Ctrl-C, or the channel down): its signed feed,
+// from the release, put up on the channel, or its open feed PR set to merge again. Nothing when the channel has it.
+async function finishFeed(d: Deps, version: string): Promise<number> {
+  const tag = `v${version}`;
+  const served = await channelFeed(d);
+  if ("problem" in served) throw new Stop(`${tag} is published; ${served.problem}. Run this again.`);
+  if (offers(served.feed, version)) {
+    d.out(`${tag} is published, and ${CHANNEL} has its feed: there's nothing to do`);
+    return 0;
+  }
+  d.out(`${tag} is published, but ${CHANNEL} doesn't have its feed yet (an earlier run stopped before it was up)`);
+  const open = await feedPRs(d, version);
+  if ("problem" in open) throw new Stop(`${open.problem}. Run this again.`);
+  const dir = join(d.work, "published");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, FEED_ASSET);
+  if (!open.prs.length) {
+    await ghOut(d, ["release", "download", tag, "--dir", dir, "--pattern", FEED_ASSET], `${tag}'s ${FEED_ASSET} couldn't be downloaded`);
+    if (!feedSignedBy(readFileSync(file), d.edKey!) || feedProblem(readFileSync(file, "utf8"), version)) throw new Stop(`${tag} is published, but its ${FEED_ASSET} isn't a feed for ${version} signed by the pinned key, so it isn't put up. This is a bug to report; bun release/rollback.ts ${version} pulls ${tag}.`);
+  }
+  await confirm(d.ask, open.prs.length ? `set ${open.prs.map((p) => p.url).join(", ")} to merge itself again` : `put ${tag}'s signed feed up on ${CHANNEL}`, `stopped: ${tag} stays published with no feed`);
+  for (const p of open.prs) {
+    d.out(`setting ${p.url} to merge itself once its CI has checked the signature`);
+    await ghOut(d, ["pr", "merge", p.url, "--auto", "--squash"], `${p.url} couldn't be set to merge`);
+  }
+  if (open.prs.length) return 0;
+  d.out(`putting its feed up on ${CHANNEL}`);
+  const put = await putFeed(d, file);
+  if ("problem" in put) throw new Stop(`${CHANNEL} didn't take ${tag}'s feed: ${put.problem}. Run this again, or put it up by hand: ${byHand(tag, REPO)}`);
+  d.out(`releases.seams.is serves ${tag}'s feed once ${put.url} merges (its CI checks the signature, then deploys)`);
+  return 0;
+}
+
 export const publishFlags = (version: string) => ["--draft=false", `--prerelease=${version.includes("-rc.")}`];
 
 export async function publish(d: Deps, version: string): Promise<number> {
   try {
-    const draft = await check(d, version);
+    let draft: Draft;
+    try {
+      draft = await check(d, version);
+    } catch (e) {
+      if (e instanceof Published) return await finishFeed(d, version);
+      throw e;
+    }
     await confirm(d.ask, `sign ${draft.tag} with your Sparkle key and publish it`, "stopped: nothing was signed or published");
     await sign(d, draft);
     d.out(`publishing ${draft.tag}`);
@@ -183,7 +237,7 @@ export async function publish(d: Deps, version: string): Promise<number> {
     // Only now: the feed's zip is public once the release is.
     d.out(`putting its feed up on ${CHANNEL}`);
     const put = await putFeed(d, draft.feed);
-    if ("problem" in put) throw new Stop(`${draft.tag} is published, but ${CHANNEL} didn't take its feed: ${put.problem}. Put it up by hand: ${byHand(draft.tag, REPO)}`);
+    if ("problem" in put) throw new Stop(`${draft.tag} is published, but ${CHANNEL} didn't take its feed: ${put.problem}. Run this again to put it up, or by hand: ${byHand(draft.tag, REPO)}`);
     d.out(`published ${draft.tag}: releases.seams.is serves its feed once ${put.url} merges (its CI checks the signature, then deploys). Macs take it at their next check, within the hour`);
     return 0;
   } catch (e) {

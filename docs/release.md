@@ -20,6 +20,8 @@ The pkg is for a first install only: its one admin approval links `/usr/local/bi
 
 In Terminal, from a clone: `bun release/setup.ts` (`--check` only checks; [secrets.md](secrets.md) lists every key and secret). It checks gh, Apple's command line tools and bun at its pin; finds, restores or makes the Sparkle key in your login Keychain (with Sparkle at its pin) and backs it up to a file you keep offline; checks `app/Info.plist` pins that key (and opens the PR if not); checks your Developer ID Application and Installer identities and their expiry; then runs `release/setup-github.sh` to store the release secrets (kept when all are set; `--secrets` asks again). Run it again any time. Each step says what to do if it stops.
 
+To abandon a release before it's published, at any point: `bun release/cancel.ts VERSION` (`--dry-run` first) stops its run, deletes its draft and tag and closes any feed PR, so VERSION can be tagged again. Stopped with Ctrl-C, `tag.ts`, `publish.ts` and `cancel.ts` each finish the job when run again.
+
 ## Rolling back
 
 `bun release/rollback.ts VERSION` (`--dry-run` first). A draft is deleted with its tag. A published release goes back to a draft, the release channel (by a PR to seams-is/releases) serves the previous release's signed feed again, and a PR reverts what VERSION brought, as the next version: Sparkle never installs an older version, so Macs that took VERSION move on only when that is released.
