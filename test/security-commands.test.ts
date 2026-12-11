@@ -76,6 +76,7 @@ const FACTS: { [T in Fact["type"]]: Extract<Fact, { type: T }> } = {
   "pair-asked": { type: "pair-asked", peer: "mac-z", code: "123456", key: testKey().key },
   "peer-answered": { type: "peer-answered", peer: "mac-a", key: testKey().key, protocol: 1, status },
   "peer-removed": { type: "peer-removed", peer: "mac-a" },
+  "peer-told": { type: "peer-told", peer: "mac-a", id: "job-a1", text: "done" },
   "handover-due": { type: "handover-due", peer: "mac-a", lost: true },
   "handover-taken": { type: "handover-taken", peer: "mac-a" },
 };

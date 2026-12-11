@@ -3,8 +3,9 @@
 // a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
 import { say } from "../copy/copy.ts";
-import { blockedBy, failingNow, load, lowered, loweredText, needText, OFFER_NAMES, room, unmet } from "./computed.ts";
+import { blockedBy, failingNow, reasonText, load, lowered, loweredText, needText, OFFER_NAMES, room, unmet } from "./computed.ts";
 import type { Code } from "./engine.ts";
+import { cutOff } from "./observed.ts";
 import {
   ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, LOST_MS, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
@@ -1008,6 +1009,34 @@ const startPairing = (c: Ctx, e: { code: string; key: string; person?: string },
   if (!asked) delete c.m.peers[c.key]!.asked;
   c.out.push({ do: "show-code", peer: c.key, code: e.code, asked });
 };
+// Each job this Mac sent that a paired Mac's read shows ended, told once (the box's own tell is only a hint): a
+// Mac that was offline or asleep as its job ended learns of it from the first read after it's back. Those ended
+// before the first read since pairing (or since this Mac was updated) are taken as told: old news.
+// The box's own tell (P.told) says it at once, when it gets here; this is for when it didn't. The latest TOLD_KEPT
+// are kept: far more than a status's last day of jobs holds.
+const TOLD_KEPT = 1000;
+const told = (c: Ctx, p: Model["peers"][string]) => {
+  const me = c.m.self.name;
+  const ended = (p.read?.status.items ?? []).filter((i) => i.from === me && isFinal(i.state));
+  if (!p.told) return void (p.told = ended.map((i) => i.id).slice(-TOLD_KEPT));
+  const fresh = ended.filter((i) => !p.told!.includes(i.id));
+  for (const i of fresh) c.out.push({ do: "notify", text: say(i.reason ? "item.ended-there" : "item.ended-there-plain", { mac: p.name, id: i.id, state: i.state, reason: i.reason ? reasonText(i.reason, p.name, p.name) : "" }) });
+  if (fresh.length) p.told = [...p.told, ...fresh.map((i) => i.id)].slice(-TOLD_KEPT);
+};
+
+// Whether this Mac is cut off from the tailnet now (observed.ts cutOff), judged at each facts and each answer.
+// Back again, the time it was cut off is kept like a sleep: no paired Mac is counted lost for that silence.
+const judgeCut = (c: Ctx) => {
+  const f = c.m.facts;
+  const why = cutOff(c.m, c.now);
+  if (why) {
+    if (f.cut?.why !== why) c.m.facts = { ...f, cut: { since: f.cut?.since ?? c.now, why } };
+  } else if (f.cut) {
+    const { cut, ...rest } = f;
+    c.m.facts = { ...rest, cutOff: sleepsKept([...(f.cutOff ?? []), { at: c.now, ms: c.now - cut.since }], c.now) };
+  }
+};
+
 const unpaired = (c: Ctx) => {
   const p = c.m.peers[c.key];
   if (!p) return;
@@ -1021,6 +1050,7 @@ const unpaired = (c: Ctx) => {
   delete p.askedPerson;
   delete p.asked;
   delete p.read;
+  delete p.told;
 };
 const pairingRows: Row[] = [
   { id: "P1", dim: "pairing", on: ["pair"], from: ["not-paired"], to: "pairing", guard: (c) => local(c) ?? pairable(c), run: (c) => startPairing(c, E<"pair">(c), false) },
@@ -1071,7 +1101,21 @@ const pairingRows: Row[] = [
     id: "P.read", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "paired",
     run: (c) => {
       const e = E<"peer-answered">(c);
-      c.m.peers[c.key]!.read = { at: c.now, protocol: e.protocol, status: e.status };
+      const p = c.m.peers[c.key]!;
+      p.read = { at: c.now, protocol: e.protocol, status: e.status };
+      told(c, p);
+      judgeCut(c);
+    },
+  },
+  // Its tell: what this Mac sent there ended. Said at once, and only once: a read that shows it later says nothing.
+  {
+    id: "P.told", dim: "pairing", on: ["peer-told"], from: ["paired"], to: "paired",
+    run: (c) => {
+      const e = E<"peer-told">(c);
+      const p = c.m.peers[c.key]!;
+      if (p.told?.includes(e.id)) return;
+      c.out.push({ do: "notify", text: say("item.told-there", { mac: c.key, id: e.id, text: e.text }) });
+      p.told = [...(p.told ?? []), e.id].slice(-TOLD_KEPT);
     },
   },
   { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c), false) },
@@ -1199,6 +1243,7 @@ const boxRows: Row[] = [
     id: "B.facts", dim: "box", on: ["facts"], from: ["box"], to: "box",
     run: (c) => {
       c.m.facts = { ...c.m.facts, ...E<"facts">(c).facts };
+      judgeCut(c);
       sweep(c);
     },
   },

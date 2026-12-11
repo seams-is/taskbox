@@ -235,3 +235,24 @@ export function computedTransition(dim: "capacity" | "health", from: string, to:
   const t = dim === "capacity" ? CAPACITY_TRANSITIONS : HEALTH_TRANSITIONS;
   return t.find((r) => r.from === from && r.to === to)?.id;
 }
+
+// A final reason taskbox gave as a word, in a sentence with what to do: "interrupted" from mac (the Mac it ran on)
+// as "taskbox on mac restarted while it ran…". An exit status, a person's words or a reason taskbox doesn't know
+// stay as they are. on: the Mac's name as the CLI's last word, "" for this Mac.
+const REASONS = {
+  interrupted: "reason.interrupted",
+  "timed-out": "reason.timed-out",
+  prestart: "reason.prestart",
+  disk: "reason.disk",
+  memory: "reason.memory",
+  "lost: vm": "reason.lost-vm",
+  "lost: runner": "reason.lost-runner",
+  "lost: process": "reason.lost-process",
+  "lost: server": "reason.lost-server",
+  "lost: tunnel": "reason.lost-tunnel",
+} as const;
+export function reasonText(reason: string, mac: string, on = ""): string {
+  const [word, ...rest] = reason.split("; ");
+  const id = REASONS[word as keyof typeof REASONS];
+  return id ? [say(id, { mac, on: on ? ` ${on}` : "" }), ...rest].join("; ") : reason;
+}
