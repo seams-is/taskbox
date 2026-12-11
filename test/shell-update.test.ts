@@ -10,6 +10,9 @@ import { realRun } from "../src/shell/run.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { CHECK_NOW, checkNow, dropOldUpdater, NOTIFYUTIL, Restarter } from "../src/shell/update/restart.ts";
 import { ACCOUNT, BOX, installed } from "./engine-kit.ts";
+import { FakeClock, FakeExecutor, installed as shellInstalled, mac, settle } from "./shell-kit.ts";
+import { waitingFor } from "../src/engine/index.ts";
+import { say } from "../src/copy/copy.ts";
 import { tmp } from "./tmpclean.ts";
 
 // A Taskbox.app holding version v, as far as plutil reads it.
@@ -78,6 +81,56 @@ describe("the restart onto an updated app", () => {
     w.b.m.install.setup.tailscale = { state: "done" };
     await w.r.turn();
     expect(w.restarts()).toBe(1);
+  });
+
+  test("queued work that never gets room doesn't hold the restart: nothing new starts meanwhile, and it is still queued after", async () => {
+    const clock = new FakeClock();
+    // Its own room check says no each time, as a host job's does when memory runs short: the start goes back to
+    // waiting, and the engine, which counts room its own way, starts it again at once. So it reads as starting.
+    const exec = new FakeExecutor(false);
+    const noRoom = () => {
+      for (const e of exec.seen.splice(0)) if (e.do === "start-item") exec.ctx!.report({ type: "item-no-room", id: e.id });
+    };
+    let r: Restarter | undefined;
+    let restarts = 0;
+    const a = mac(BOX, { clock, exec, restartDue: () => r?.restartDue() });
+    await a.agent.start({ loop: false });
+    shellInstalled(a.agent);
+    const ap = app("4.0.0");
+    r = new Restarter({ run: realRun, app: ap, version: "4.0.0", model: () => a.agent.model, log: () => {}, restart: () => void restarts++ });
+    await r.init();
+    expect(a.agent.local({ type: "submit", item: { id: "q", kind: "host", shape: "job", memoryGB: 4 } }, undefined, { command: ["true"] }).ok).toBe(true);
+    await settle();
+    noRoom();
+    await settle();
+    expect(a.agent.model.items.q!.state).toBe("starting");
+    expect(exec.seen.filter((e) => e.do === "start-item")).toHaveLength(1);
+    setVersion(ap, "4.1.0");
+    await r.turn();
+    expect(r.restartDue()).toBe("4.1.0");
+    expect(restarts).toBe(0);
+    // From the next turn the due restart holds new starts: the job goes back to waiting, saying why, and stays.
+    await a.agent.turn();
+    await settle();
+    noRoom();
+    await settle();
+    expect(a.agent.model.items.q!.state).toBe("waiting");
+    expect(exec.seen).toEqual([]);
+    expect(waitingFor(a.agent.model, a.agent.model.items.q!, a.agent.now)).toBe(say("item.wait-restart"));
+    await a.agent.turn();
+    await settle();
+    expect(a.agent.model.items.q!.state).toBe("waiting");
+    await r.turn();
+    expect(restarts).toBe(1);
+    a.agent.stop();
+    // The agent on the new version finds the job still queued in state.json, and it starts once there is room.
+    const b = mac(BOX, { clock, dir: a.dir, key: a.key, host: a.host, exec: new FakeExecutor() });
+    await b.agent.start({ loop: false });
+    await settle();
+    expect(b.agent.model.items.q!.state).not.toBe("failed");
+    await b.agent.turn();
+    await settle();
+    expect(b.agent.model.items.q!.state).toBe("running");
   });
 });
 

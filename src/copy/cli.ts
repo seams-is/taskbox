@@ -54,7 +54,7 @@ export const CLI = {
   "cli.ask-help": { kind: "label", text: "a person here approves host and whole-Mac work from other Macs; without it, pairing is the consent", app: true },
   "cli.person-under": { kind: "label", text: "under {mac}" },
   "cli.person-only": { kind: "fix", text: "The CLI can't {verb}: it needs a person. Open Taskbox's menu in the menu bar and choose {action}{under}, in \"Needs you\", then use Touch ID or the Mac's password." },
-  "cli.skew-restarting": { kind: "progress", text: "taskbox's background process is {was}: it restarts on {mine} when the running work ends.", app: true },
+  "cli.skew-restarting": { kind: "progress", text: "taskbox's background process is {was}: it restarts on {mine} once no job or service is running. Queued work stays queued and starts after.", app: true },
   "cli.skew-restart-later": { kind: "fix", text: "taskbox's background process is {was}, but {who} is {mine}. Taskbox restarts it on {mine} once no work runs: open Taskbox if it isn't open." },
   "cli.skew-still": { kind: "label", text: "still {version}", app: true },
   "cli.skew-older": { kind: "label", text: "an older version", app: true },
