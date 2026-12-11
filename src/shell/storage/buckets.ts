@@ -5,7 +5,7 @@
 import type { BucketSpec, Model, StorageStatus } from "../../engine/index.ts";
 import type { Answer, CommandBody } from "../agent.ts";
 import type { Proof } from "../person.ts";
-import { type KeyStore, newBucketId, newKey } from "./keys.ts";
+import { BUCKET_NAME, type KeyStore, newBucketId, newKey } from "./keys.ts";
 import { type Book, memoryBook, type OwnRec } from "./book.ts";
 import { access, type Minted, STORE_PORT, type StoreServer } from "./server.ts";
 import { say } from "../../copy/copy.ts";
@@ -68,6 +68,7 @@ export class Buckets {
   // taskbox bucket mb: a new id, and the key kept here first, so a bucket never exists that nobody can read; this
   // Mac's record of who may hold the key is written with it.
   async make(host: string, asked: Omit<BucketSpec, "id"> & { id?: string }): Promise<Answer> {
+    if (!BUCKET_NAME.test(asked.name) || asked.name.includes("--")) return { ok: false, why: say("bucket.bad-name", { name: String(asked.name) }) };
     const spec: BucketSpec = { ...asked, id: newBucketId() };
     const key = newKey();
     const was = this.book.own(host, spec.name);

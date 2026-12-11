@@ -145,7 +145,7 @@ function walk(seed: number, steps: number, fired: Set<string>, storage = false):
     () => ({ type: "storage-close", by: by(), keep: r() < 0.5, ...(r() < 0.5 ? { now: true } : { days: pick([1, 7]) }) }),
     () => ({ type: pick(["storage-cancel", "storage-delete"] as const), by: by() }),
     () => ({ type: "storage-closed" }),
-    () => ({ type: "bucket-create", by: by(), bucket: { name: pick(["art", "logs", "x"]), level: pick(["paired", "private"] as const), historyDays: pick([0, 7]), ...(r() < 0.3 ? { expireDays: 30 } : {}) } }),
+    () => ({ type: "bucket-create", by: by(), bucket: { name: pick(["art", "logs", "x"]), id: pick(["a", "b"]).repeat(32), level: pick(["paired", "private"] as const), historyDays: pick([0, 7]), ...(r() < 0.3 ? { expireDays: 30 } : {}) } }),
     // Changed or removed mostly by the bucket's owner, as a person there, so it goes through.
     () => {
       const b = Object.values(m.storage.buckets);

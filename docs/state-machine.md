@@ -279,15 +279,15 @@ stateDiagram-v2
 stateDiagram-v2
   state "off-kept" as off_kept
   state "winding-down" as winding_down
+  closing --> off: ST6
+  closing --> off_kept: ST6
   off --> on: ST1
+  off_kept --> off: ST7, ST8
   off_kept --> on: ST1
-  on --> winding_down: ST2, ST3
   on --> closing: ST3
+  on --> winding_down: ST2, ST3
   winding_down --> closing: ST3, ST5
   winding_down --> on: ST4
-  closing --> off_kept: ST6
-  closing --> off: ST6
-  off_kept --> off: ST7, ST8
 ```
 
 | Row | On | From | To |

@@ -1653,7 +1653,7 @@ describe("Storage and buckets", () => {
     const on = { ...ALL_OFFERS, storage: true };
     b.no({ type: "storage-cancel", by: b.me() }, /nothing to close/); // ST.x
     b.ok({ type: "set-offers", by: b.me(), offers: on }); // ST1
-    const spec = { name: "art", level: "paired" as const, historyDays: 7 };
+    const spec = { name: "art", id: "a".repeat(32), level: "paired" as const, historyDays: 7 };
     b.ok({ type: "bucket-create", by: b.from(), bucket: spec }); // BK1
     b.no({ type: "bucket-create", by: b.from(), bucket: spec }, /already holds/); // BK1.x
     b.ok({ type: "bucket-set", by: b.from(), bucket: { ...spec, historyDays: 3 } }); // BK2

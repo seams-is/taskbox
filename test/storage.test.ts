@@ -1,22 +1,33 @@
-// Storage (docs/storage.md): the engine's storage and bucket rows and their invariants; the pruner's plan; SigV4;
-// the policies the store sets; the rclone settings; job orders that mount a bucket; the CLI's bucket paths; and a
-// Mac's side of buckets with fakes. Nothing here runs versitygw or rclone: test/storage-real.test.ts does, in a VM.
-import { describe, expect, test } from "bun:test";
-import { createDecipheriv } from "node:crypto";
-import { type BucketSpec, DAY_MS, INVARIANTS, migrate, stored, view } from "../src/engine/index.ts";
+// Storage (docs/storage.md): the engine's storage and bucket rows and their invariants, and what needs the person;
+// the pruner's plan; SigV4 and object names; the policies the store sets; the store's life, socket, keys and log
+// with a stand-in versitygw; the rclone settings; job orders that mount a bucket and who may mount one; the CLI's
+// bucket paths; a Mac's side of buckets with fakes; the tools' check. Nothing here runs versitygw or rclone:
+// test/storage-real.test.ts does, in a VM.
+import { afterAll, describe, expect, test } from "bun:test";
+import { createDecipheriv, createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type BucketSpec, DAY_MS, INVARIANTS, migrate, type StatusAnswer, type StorageStatus, stored, view } from "../src/engine/index.ts";
 import { prunePlan, TEMP_MULTIPART } from "../src/shell/storage/prune.ts";
-import { sign } from "../src/shell/storage/s3.ts";
-import { access, policyOf, type Minted } from "../src/shell/storage/server.ts";
+import { objectPath, sign } from "../src/shell/storage/s3.ts";
+import { access, ACCESS_LOG_MAX, isOurs, KEYS_PER_MAC, type Minted, policyOf, READ, StoreServer, WRITE } from "../src/shell/storage/server.ts";
 import { cryptOverFolder, cryptOverS3, cryptSecrets, mountArgv, obscure } from "../src/shell/storage/rclone.ts";
 import { Buckets, holdsKey } from "../src/shell/storage/buckets.ts";
-import { memoryKeys } from "../src/shell/storage/keys.ts";
+import { memoryBook } from "../src/shell/storage/book.ts";
+import { account, keychainKeys, memoryKeys } from "../src/shell/storage/keys.ts";
+import { ensureTool, toolIntact, toolPath } from "../src/shell/storage/tools.ts";
 import { orderOf } from "../src/shell/work/order.ts";
+import type { Procs } from "../src/shell/work/proc.ts";
+import type { Runner } from "../src/shell/run.ts";
+import { realClock } from "../src/shell/clock.ts";
 import { bucketPath } from "../src/shell/cli-buckets.ts";
-import { offersId } from "../src/shell/person.ts";
+import { bucketSetId, offersId, storageCloseId } from "../src/shell/person.ts";
 import { ALL_OFFERS, type Box, H, installed, KEY_B, MAC_B, MAC_C, paired } from "./engine-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
 const ON = { ...ALL_OFFERS, storage: true };
-const spec = (name: string, o: Partial<BucketSpec> = {}): BucketSpec => ({ name, level: "paired", historyDays: 7, ...o });
+const ID = "1".repeat(32);
+const spec = (name: string, o: Partial<BucketSpec> = {}): BucketSpec => ({ name, id: ID, level: "paired", historyDays: 7, ...o });
 
 // A Mac set up, mac-b paired, with storage turned on by its person.
 function storing(): Box {
@@ -227,63 +238,403 @@ describe("a job that mounts a bucket", () => {
   });
 });
 
+// A peer's status, holding storage with these buckets.
+function hostStatus(name: string, buckets: StorageStatus["buckets"]): StatusAnswer {
+  return { name, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "idle", fullKinds: [], outsideVms: 0, items: [], storage: { state: "on", buckets } };
+}
+const row = (name: string, owner: string, o: Partial<StorageStatus["buckets"][number]> = {}): StorageStatus["buckets"][number] => ({ name, id: ID, owner, level: "paired", state: "live", historyDays: 7, ...o });
+
 describe("a Mac's side of buckets", () => {
   function agentOf(b: Box, ops: Record<string, Record<string, unknown>> = {}) {
-    const sent: string[] = [];
+    const sent: { peer: string; op: string; body: Record<string, unknown> }[] = [];
+    const commands: Record<string, unknown>[] = [];
     return {
       sent,
+      commands,
       a: {
         get model() {
           return b.m;
         },
         local: (body: never) => {
+          commands.push(body);
           const r = b.send({ ...(body as object), by: b.me(false) } as never);
           return r.refused ? { ok: false as const, why: r.refused.why } : { ok: true as const, fired: r.fired };
         },
-        remote: async () => ({ ok: false as const, why: "unreached", unsure: true }),
-        remoteOp: async (peer: string, op: string) => (sent.push(`${peer}:${op}`), ops[op] ? { ok: true as const, body: ops[op]! } : { ok: false as const, why: "no" }),
+        remote: async (_peer: string, body: never) => (commands.push(body), { ok: false as const, why: "unreached", unsure: true }),
+        remoteOp: async (peer: string, op: string, body: Record<string, unknown>) => (sent.push({ peer, op, body }), ops[op] ? { ok: true as const, body: ops[op]! } : { ok: false as const, why: "no" }),
         address: () => "100.64.0.2",
         noSecrets: () => false,
       },
     };
   }
+  const read = (b: Box, peer: string, key: string, buckets: StorageStatus["buckets"]) => b.ok({ type: "peer-answered", peer, key, protocol: 1, status: hostStatus(peer, buckets) });
 
-  test("making a bucket keeps its key first, and drops it when the bucket is refused", async () => {
+  test("making a bucket gives it a new id, keeps its key and this Mac's record first, and drops both when refused", async () => {
     const s = storing();
     const keys = memoryKeys();
-    const { a } = agentOf(s);
-    expect((await new Buckets(a, keys).make(s.m.self.name, spec("art"))).ok).toBe(true);
-    expect(keys.all.get(`${s.m.self.name}/art`)?.length).toBe(32);
-    expect((await new Buckets(a, keys).make(s.m.self.name, spec("BAD"))).ok).toBe(false);
-    expect(keys.all.has(`${s.m.self.name}/BAD`)).toBe(false);
-    // A remote command that may have arrived keeps the key: the bucket may exist.
-    expect((await new Buckets(a, keys).make(MAC_B, spec("far"))).ok).toBe(false);
-    expect(keys.all.has(`${MAC_B}/far`)).toBe(true);
+    const book = memoryBook();
+    const { a, commands } = agentOf(s);
+    const bk = new Buckets(a, keys, undefined, book);
+    expect((await bk.make(s.m.self.name, spec("art", { level: "private", readers: [MAC_B] }))).ok).toBe(true);
+    const id = s.m.storage.buckets.art!.id;
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect(id).not.toBe(ID); // made here, never the caller's
+    expect(keys.all.get(`${s.m.self.name}/art/${id}`)?.length).toBe(32);
+    expect(book.own(s.m.self.name, "art")).toEqual({ id, level: "private", readers: [MAC_B] });
+    expect((await bk.make(s.m.self.name, spec("bad-"))).ok).toBe(false);
+    expect([...keys.all.keys()].some((k) => k.includes("/bad-/"))).toBe(false);
+    expect(book.own(s.m.self.name, "bad-")).toBeUndefined();
+    // A remote command that may have arrived keeps both: the bucket may exist.
+    expect((await bk.make(MAC_B, spec("far"))).ok).toBe(false);
+    expect(book.own(MAC_B, "far")).toBeDefined();
+    // Each make is a new bucket, with a new id.
+    await bk.make(MAC_B, spec("far"));
+    const ids = commands.filter((c) => c.type === "bucket-create").map((c) => (c.bucket as BucketSpec).id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
-  test("a key goes only to a Mac the bucket's level names, and never to one that takes no secrets", async () => {
+  test("the owner hands out a key only from its own record, never from what the host's status says", async () => {
     const s = storing();
     paired(s, [[MAC_C, "key-c-1"]]);
-    s.ok({ type: "bucket-create", by: s.me(false), bucket: spec("sec", { level: "private", readers: [MAC_B] }) });
+    const me = s.m.self.name;
+    // MAC_B hosts sec, which this Mac made private with no readers; MAC_B's status claims it is paired.
+    read(s, MAC_B, KEY_B, [row("sec", me, { level: "paired" })]);
     const keys = memoryKeys();
-    await keys.set(s.m.self.name, "sec", Buffer.alloc(32, 9));
+    const book = memoryBook();
+    await keys.set(MAC_B, "sec", ID, Buffer.alloc(32, 9));
     const { a } = agentOf(s);
-    const bk = new Buckets(a, keys);
-    expect((await bk.answerKey(MAC_B, { host: s.m.self.name, bucket: "sec" })).key).toBe("09".repeat(32));
-    expect((await bk.answerKey(MAC_C, { host: s.m.self.name, bucket: "sec" })).refused).toMatch(/isn't one of the Macs/);
-    expect(holdsKey(s.m, { name: "x", owner: MAC_B, level: "paired", state: "live", historyDays: 7 }, MAC_C, s.m.self.name)).toBe(true);
-    const ns = new Buckets({ ...a, noSecrets: () => true }, keys);
-    expect((await ns.answerKey(MAC_B, { host: s.m.self.name, bucket: "sec" })).refused).toMatch(/takes no secrets/);
+    const bk = new Buckets(a, keys, undefined, book);
+    // No record here: nobody gets it, whatever the host says.
+    expect((await bk.answerKey(MAC_B, { host: MAC_B, bucket: "sec", id: ID })).refused).toMatch(/no record of making/);
+    book.setOwn(MAC_B, "sec", { id: ID, level: "private" });
+    expect((await bk.answerKey(MAC_B, { host: MAC_B, bucket: "sec", id: ID })).refused).toMatch(/isn't one of the Macs/);
+    expect((await bk.answerKey(MAC_C, { host: MAC_B, bucket: "sec", id: ID })).refused).toMatch(/isn't one of the Macs/);
+    // Listed in the record: it gets the key; another bucket's id under the same name doesn't.
+    book.setOwn(MAC_B, "sec", { id: ID, level: "private", readers: [MAC_C] });
+    expect((await bk.answerKey(MAC_C, { host: MAC_B, bucket: "sec", id: ID })).key).toBe("09".repeat(32));
+    expect((await bk.answerKey(MAC_C, { host: MAC_B, bucket: "sec", id: "2".repeat(32) })).refused).toMatch(/no record of making/);
+    const ns = new Buckets({ ...a, noSecrets: () => true }, keys, undefined, book);
+    expect((await ns.answerKey(MAC_C, { host: MAC_B, bucket: "sec", id: ID })).refused).toMatch(/takes no secrets/);
+    // A Mac no longer paired gets nothing, even one the record lists.
+    s.ok({ type: "peer-removed", peer: MAC_C });
+    expect((await bk.answerKey(MAC_C, { host: MAC_B, bucket: "sec", id: ID })).refused).toMatch(/isn't one of the Macs/);
+    expect(holdsKey(s.m, { owner: me, level: "private" }, MAC_B)).toBe(false); // the host is no reader by being the host
   });
 
-  test("a reader with no key asks the owner for it, then keeps it", async () => {
+  test("bucket set writes this Mac's record as it asks, and puts it back when refused", async () => {
+    const s = storing();
+    const book = memoryBook();
+    const { a } = agentOf(s);
+    const bk = new Buckets(a, memoryKeys(), undefined, book);
+    await bk.make(s.m.self.name, spec("art", { level: "private", readers: [MAC_B] }));
+    const id = s.m.storage.buckets.art!.id;
+    expect((await bk.set(s.m.self.name, { ...spec("art", { level: "private" }), id })).ok).toBe(true);
+    expect(book.own(s.m.self.name, "art")).toEqual({ id, level: "private" });
+    // Refused (keeping less history needs the person): the record is as it was.
+    expect((await bk.set(s.m.self.name, { ...spec("art", { level: "paired", historyDays: 1 }), id })).ok).toBe(false);
+    expect(book.own(s.m.self.name, "art")).toEqual({ id, level: "private" });
+  });
+
+  test("a reader asks the owner for a key by the bucket's id, keeps it, and drops it once the bucket is gone", async () => {
     const b = paired(installed());
-    const status = { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed" as const, admission: "open" as const, generation: 0, health: "ok" as const, failing: [], capacity: "idle" as const, fullKinds: [], outsideVms: 0, items: [], storage: { state: "on" as const, buckets: [{ name: "art", owner: MAC_C, level: "paired" as const, state: "live" as const, historyDays: 7 }] } };
-    b.ok({ type: "peer-answered", peer: MAC_B, key: KEY_B, protocol: 1, status });
+    read(b, MAC_B, KEY_B, [row("art", MAC_C)]);
     const keys = memoryKeys();
+    const book = memoryBook();
     const { a, sent } = agentOf(b, { "bucket-key": { key: "0a".repeat(32) } });
-    expect(await new Buckets(a, keys).key(MAC_B, "art")).toEqual({ key: Buffer.alloc(32, 10) });
-    expect(sent).toEqual([`${MAC_C}:bucket-key`]);
-    expect(keys.all.get(`${MAC_B}/art`)).toEqual(Buffer.alloc(32, 10));
+    const bk = new Buckets(a, keys, undefined, book);
+    expect(await bk.key(MAC_B, "art")).toEqual({ key: Buffer.alloc(32, 10) });
+    expect(sent).toEqual([{ peer: MAC_C, op: "bucket-key", body: { host: MAC_B, bucket: "art", id: ID } }]);
+    expect(keys.all.get(`${MAC_B}/art/${ID}`)).toEqual(Buffer.alloc(32, 10));
+    await bk.sweep();
+    expect(keys.all.size).toBe(1);
+    // The name removed and made again: a new id, so the old key is neither used nor kept.
+    const other = "3".repeat(32);
+    read(b, MAC_B, KEY_B, [row("art", MAC_C, { id: other })]);
+    await bk.sweep();
+    expect(keys.all.size).toBe(0);
+    expect(book.held()).toEqual([]);
+    await bk.key(MAC_B, "art");
+    expect(sent.at(-1)!.body.id).toBe(other);
+    // Unpaired: its keys go.
+    b.ok({ type: "peer-removed", peer: MAC_B });
+    await bk.sweep();
+    expect(keys.all.size).toBe(0);
+  });
+
+  test("keychain names are checked before security's command line is built", async () => {
+    const ran: string[][] = [];
+    const k = keychainKeys(async (argv) => (ran.push(argv), { code: 0, stdout: "", stderr: "", timedOut: false, tooBig: false }), "/h");
+    await expect(k.get('a" -w x', "art", ID)).rejects.toThrow(/name taskbox doesn't make/);
+    await expect(k.set("mac-b", 'art" -U', ID, Buffer.alloc(32))).rejects.toThrow(/name taskbox doesn't make/);
+    await expect(k.drop("mac-b", "art", "zz")).rejects.toThrow(/name taskbox doesn't make/);
+    expect(ran).toEqual([]);
+    expect(account("mac-b.local", "art", ID)).toBe(`mac-b.local/art/${ID}`);
+  });
+});
+
+describe("what needs the person", () => {
+  test("removing a bucket, and keeping less of one, take the owner's person; keeping more doesn't", () => {
+    const s = storing();
+    const noOne = s.from(MAC_B, KEY_B, false);
+    s.ok({ type: "bucket-create", by: noOne, bucket: spec("art", { historyDays: 7, expireDays: 30 }) });
+    const set = (o: Partial<BucketSpec>, by = noOne) => ({ type: "bucket-set" as const, by, bucket: spec("art", o) });
+    expect(s.no(set({ historyDays: 3, expireDays: 30 }), /needs a person at mac-b/).refused!.code).toBe("needs-person");
+    s.no(set({ historyDays: 7, expireDays: 10 }), /needs a person/);
+    s.ok(set({ historyDays: 14, expireDays: 60 }));
+    s.ok(set({ historyDays: 14 })); // expiry taken away: keeps more
+    s.no(set({ historyDays: 14, expireDays: 3650 }), /needs a person/); // an expiry added
+    s.ok(set({ historyDays: 2 }, s.from()));
+    s.no(set({ historyDays: 2, id: "9".repeat(32) }, s.from()), /different bucket/);
+    expect(s.no({ type: "bucket-remove", by: noOne, name: "art" }, /needs a person/).refused!.code).toBe("needs-person");
+    expect(s.ok({ type: "bucket-remove", by: s.from(), name: "art" }).effects).toContainEqual({ do: "delete-bucket", name: "art" });
+  });
+
+  test("closing with the data deleted takes the person, now or at the date; keeping it, by date, doesn't", () => {
+    const s = storing();
+    expect(s.no({ type: "storage-close", by: s.me(false), keep: false, days: 3 }, /needs a person/).refused!.code).toBe("needs-person");
+    s.no({ type: "storage-close", by: s.me(false), keep: false, now: true }, /needs a person/);
+    s.ok({ type: "storage-close", by: s.me(false), keep: true, days: 3 });
+    s.ok({ type: "storage-close", by: s.me(), keep: false, days: 3 });
+    expect(s.m.storage.keep).toBe(false);
+  });
+
+  test("each yes names exactly what it allows", () => {
+    expect(storageCloseId("box", { keep: true, now: true })).not.toBe(storageCloseId("box", { keep: false, now: true }));
+    expect(storageCloseId("box", { keep: false })).toBe("box;later;delete");
+    expect(bucketSetId(spec("art", { historyDays: 1 }))).not.toBe(bucketSetId(spec("art", { historyDays: 2 })));
+    expect(bucketSetId(spec("art", { historyDays: 1 }))).toBe(`art;${ID};1;none`);
+  });
+});
+
+// A store with no versitygw: a stand-in process and S3 answers, a fake ps, its folders in a temp support folder.
+// Short, as a real support folder is: a unix socket's path has a length limit, which the test temp folder passes.
+const shortDirs: string[] = [];
+afterAll(() => shortDirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+function fakeStore(o: { ps?: (pid: string) => string | undefined; fetch?: (url: string, init: RequestInit) => Response } = {}) {
+  const support = mkdtempSync("/tmp/tbst-");
+  shortDirs.push(support);
+  let now = Date.UTC(2026, 11, 20);
+  const started: { argv: string[]; killed: string[] }[] = [];
+  const calls: string[] = [];
+  const logs: string[] = [];
+  const procs = {
+    ...realClock,
+    now: () => now,
+    sleep: async () => undefined,
+    start: (x: { argv: string[] }) => {
+      const c = { argv: x.argv, killed: [] as string[] };
+      started.push(c);
+      return { pid: 999_999, exited: new Promise(() => undefined), kill: (sig = "TERM") => void c.killed.push(sig) };
+    },
+    run: async () => ({ exit: { code: 0 }, ok: true, stdout: "", stderr: "" }),
+  } as unknown as Procs;
+  const run = (async (argv: string[]) => {
+    const said = argv[0] === "/bin/ps" ? o.ps?.(argv.at(-1)!) : undefined;
+    return { code: said === undefined ? 1 : 0, stdout: said === undefined ? "" : `${said}\n`, stderr: "", timedOut: false, tooBig: false };
+  }) as unknown as Runner;
+  const s3fetch = async (url: string, init: RequestInit) => {
+    calls.push(`${init.method} ${url}`);
+    return o.fetch?.(url, init) ?? new Response("<ListAllMyBucketsResult></ListAllMyBucketsResult>", { status: 200 });
+  };
+  const store = new StoreServer({ procs, run, fetch: (() => undefined) as never, support, log: (l) => void logs.push(l), tailnet: () => undefined, s3fetch, bin: "/opt/tb/versitygw" });
+  return { store, support, started, calls, logs, tick: (ms: number) => void (now += ms) };
+}
+
+describe("the store", () => {
+  test("writers can't remove a version: only the store's own root key prunes history", () => {
+    expect(WRITE).not.toContain("s3:DeleteObjectVersion");
+    expect(READ).not.toContain("s3:DeleteObjectVersion");
+    const p = policyOf("art", [{ access: "w", secret: "s", mac: "m", bucket: "art", write: true, until: 0 }]) as { Statement: { Action: string[] }[] };
+    expect(p.Statement.flatMap((x) => x.Action)).not.toContain("s3:DeleteObjectVersion");
+  });
+
+  test("a job mounts a bucket only if the Mac that sent it may read it, the bucket is live and storage serves", () => {
+    const { store, support } = fakeStore();
+    const s = storing();
+    paired(s, [[MAC_C, "key-c-1"]]);
+    s.ok({ type: "bucket-create", by: s.from(), bucket: spec("pub") });
+    s.ok({ type: "bucket-create", by: s.from(), bucket: spec("sec", { level: "private" }) });
+    for (const n of ["pub", "sec"]) mkdirSync(join(support, "storage", "data", n), { recursive: true });
+    expect(store.mountable(s.m, "pub", MAC_C)).toEqual({ folder: join(support, "storage", "data", "pub") });
+    expect(store.mountable(s.m, "sec", MAC_B)).toHaveProperty("folder");
+    expect(store.mountable(s.m, "sec", MAC_C)).toEqual({ why: expect.stringMatching(/mac-c may not read sec/) });
+    expect(store.mountable(s.m, "pub", "stranger")).toEqual({ why: expect.stringMatching(/may not read/) });
+    expect(store.mountable(s.m, "nope", MAC_B)).toEqual({ why: expect.stringMatching(/isn't a bucket/) });
+    s.ok({ type: "bucket-remove", by: s.from(), name: "pub" });
+    expect(store.mountable(s.m, "pub", MAC_B)).toEqual({ why: expect.stringMatching(/being removed/) });
+    s.ok({ type: "set-offers", by: s.me(), offers: ALL_OFFERS });
+    expect(store.mountable(s.m, "sec", MAC_B)).toHaveProperty("folder"); // winding down: still read
+    s.ok({ type: "storage-close", by: s.me(), keep: true, now: true });
+    expect(store.mountable(s.m, "sec", MAC_B)).toEqual({ why: expect.stringMatching(/storage on .* is closing/) });
+  });
+
+  test("halted as the agent ends, the store isn't started again in this process", async () => {
+    const { store, started } = fakeStore();
+    const s = storing();
+    expect(await store.sync(s.m, () => undefined)).toMatchObject({ up: true });
+    expect(started).toHaveLength(1);
+    store.halt();
+    expect(started[0]!.killed).toEqual(["TERM"]);
+    expect((await store.sync(s.m, () => undefined))?.up).toBe(false);
+    expect(started).toHaveLength(1);
+  });
+
+  test("its admin socket is in a private folder of its own, never a shared temp folder", async () => {
+    const { store, support } = fakeStore();
+    const s = storing();
+    await store.sync(s.m, () => undefined);
+    const run = join(support, "run");
+    expect(statSync(run).mode & 0o777).toBe(0o700);
+    expect(readFileSync(join(support, "storage", "versitygw.pid"), "utf8")).toBe("999999\n/opt/tb/versitygw\n");
+    // A folder someone else put there (here: a link) stops the store rather than serve through it.
+    const t = fakeStore();
+    symlinkSync(tmp("elsewhere-"), join(t.support, "run"));
+    expect(await t.store.sync(s.m, () => undefined)).toMatchObject({ up: false, why: expect.stringMatching(/isn't a private folder/) });
+  });
+
+  test("a store left running is ended at start: only its own versitygw, by the pid file and exact program", async () => {
+    const sleeper = Bun.spawn(["/bin/sleep", "60"]);
+    try {
+      const pid = String(sleeper.pid);
+      const bin = "/opt/tb/versitygw";
+      let alive = true;
+      void sleeper.exited.then(() => void (alive = false));
+      const line = (dir: string) => `${bin} --port 127.0.0.1:47822 --admin-port /x/store.sock --iam-dir ${join(dir, "iam")} --access-log x posix`;
+      // Some other process with that pid: left alone.
+      const other = fakeStore({ ps: (p) => (p === pid ? "/usr/bin/other --iam-dir /x/iam " : undefined) });
+      mkdirSync(other.store.dir, { recursive: true });
+      writeFileSync(join(other.store.dir, "versitygw.pid"), `${pid}\n${bin}\n`);
+      await other.store.endLeftover(bin);
+      expect(alive).toBe(true);
+      // Ours, serving this store's folder: ended.
+      const f: { dir?: string } = {};
+      const ours = fakeStore({ ps: (p) => (p === pid && alive ? line(f.dir!) : undefined) });
+      f.dir = ours.store.dir;
+      mkdirSync(ours.store.dir, { recursive: true });
+      writeFileSync(join(ours.store.dir, "versitygw.pid"), `${pid}\n${bin}\n`);
+      await ours.store.endLeftover(bin);
+      await sleeper.exited;
+      expect(alive).toBe(false);
+      expect(ours.logs.join("\n")).toMatch(/ended a store left running/);
+      expect(isOurs(line("/s"), bin, "/s")).toBe(true);
+      expect(isOurs(line("/s"), bin, "/t")).toBe(false);
+      expect(isOurs(line("/s"), "/opt/tb/versitygwX", "/s")).toBe(false);
+    } finally {
+      sleeper.kill();
+    }
+  });
+
+  test("a Mac asking again gets the key it has; no Mac holds more than the cap at once", async () => {
+    const { store, tick } = fakeStore();
+    const s = storing();
+    s.ok({ type: "bucket-create", by: s.from(), bucket: spec("art") });
+    await store.sync(s.m, () => undefined);
+    const a = await store.mint(s.m, MAC_B, "art", true);
+    expect(await store.mint(s.m, MAC_B, "art", true)).toEqual(a);
+    expect(await store.mint(s.m, MAC_B, "art", false)).not.toEqual(a);
+    tick(55 * 60_000); // under 10 min left: a new one
+    expect(await store.mint(s.m, MAC_B, "art", true)).not.toEqual(a);
+    // Read and write keys to enough buckets, all live at once: past the cap, refused.
+    const n = KEYS_PER_MAC / 2 + 1;
+    for (let i = 0; i < n; i++) s.ok({ type: "bucket-create", by: s.from(), bucket: spec(`b${i}x`) });
+    const t = fakeStore();
+    await t.store.sync(s.m, () => undefined);
+    const got: unknown[] = [];
+    for (let i = 0; i < n; i++) for (const w of [true, false]) got.push(await t.store.mint(s.m, MAC_B, `b${i}x`, w));
+    expect(got.filter((g) => typeof g === "object")).toHaveLength(KEYS_PER_MAC);
+    expect(got.at(-1)).toMatch(/already holds 32 keys/);
+    expect(typeof (await t.store.mint(s.m, MAC_C, "b0x", false))).toBe("string"); // mac-c isn't paired: not the cap
+  });
+});
+
+describe("object names in the store's requests", () => {
+  test("each name is encoded as S3 wants and sent as signed; . and .. are refused", () => {
+    expect(objectPath("art", "%zz")).toBe("/art/%25zz");
+    expect(objectPath("art", "x#")).toBe("/art/x%23");
+    expect(objectPath("art", "a?b=c")).toBe("/art/a%3Fb%3Dc");
+    expect(objectPath("art", "é/日本 x")).toBe("/art/%C3%A9/%E6%97%A5%E6%9C%AC%20x");
+    expect(objectPath("art", "a/b/")).toBe("/art/a/b/");
+    expect(() => objectPath("art", "../other/x")).toThrow(/left alone/);
+    expect(() => objectPath("art", "a/./b")).toThrow(/left alone/);
+    for (const k of ["%zz", "x#", "a?b", "é/日本", "a//b"]) {
+      const url = new URL(objectPath("art", k), "http://127.0.0.1:1");
+      expect(url.pathname).toBe(objectPath("art", k)); // sent as it is
+      expect(url.search).toBe("");
+      expect(url.hash).toBe("");
+      expect(() => sign({ method: "DELETE", url, body: "", creds: { access: "a", secret: "s" }, at: new Date(0) })).not.toThrow();
+    }
+  });
+
+  test("the pruner goes on past a name it can't delete, logs it, and the store isn't counted down", async () => {
+    const now = Date.UTC(2026, 11, 20);
+    const old = new Date(now - 40 * DAY_MS).toISOString();
+    const v = (key: string, id: string, latest: boolean, at = old) => `<Version><Key>${key}</Key><VersionId>${id}</VersionId><IsLatest>${latest}</IsLatest><LastModified>${at}</LastModified><Size>1</Size></Version>`;
+    const listing = `<ListVersionsResult>${["%zz", "x#", "a?b", "é", "ok"].map((k) => v(k, "2", true) + v(k, "1", false)).join("")}${v("undated", "2", true, "garbage") + v("undated", "1", false)}${v("..", "2", true) + v("..", "1", false)}<IsTruncated>false</IsTruncated></ListVersionsResult>`;
+    const deleted: string[] = [];
+    const { store, logs } = fakeStore({
+      fetch: (url, init) => {
+        const u = new URL(url);
+        if (init.method === "GET" && u.searchParams.has("versions")) return new Response(listing);
+        if (init.method === "GET" && u.searchParams.has("uploads")) return new Response("<ListMultipartUploadsResult/>");
+        if (init.method === "DELETE") {
+          if (u.pathname === "/art/x%23") return new Response("<Error><Code>InternalError</Code></Error>", { status: 500 });
+          deleted.push(`${u.pathname}?${u.search.slice(1)}`);
+        }
+        return new Response("<ListAllMyBucketsResult></ListAllMyBucketsResult>");
+      },
+    });
+    const s = storing();
+    s.ok({ type: "bucket-create", by: s.from(), bucket: spec("art", { historyDays: 1 }) });
+    s.ok({ type: "bucket-create", by: s.from(), bucket: spec("more", { historyDays: 1 }) });
+    // The hourly prune runs within sync, which still reports the store up.
+    expect(await store.sync(s.m, () => undefined)).toMatchObject({ up: true });
+    // Every other name's old version went, in both buckets; x# failed alone; .. and the undated one were left.
+    for (const k of ["%25zz", "a%3Fb", "%C3%A9", "ok"]) expect(deleted).toContain(`/art/${k}?versionId=1`);
+    expect(deleted.some((d) => d.startsWith("/more/"))).toBe(true);
+    expect(deleted.some((d) => d.includes("undated") || d.startsWith("/art/..") || d.startsWith("/other"))).toBe(false);
+    expect(logs.join("\n")).toMatch(/left 1 objects in art: their dates couldn't be read/);
+    expect(logs.join("\n")).toMatch(/left 2 objects in art: .*500.*; .*left alone/);
+  });
+
+  test("an unreadable date is never counted old", () => {
+    const now = Date.UTC(2026, 11, 20);
+    const p = prunePlan([{ key: "a", id: "2", latest: true, marker: false, at: Number.NaN, size: 1 }, { key: "a", id: "1", latest: false, marker: false, at: now - 90 * DAY_MS, size: 1 }], [{ key: "u", id: "x", at: Number.NaN }], { historyDays: 0, expireDays: 1, now });
+    expect(p).toEqual({ versions: [], expire: [], aborts: [], undated: 2 });
+  });
+});
+
+describe("the tools", () => {
+  test("a tool changed since it was unpacked isn't used: it is fetched again", async () => {
+    const support = tmp("tools-");
+    const pin = { version: "9.9.9", url: "https://example.invalid/rclone.zip", sha256: "0".repeat(64) };
+    const path = toolPath(support, "rclone", pin);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, "program");
+    writeFileSync(`${path}.sha256`, `${createHash("sha256").update("program").digest("hex")}\n`);
+    expect(toolIntact(path)).toBe(true);
+    const fetched: string[] = [];
+    const d = { run: (async () => ({ code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false })) as unknown as Runner, fetch: (async (u: string) => (fetched.push(u), new Response("", { status: 404 }))) as never, support, pins: { rclone: pin } };
+    expect(await ensureTool(d, "rclone")).toEqual({ ok: true, path });
+    expect(fetched).toEqual([]);
+    writeFileSync(path, "swapped!");
+    expect(toolIntact(path)).toBe(false);
+    const logs: string[] = [];
+    expect(await ensureTool(d, "rclone", (l) => void logs.push(l))).toMatchObject({ ok: false });
+    expect(fetched).toEqual([pin.url]);
+    expect(logs.join("\n")).toMatch(/isn't the copy taskbox unpacked/);
+  });
+});
+
+describe("versitygw's access log", () => {
+  test("past its cap it moves to access.log.1 and starts again", async () => {
+    const { store } = fakeStore();
+    const s = storing();
+    await store.sync(s.m, () => undefined);
+    const f = join(store.dir, "access.log");
+    writeFileSync(f, Buffer.alloc(ACCESS_LOG_MAX + 1, 97));
+    (store as unknown as { lastUsage: number }).lastUsage = -Infinity;
+    await store.sync(s.m, () => undefined);
+    expect(statSync(f).size).toBe(0);
+    expect(statSync(`${f}.1`).size).toBe(ACCESS_LOG_MAX + 1);
   });
 });

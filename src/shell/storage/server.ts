@@ -240,7 +240,7 @@ export class StoreServer {
   // stopping it (a crash, a kill): ended, so its keys go with it. Only ours: the pid in this store's pid file, and
   // only while that process is the program the file names (this one, or an older pinned one of taskbox's own)
   // serving this store's folder.
-  private async endLeftover(current: string): Promise<void> {
+  async endLeftover(current: string): Promise<void> {
     if (!existsSync(this.pidFile)) return;
     const [p, named] = readFileSync(this.pidFile, "utf8").split("\n");
     rmSync(this.pidFile, { force: true });

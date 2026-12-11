@@ -4,12 +4,12 @@
 import { createHash, generateKeyPairSync, sign as ecSign } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../src/shell/clock.ts";
-import type { Facts, Offers, WorkKind } from "../src/engine/index.ts";
+import type { BucketSpec, Facts, Offers, WorkKind } from "../src/engine/index.ts";
 import { Agent, type AgentDeps, type Host, type Transport } from "../src/shell/agent.ts";
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
 import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
-import { BOTH, bothId, offersId, PERSON_NS, type ProofAction, type Proof, proofText } from "../src/shell/person.ts";
+import { BOTH, bothId, bucketSetId, offersId, PERSON_NS, type ProofAction, type Proof, proofText, storageCloseId } from "../src/shell/person.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import type { Envelope, Message } from "../src/shell/wire.ts";
 import type { Reply } from "../src/shell/peer.ts";
@@ -272,22 +272,31 @@ export function personYes(a: Agent, action: ProofAction, id: string): Proof | un
 
 // Taskbox.app on a Mac, as far as asks go: it watches over the socket and answers each ask from the command line with
 // the person's yes, as Touch ID gives it. Ends when stop() says so or the socket closes.
-export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () => number): { stop(): void } {
+export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () => number): { stop(): void; asked: string[] } {
   let stopped = false;
+  const asked: string[] = []; // each yes given, as "action id"
   const answered = new Set<string>();
   void request(socket, { op: "watch" }, (v) => {
-    const k = v.asking as { id: string; event: { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string } }; wholeMac?: { name: string } } | undefined;
+    type Ev = { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string }; now?: boolean; keep: boolean; name?: string; bucket?: BucketSpec };
+    const k = v.asking as { id: string; event: Ev; wholeMac?: { name: string }; on?: string } | undefined;
     if (k && !answered.has(k.id)) {
       answered.add(k.id);
+      const e = k.event;
+      // As the app does (PersonAsks in app/Sources/Actions.swift): each ask's own action and id, on the Mac it names.
       const yes: { action: ProofAction; id: string } =
-        k.event.type === "set-whole-mac" ? { action: "set-whole-mac", id: k.event.account!.name }
-        : k.wholeMac ? { action: BOTH, id: bothId(k.event.offers, k.wholeMac.name, k.event.caps) }
-        : { action: "set-offers", id: offersId(k.event.offers, k.event.caps) };
-      void proof(person, { mac, on: mac, ...yes, at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
+        e.type === "set-whole-mac" ? { action: "set-whole-mac", id: e.account!.name }
+        : e.type === "storage-close" ? { action: "storage-close", id: storageCloseId(mac, e) }
+        : e.type === "storage-delete" ? { action: "storage-delete", id: mac }
+        : e.type === "bucket-remove" ? { action: "bucket-remove", id: e.name! }
+        : e.type === "bucket-set" ? { action: "bucket-set", id: bucketSetId(e.bucket!) }
+        : k.wholeMac ? { action: BOTH, id: bothId(e.offers, k.wholeMac.name, e.caps) }
+        : { action: "set-offers", id: offersId(e.offers, e.caps) };
+      asked.push(`${yes.action} ${yes.id}`);
+      void proof(person, { mac, on: k.on ?? mac, ...yes, at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
     }
     return !stopped;
   }).catch(() => undefined);
-  return { stop: () => void (stopped = true) };
+  return { stop: () => void (stopped = true), asked };
 }
 
 // The separate account whole-Mac work is for: the fake setup hosts list it beside ACCOUNT.

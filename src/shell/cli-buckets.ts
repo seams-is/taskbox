@@ -14,7 +14,8 @@ const JSON_FLAG = { name: "json" };
 const ON = { name: "on", arg: "MAC" };
 const SPEC_FLAGS = [ON, { name: "readers", arg: "MAC,…" }, { name: "writers", arg: "MAC,…" }, { name: "history", arg: "DAYS" }, { name: "expire", arg: "DAYS" }];
 
-const storages = (v: Record<string, unknown>) => (v.storage as Row[] | undefined) ?? [];
+// Each Mac's storage, as the view has it (view.ts View.storage).
+const storages = (v: Record<string, unknown>) => ((v.view as { storage?: Row[] } | undefined)?.storage) ?? [];
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 // "7", "7d": whole days.
 const days = (s: string | true | undefined): number | undefined | string => {

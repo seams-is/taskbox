@@ -28,7 +28,7 @@ async function sh(argv: string[], env: Record<string, string> = {}, input?: stri
 
 function model(): Model {
   const m = create({ name: "store-mac", uid: 501 }, "4.0.0");
-  m.storage = { state: "on", since: 0, buckets: { art: { name: "art", level: "paired", historyDays: 7, state: "live", owner: "store-mac", since: 0 } } };
+  m.storage = { state: "on", since: 0, buckets: { art: { name: "art", id: "a".repeat(32), level: "paired", historyDays: 7, state: "live", owner: "store-mac", since: 0 } } };
   m.peers["reader-mac"] = { name: "reader-mac", pairing: "paired" } as Model["peers"][string];
   return m;
 }
