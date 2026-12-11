@@ -1611,3 +1611,30 @@ describe("each offer holds its own work; setup and late facts", () => {
     expect(b.no({ type: "item-up", id: "never" }).refused).toMatchObject({ bug: true });
   });
 });
+
+describe("L9: a clock set back never freezes the engine", () => {
+  test("a connect under way: steps go on while the clock is behind, and a sleep then moves the lease no further than the browser's time", () => {
+    const b = installed();
+    b.ok({ type: "connect-github", by: b.me(), org: "an-org" });
+    const until = b.m.settings.needs.github.until!;
+    b.at(-2 * H).tick();
+    b.ok({ type: "facts", facts: { beat: { until: b.now + M } } });
+    expect(b.m.settings.needs.github).toMatchObject({ state: "waiting-for-browser", until });
+    b.at(10 * M).ok({ type: "woke", slept: 10 * M });
+    expect(b.m.settings.needs.github.until).toBe(Math.min(until + 10 * M, b.now + CONNECT_MS));
+    // The clock catches up: the lease runs out as ever.
+    b.tick(3 * H);
+    expect(b.m.settings.needs.github.state).toBe("failed");
+  });
+
+  test("a service at its full 24 h: steps go on while the clock is behind, and its time is still never past 24 h from now when it's set", () => {
+    const b = installed();
+    b.serve({ id: "s1", forMs: 24 * H });
+    const until = b.service("s1").until;
+    b.at(-3 * H).tick();
+    b.tick(M);
+    expect(b.service("s1")).toMatchObject({ state: "starting", until });
+    // Extending past 24 h from now is refused as ever, plainly.
+    b.no({ type: "extend", by: b.me(), id: "s1", forMs: H }, /24 h|less/);
+  });
+});

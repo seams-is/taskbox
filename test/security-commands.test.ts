@@ -108,7 +108,7 @@ describe("a paired Mac sends only commands", () => {
       const r = await c.agent.remote("the-box", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);
       expect(r.ok).toBe(false);
       // A person's action is first refused for want of that person's yes, before it reaches the engine.
-      if (!["approve", "confirm-code", "deny", "remove", "set-up-again"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, expect.stringMatching(/^to .+ on the-box, use Taskbox's menu or taskbox on the-box itself: another Mac can't ask for it$/)]);
+      if (!["approve", "confirm-code", "deny", "remove", "set-up-again", "set-whole-mac"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, expect.stringMatching(/^to .+ on the-box, use Taskbox's menu or taskbox on the-box itself: another Mac can't ask for it$/)]);
       await settle();
       expect([type, state(b)]).toEqual([type, before]);
     }

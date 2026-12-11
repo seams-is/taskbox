@@ -357,7 +357,8 @@ function connectRows(): Row[] {
     {
       id: "GH.woke", dim: "need", on: ["woke"], from: CONNECTING, to: KEEP,
       guard: (c) => asleep(c) ?? (c.key === "github" ? undefined : "not-github"),
-      run: (c) => void (gh(c).until! += E<"woke">(c).slept),
+      // Never past the browser's time from now: a clock set back before the sleep mustn't stretch it further.
+      run: (c) => void (gh(c).until = Math.min(gh(c).until! + E<"woke">(c).slept, c.now + CONNECT_MS)),
     },
   ];
 }
@@ -811,9 +812,10 @@ const closedAs = (c: Ctx) => {
   if (sv.from !== c.m.self.name) c.out.push({ do: "tell", mac: sv.from, id: sv.id, text: sv.reason });
 };
 // The time it asked for is time live: what Starting takes (an image's download, say) is given back to it.
+// Never more than its 24 h from now, whatever the clock did meanwhile.
 const credit = (c: Ctx) => {
   const sv = svc(c);
-  sv.until += c.now - (sv.counted ?? sv.startedAt);
+  sv.until = Math.min(sv.until + c.now - (sv.counted ?? sv.startedAt), c.now + SERVICE_MAX_MS);
   sv.counted = c.now;
 };
 const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease-current");
@@ -1170,6 +1172,8 @@ const boxRows: Row[] = [
       if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return say("install.not-set-up");
       const away = here(say("box.whole-mac-here"))(c);
       if (away) return away;
+      // Only the person here, with Touch ID or the password (the shell's person gate): never a caller's word.
+      if (!E<"set-whole-mac">(c).by.person) return say("whole.person", { mac: c.m.self.name });
       const a = E<"set-whole-mac">(c).account;
       if (a && (a.uid === c.m.self.uid || a.uid === c.m.install.account?.uid || a.guid === c.m.install.account?.guid)) return say("whole.own-account", { name: a.name });
       if (a && (!Number.isInteger(a.uid) || a.uid < 501 || !ACCOUNT_NAME.test(a.name))) return say("whole.unknown", { name: String(a.name) });

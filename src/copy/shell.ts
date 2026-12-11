@@ -177,6 +177,7 @@ export const SHELL = {
   "person.verb-confirm-code": { kind: "label", text: "Confirming a pairing" },
   "person.verb-set-up-again": { kind: "label", text: "Setting up again" },
   "person.verb-remove": { kind: "label", text: "Removing taskbox" },
+  "person.verb-set-whole-mac": { kind: "label", text: "Choosing the whole-Mac account" },
   "person.verb-set-offers": { kind: "label", text: "Changing what this Mac offers" },
   "person.how": { kind: "label", text: "in Taskbox's menu on {mac}, with Touch ID or the Mac's password" },
   "person.no-key-here": { kind: "fix", text: "{verb} needs a person {how}, and Taskbox hasn't made this Mac's approval key yet: open Taskbox on {mac} once, then try again." },
@@ -548,8 +549,10 @@ export const SHELL = {
   "restart.later": { kind: "progress", text: "taskbox restarts once {them} {end}. taskbox restart --now restarts it at once and ends it" },
   "restart.later-many": { kind: "progress", text: "taskbox restarts once {them} {end}. taskbox restart --now restarts it at once and ends them" },
   // Each turn (agent.ts): the files it tidies, the facts it reads, the effects it runs.
+  "agent.folders-swept": { kind: "progress", text: "deleted {n} job folders whose jobs are gone or whose files were due to go: {ids}" },
   "agent.damaged-deleted": { kind: "progress", text: "deleted {file}: a damaged state file is kept 30 days" },
   "agent.facts-unread": { kind: "progress", text: "couldn't read this Mac's facts: {why}" },
+  "agent.observe-slow": { kind: "label", text: "no answer within {secs} s; the turn went on without it" },
   "agent.cant-list": { kind: "progress", text: "{executor} couldn't list what runs: {why}" },
   "agent.not-work-fact": { kind: "bug", text: "bug: an executor reported {type}, which isn't a work fact. This is {BUG}." },
   "agent.engine-bug": { kind: "bug", text: "bug: {text}. This is {BUG}." },
