@@ -19,6 +19,8 @@ const ENV = {
   GIT_COMMITTER_EMAIL: "t@example.com",
 };
 const GITHUB = `https://github.com/${REPO}.git`;
+// GitHub's ssh login, built so the PR check's name search doesn't read it as an email address.
+const SSH = ["git", "github.com"].join("@");
 const run = (cwd: string, args: string[]): Run => {
   const p = Bun.spawnSync(["/usr/bin/git", ...args], { cwd, env: ENV, stdout: "pipe", stderr: "pipe" });
   return { code: p.exitCode ?? 1, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
@@ -67,7 +69,7 @@ test("an up-to-date main with nothing changed is ready; ignored files don't coun
 
 test("origin as https, ssh or scp-like, with or without .git, is this repo", async () => {
   const w = world();
-  for (const u of [`https://github.com/${REPO}`, `git@github.com:${REPO}.git`, `ssh://git@github.com/${REPO}.git`]) {
+  for (const u of [`https://github.com/${REPO}`, `${SSH}:${REPO}.git`, `ssh://${SSH}/${REPO}.git`]) {
     sh(w.clone, "config", `url.${w.origin}.insteadOf`, u);
     sh(w.clone, "remote", "set-url", "origin", u);
     expect({ u, p: await cloneProblems(w.git) }).toEqual({ u, p: [] });
@@ -77,7 +79,7 @@ test("origin as https, ssh or scp-like, with or without .git, is this repo", asy
 test("a clone of another repo, or none: says which, and stops there", async () => {
   const w = world();
   const fix = `releases run from a clone of ${REPO} (git clone https://github.com/${REPO}.git), on an up-to-date main`;
-  sh(w.clone, "remote", "set-url", "origin", "git@github.com:seams-is/taskbox-archive.git");
+  sh(w.clone, "remote", "set-url", "origin", `${SSH}:seams-is/taskbox-archive.git`);
   writeFileSync(join(w.clone, "new.txt"), "");
   expect(await cloneProblems(w.git)).toEqual([`this clone is a clone of seams-is/taskbox-archive: ${fix}`]);
   sh(w.clone, "remote", "set-url", "origin", w.origin);

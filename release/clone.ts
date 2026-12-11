@@ -14,7 +14,7 @@ const why = (r: Run) => r.stderr.trim().split("\n").pop() || `git exited ${r.cod
 export async function cloneProblems(git: Git): Promise<string[]> {
   // origin as written in .git/config (get-url would expand insteadOf), and the GitHub owner/name it names.
   const url = (await git(["config", "--get", "remote.origin.url"])).stdout.trim();
-  const repo = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1];
+  const repo = /^(?:https:\/\/|ssh:\/\/\w+@|\w+@)github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1];
   if (repo?.toLowerCase() !== REPO.toLowerCase()) {
     const is = !url ? "has no origin" : repo ? `is a clone of ${repo}` : `has origin ${url}`;
     return [`this clone ${is}: releases run from a clone of ${REPO} (git clone https://github.com/${REPO}.git), on an up-to-date main`];
