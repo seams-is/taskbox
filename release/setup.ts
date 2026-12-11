@@ -11,11 +11,11 @@ import { X509Certificate } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { pinnedKey } from "./appcast.ts";
+import { pinnedKey, REPO } from "./appcast.ts";
 import { type Run, spawn, sparkleTool, Stop } from "./publish.ts";
 import { TEAM } from "../src/shell/update/app.ts";
 
-export const REPO = "seams-is/taskbox";
+export { REPO };
 export const PLACEHOLDER = "SPARKLE_PUBLIC_KEY";
 const SECURITY = "/usr/bin/security";
 const XCODE_SELECT = "/usr/bin/xcode-select";

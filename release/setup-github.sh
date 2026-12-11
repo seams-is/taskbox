@@ -13,7 +13,10 @@
 # GitHub Pages is published by pages.yml (the appcast), from v* tags; main takes changes only by PR, with CI
 # passing, and is never force-pushed or deleted.
 set -euo pipefail
-REPO=seams-is/taskbox
+# The repo, from the feed every Mac reads (app/Info.plist SUFeedURL: https://OWNER.github.io/REPO/appcast.xml).
+FEED=$(/usr/bin/plutil -extract SUFeedURL raw -o - "$(dirname "$0")/../app/Info.plist")
+REPO=$(printf '%s' "$FEED" | /usr/bin/sed -n -E 's#^https://([A-Za-z0-9-]+)\.github\.io/([A-Za-z0-9._-]+)/appcast\.xml$#\1/\2#p')
+[ -n "$REPO" ] || { echo "app/Info.plist's SUFeedURL ($FEED) isn't https://OWNER.github.io/REPO/appcast.xml, which this reads the repo from." >&2; exit 1; }
 
 # Every step says what it is doing before it does it. A failure says what happened and what to do; a stop the script
 # didn't expect is a bug in it, and says so. Secret values are never printed and never put in a command's arguments.
@@ -116,7 +119,7 @@ tag_only() {
 }
 tag_only release
 echo "set the release environment: v* tags only, no approval step"
-# GitHub Pages, published by pages.yml when a release is published: the appcast at https://seams-is.github.io/taskbox/appcast.xml.
+# GitHub Pages, published by pages.yml when a release is published: the appcast at $FEED.
 step "setting GitHub Pages: published by a workflow"
 if err=$(gh api "repos/$REPO/pages" 2>&1 > /dev/null); then
   echo "GitHub Pages is on already"

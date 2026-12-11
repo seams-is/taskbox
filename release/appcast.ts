@@ -6,8 +6,15 @@ import { createPublicKey, verify } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
-export const REPO = "seams-is/taskbox";
-export const FEED = "https://seams-is.github.io/taskbox/appcast.xml";
+// The feed every Mac reads (app/Info.plist SUFeedURL) is the one place the repo is named: GitHub Pages serves it at
+// https://OWNER.github.io/NAME/appcast.xml, and the releases it offers are OWNER/NAME's.
+export function repoOf(feed: string): string {
+  const m = /^https:\/\/([A-Za-z0-9-]+)\.github\.io\/([A-Za-z0-9._-]+)\/appcast\.xml$/.exec(feed);
+  if (!m) throw new Error(`app/Info.plist's SUFeedURL (${feed || "none"}) isn't https://OWNER.github.io/REPO/appcast.xml, which the release tools read the repo from`);
+  return `${m[1]}/${m[2]}`;
+}
+export const FEED = /<key>SUFeedURL<\/key>\s*<string>([^<]*)<\/string>/.exec(readFileSync(join(import.meta.dir, "..", "app", "Info.plist"), "utf8"))?.[1] ?? "";
+export const REPO = repoOf(FEED);
 export const KEEP = 10;
 const VERSION = /^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(?:-rc\.([1-9][0-9]{0,3}))?$/;
 

@@ -1,0 +1,228 @@
+// release/rollback.ts and release/tag.ts against a fake GitHub and a real git repo of their own (a bare origin and a
+// clone in temp folders). Never the real GitHub, the real repo, a Keychain or a key: the feed is signed with a test key.
+import { describe, expect, test } from "bun:test";
+import { sign } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { appcast } from "../release/appcast.ts";
+import type { Run } from "../release/publish.ts";
+import { compare, nextVersion, rollback, type Deps } from "../release/rollback.ts";
+import { tag, type Deps as TagDeps } from "../release/tag.ts";
+import { testKey } from "./publish-fixture.ts";
+import { tmp } from "./tmpclean.ts";
+
+const ok = (stdout = ""): Run => ({ code: 0, stdout, stderr: "" });
+const no = (stderr: string): Run => ({ code: 1, stdout: "", stderr });
+const svc = (v: string) => `// the version\nexport const SHELL_VERSION = "${v}";\n`;
+
+function sh(cwd: string, ...a: string[]): string {
+  const r = Bun.spawnSync(["/usr/bin/git", ...a], { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+  if (r.exitCode !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+}
+const put = (root: string, f: string, text: string) => (mkdirSync(join(root, f, ".."), { recursive: true }), writeFileSync(join(root, f), text));
+
+// origin: v1.0.0-rc.1 (a), then a PR merged (b) and the bump to rc.2, tagged v1.0.0-rc.2, then main moves on (c).
+function repo(o: { conflict?: boolean } = {}) {
+  const base = tmp("taskbox-rollback-");
+  const origin = join(base, "origin.git");
+  const root = join(base, "clone");
+  sh(base, "init", "--quiet", "--bare", "-b", "main", origin);
+  sh(base, "clone", "--quiet", origin, root);
+  sh(root, "checkout", "--quiet", "-b", "main");
+  put(root, "src/shell/service.ts", svc("1.0.0-rc.1"));
+  put(root, "a.txt", "a\n");
+  sh(root, "add", "-A");
+  sh(root, "commit", "--quiet", "-m", "first");
+  sh(root, "tag", "v1.0.0-rc.1");
+  sh(root, "checkout", "--quiet", "-b", "feature");
+  put(root, "b.txt", "b\n");
+  sh(root, "add", "-A");
+  sh(root, "commit", "--quiet", "-m", "add b");
+  sh(root, "checkout", "--quiet", "main");
+  sh(root, "merge", "--quiet", "--no-ff", "-m", "Merge pull request #2 from feature", "feature");
+  put(root, "src/shell/service.ts", svc("1.0.0-rc.2"));
+  sh(root, "commit", "--quiet", "-am", "release: 1.0.0-rc.2");
+  sh(root, "tag", "v1.0.0-rc.2");
+  put(root, "c.txt", "c\n");
+  if (o.conflict) put(root, "b.txt", "b, changed since\n");
+  sh(root, "add", "-A");
+  sh(root, "commit", "--quiet", "-m", "after the release");
+  sh(root, "push", "--quiet", "origin", "main", "--tags");
+  return { base, origin, root };
+}
+
+interface World {
+  draft?: boolean;
+  newer?: boolean; // a published release newer than the bad one
+  badFeed?: boolean; // the good release's feed isn't signed by the pinned key
+  noDispatch?: boolean; // the bad tag's pages.yml can't be run by hand
+  conflict?: boolean;
+  typed?: string;
+}
+
+function world(o: World = {}) {
+  const r = repo(o);
+  const key = testKey();
+  const other = testKey();
+  const content = Buffer.from(appcast({ version: "1.0.0-rc.1", zip: "Taskbox-v1.0.0-rc.1.zip", edSignature: "A".repeat(86) + "==", length: 9, date: new Date("2026-12-01T00:00:00Z") }));
+  const signer = o.badFeed ? other : key;
+  const feed = Buffer.concat([content, Buffer.from(`<!-- sparkle-signatures:\nedSignature: ${sign(null, content, signer.privateKey).toString("base64")}\nlength: ${content.length}\n-->\n`)]).toString("utf8");
+  const calls: string[][] = [];
+  const said: string[] = [];
+  const changing = (a: string[]) => (a[0] === "release" && ["edit", "delete"].includes(a[1]!)) || (a[0] === "workflow" && a[1] === "run") || (a[0] === "pr" && a[1] === "create");
+  const gh = async (a: string[]): Promise<Run> => {
+    calls.push(a);
+    if (a[0] === "release" && a[1] === "view" && a.includes("isDraft")) return a[2] === "v1.0.0-rc.2" ? ok(JSON.stringify({ isDraft: o.draft ?? false })) : no("release not found");
+    if (a[0] === "release" && a[1] === "list") return ok([...(o.newer ? ["v1.0.0-rc.3"] : []), "v1.0.0-rc.2", "v1.0.0-rc.1", "v0.9.0"].join("\n"));
+    if (a[0] === "release" && a[1] === "view") return ok(JSON.stringify({ assets: a[2] === "v0.9.0" ? [] : [{ name: "appcast.xml" }] }));
+    if (a[0] === "release" && a[1] === "download") return (writeFileSync(join(a[a.indexOf("--dir") + 1]!, "appcast.xml"), feed), ok());
+    if (a[0] === "api" && a[1]!.includes("pages.yml")) return ok(Buffer.from(o.noDispatch ? "on:\n  release:\n" : "on:\n  release:\n  workflow_dispatch:\n").toString("base64"));
+    if (a[0] === "run" && a[1] === "list") return ok("77\n");
+    if (a[0] === "pr" && a[1] === "create") return ok("https://github.com/o/r/pull/9\n");
+    if (changing(a)) return ok();
+    return no(`the fake gh doesn't know ${a.join(" ")}`);
+  };
+  const d: Deps = {
+    gh,
+    watch: async (a) => (calls.push(a), 0),
+    git: async (a, cwd) => {
+      const p = Bun.spawnSync(["/usr/bin/git", ...a], { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+      return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
+    },
+    feed: async () => feed,
+    edKey: key.pub,
+    root: r.root,
+    work: tmp("taskbox-rollback-work-"),
+    out: (l) => void said.push(l),
+    ask: async () => o.typed ?? "1.0.0-rc.2",
+    sleep: async () => {},
+  };
+  return { d, calls, said, changed: () => calls.filter(changing), ...r };
+}
+
+describe("rollback", () => {
+  test("next versions: the next candidate, or the next patch, past any tag", () => {
+    expect(nextVersion("4.0.0-rc.7", new Set())).toBe("4.0.0-rc.8");
+    expect(nextVersion("4.0.0-rc.7", new Set(["4.0.0-rc.8"]))).toBe("4.0.0-rc.9");
+    expect(nextVersion("4.0.0", new Set())).toBe("4.0.1");
+    expect(compare("4.0.0", "4.0.0-rc.9")).toBeGreaterThan(0);
+  });
+
+  test("a published release: made a draft, the earlier signed feed served again, and a PR that reverts it as the next version", async () => {
+    const w = world();
+    expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.changed()).toEqual([
+      ["release", "edit", "v1.0.0-rc.2", "--repo", expect.any(String), "--draft=true"],
+      ["workflow", "run", "pages.yml", "--repo", expect.any(String), "--ref", "v1.0.0-rc.2"],
+      ["pr", "create", "--repo", expect.any(String), "--base", "main", "--head", "rollback/v1.0.0-rc.3", "--title", "release: 1.0.0-rc.3, rolling 1.0.0-rc.2 back to 1.0.0-rc.1", "--body", expect.any(String)],
+    ]);
+    // The branch on origin: main, less b (the PR rc.2 brought), c kept, at the next version.
+    const tree = sh(w.origin, "ls-tree", "-r", "--name-only", "rollback/v1.0.0-rc.3").split("\n");
+    expect(tree).toEqual(["a.txt", "c.txt", "src/shell/service.ts"]);
+    expect(sh(w.origin, "show", "rollback/v1.0.0-rc.3:src/shell/service.ts")).toContain('SHELL_VERSION = "1.0.0-rc.3"');
+    expect(sh(w.root, "worktree", "list").split("\n").length).toBe(1);
+    expect(w.said.join("\n")).toContain("bun release/tag.ts 1.0.0-rc.3, then bun release/publish.ts 1.0.0-rc.3");
+  });
+
+  test("--dry-run says the plan and changes nothing", async () => {
+    const w = world();
+    expect(await rollback(w.d, "1.0.0-rc.2", true)).toBe(0);
+    expect(w.changed()).toEqual([]);
+    expect(sh(w.origin, "branch", "--list")).not.toContain("rollback/");
+    const said = w.said.join("\n");
+    expect(said).toContain("v1.0.0-rc.2 goes back to a draft");
+    expect(said).toContain("GitHub Pages serves v1.0.0-rc.1's signed feed again");
+    expect(said).toContain("Merge pull request #2 from feature");
+    expect(said).toContain("dry run: nothing was changed");
+  });
+
+  test("a draft is deleted with its tag, and nothing else", async () => {
+    const w = world({ draft: true });
+    expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.changed()).toEqual([["release", "delete", "v1.0.0-rc.2", "--repo", expect.any(String), "--yes", "--cleanup-tag"]]);
+  });
+
+  test("anything but the version typed stops it before anything changes", async () => {
+    const w = world({ typed: "yes" });
+    expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(1);
+    expect(w.changed()).toEqual([]);
+    expect(w.said.at(-1)).toBe("failed   stopped: nothing was changed");
+  });
+
+  for (const [o, why] of [
+    [{ newer: true }, "v1.0.0-rc.3 is newer than v1.0.0-rc.2"],
+    [{ badFeed: true }, "isn't signed by the Sparkle key the app pins"],
+    [{ noDispatch: true }, "can't be run by hand"],
+  ] as const)
+    test(`it stops, changing nothing, when ${why}`, async () => {
+      const w = world(o);
+      expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(1);
+      expect(w.changed()).toEqual([]);
+      expect(w.said.at(-1)).toContain(why);
+    });
+
+  test("a revert that conflicts with main opens no PR, and leaves no worktree", async () => {
+    const w = world({ conflict: true });
+    expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(1);
+    expect(w.changed().map((c) => c.slice(0, 2))).toEqual([["release", "edit"], ["workflow", "run"]]);
+    expect(w.said.at(-1)).toContain("conflicts with what main has changed since, so no PR was opened");
+    expect(sh(w.origin, "branch", "--list")).not.toContain("rollback/");
+    expect(sh(w.root, "worktree", "list").split("\n").length).toBe(1);
+    expect(existsSync(join(w.d.work, "forward"))).toBe(false);
+  });
+});
+
+describe("tag", () => {
+  function tagWorld(o: { version?: string; tagged?: boolean; checks?: string; runFails?: boolean; typed?: string } = {}) {
+    const calls: string[][] = [];
+    const said: string[] = [];
+    const gh = async (a: string[]): Promise<Run> => {
+      calls.push(a);
+      const p = a[1] ?? "";
+      if (a[0] === "api" && p.endsWith("/git/ref/heads/main")) return ok(`${"a".repeat(40)}\n`);
+      if (a[0] === "api" && p.includes("/contents/src/shell/service.ts")) return ok(Buffer.from(svc(o.version ?? "1.0.0-rc.2")).toString("base64"));
+      if (a[0] === "api" && p.includes("/git/ref/tags/")) return o.tagged ? ok(`${"b".repeat(40)}\n`) : no("HTTP 404: Not Found");
+      if (a[0] === "api" && a.includes("--paginate")) return ok(o.checks ?? "test\tcompleted\tsuccess\napp\tcompleted\tsuccess\npr-check\tcompleted\tskipped\n");
+      if (a[0] === "api" && a.includes("POST")) return ok();
+      if (a[0] === "run" && a[1] === "list") return ok("55\n");
+      return no(`the fake gh doesn't know ${a.join(" ")}`);
+    };
+    const d: TagDeps = { gh, watch: async (a) => (calls.push(a), o.runFails ? 1 : 0), out: (l) => void said.push(l), ask: async () => o.typed ?? "1.0.0-rc.2", sleep: async () => {} };
+    return { d, calls, said, tagged: () => calls.filter((c) => c.includes("POST")) };
+  }
+
+  test("tags main's head once its checks pass, then follows the release run and says what's next", async () => {
+    const w = tagWorld();
+    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.tagged()).toEqual([["api", "-X", "POST", expect.stringMatching(/\/git\/refs$/), "-f", "ref=refs/tags/v1.0.0-rc.2", "-f", `sha=${"a".repeat(40)}`]]);
+    expect(w.calls).toContainEqual(["run", "watch", "55", "--repo", expect.any(String), "--exit-status", "--interval", "10"]);
+    expect(w.said.at(-1)).toBe("the draft v1.0.0-rc.2 is ready. Next, in Terminal: bun release/publish.ts 1.0.0-rc.2");
+  });
+
+  for (const [o, why] of [
+    [{ version: "1.0.0-rc.1" }, "is 1.0.0-rc.1, not 1.0.0-rc.2"],
+    [{ tagged: true }, "v1.0.0-rc.2 exists already"],
+    [{ checks: "test\tin_progress\t\n" }, "checks still running"],
+    [{ checks: "test\tcompleted\tfailure\n" }, "checks didn't pass"],
+    [{ typed: "no" }, "stopped: nothing was tagged"],
+  ] as const)
+    test(`tags nothing when ${why}`, async () => {
+      const w = tagWorld(o);
+      expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(1);
+      expect(w.tagged()).toEqual([]);
+      expect(w.said.at(-1)).toContain(why);
+    });
+
+  test("--dry-run checks and tags nothing", async () => {
+    const w = tagWorld();
+    expect(await tag(w.d, "1.0.0-rc.2", true)).toBe(0);
+    expect(w.tagged()).toEqual([]);
+  });
+
+  test("a release run that fails says how to see why and what to do", async () => {
+    const w = tagWorld({ runFails: true });
+    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(1);
+    expect(w.said.at(-1)).toContain("--log-failed says why");
+  });
+});
