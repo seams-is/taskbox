@@ -1,5 +1,8 @@
 // Setting up a Mac to release taskbox: bun release/setup.ts, run by the owner in the Terminal app from a clone.
 // Safe to run again any time: it checks what is there and only asks about what isn't.
+// bun release/setup.ts --check: every key, identity, secret and setting a release needs, checked and changed in
+// no way, with no secret printed (docs/secrets.md lists them all): what is missing, different or near expiry says
+// so, and the exit status is 1.
 //   1. tools: gh installed and logged in, Apple's command line tools, bun at its pin in versions.json
 //   2. the Sparkle key in the login Keychain, through Sparkle's generate_keys at its pin: found, restored from an
 //      offline backup, or made (then backed up to a file the owner moves offline); checked against the key
@@ -56,7 +59,8 @@ export interface Deps {
   gh(args: string[]): Promise<Run>; // null-safe: code 127 when gh isn't installed
   tool(path: string, args: string[]): Promise<Run>; // Apple's own tools, by full path
   generateKeys(args: string[]): Promise<Run>; // Sparkle's generate_keys at its pin: the login Keychain
-  setupGithub(): Promise<number>; // release/setup-github.sh, on this Terminal
+  setupGithub(args?: string[]): Promise<number>; // release/setup-github.sh, on this Terminal
+  root: string; // this clone
   bunVersion: string;
   bunPin: string;
   plist: string; // this clone's app/Info.plist
@@ -279,6 +283,45 @@ export async function setup(d: Deps): Promise<number> {
   }
 }
 
+// --check: each part checked, the rest still checked after one fails. Changes nothing.
+export async function check(d: Deps): Promise<number> {
+  let problems = 0;
+  const part = async (title: string, f: () => Promise<void>) => {
+    d.out(`== ${title}`);
+    try {
+      await f();
+    } catch (e) {
+      if (!(e instanceof Stop)) throw e;
+      problems++;
+      d.out(`  MISSING  ${e.message}`);
+    }
+  };
+  await part("tools", () => tools(d));
+  await part("the Sparkle key", async () => {
+    d.out("reading the Sparkle key's public half from your login Keychain (allow it if macOS asks) ...");
+    const p = await d.generateKeys(["-p"]);
+    if (hasNoKey(p)) throw new Stop("there is no Sparkle key in your login Keychain. Run bun release/setup.ts to restore it from its offline backup.");
+    if (p.code !== 0) throw new Stop(keysProblem(p, "reading the Sparkle key"));
+    const key = keyIn(p.stdout);
+    const pinned = pinnedKey(d.plist);
+    if (!key) throw new Stop(`generate_keys didn't show a key this can read (${lastLine(p)}). This is a bug in release/setup.ts: report it.`);
+    if (key !== pinned) throw new Stop(`the Sparkle key in your login Keychain (${key}) isn't the one app/Info.plist pins (${pinned ?? "none"}). Run bun release/setup.ts.`);
+    d.out("  ok       the Sparkle key in your login Keychain is the one the app pins");
+    d.out("  NOTE     its offline backup can't be checked from here: keep the drive it is on somewhere safe");
+  });
+  await part("Developer ID identities", () => identities(d));
+  await part("the old release key (retired once v4.0.0-rc.6 is out)", async () => {
+    const left = [join(d.root, "signers", "allowed_signers"), join(homedir(), ".ssh", "taskbox-release")].filter((f) => d.exists(f));
+    for (const f of left) d.out(`  NOTE     still here: ${f} (docs/secrets.md says how to retire it)`);
+    if (!left.length) d.out("  ok       retired");
+  });
+  await part("GitHub", async () => {
+    if ((await d.setupGithub(["--check"])) !== 0) throw new Stop("release/setup-github.sh --check found something missing (above).");
+  });
+  d.out(problems ? `${problems} part${problems > 1 ? "s" : ""} need${problems > 1 ? "" : "s"} you (above). Nothing was changed.` : "everything a release needs is here. Nothing was changed.");
+  return problems ? 1 : 0;
+}
+
 if (import.meta.main) {
   const root = join(import.meta.dir, "..");
   const versions = JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { bun: { version: string } };
@@ -288,11 +331,17 @@ if (import.meta.main) {
     const [stdout, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     return { code, stdout, stderr: "" };
   };
-  process.exitCode = await setup({
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args[0] && args[0] !== "--check")) {
+    console.log("usage: bun release/setup.ts [--check]   (set up this Mac to release taskbox; --check only checks, and changes nothing)");
+    process.exit(2);
+  }
+  process.exitCode = await (args[0] === "--check" ? check : setup)({
     gh: async (a) => (Bun.which("gh") ? spawn(["gh", ...a]) : { code: 127, stdout: "", stderr: "gh: not found" }),
     tool: (p, a) => spawn([p, ...a]),
     generateKeys: async (a) => inherit([(gk ??= await sparkleTool(root, "generate_keys", (l) => console.log(l))), ...a]),
-    setupGithub: () => Bun.spawn(["/bin/bash", join(root, "release", "setup-github.sh")], { stdio: ["inherit", "inherit", "inherit"] }).exited,
+    setupGithub: (a = []) => Bun.spawn(["/bin/bash", join(root, "release", "setup-github.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited,
+    root,
     bunVersion: Bun.version,
     bunPin: versions.bun.version,
     plist: readFileSync(join(root, "app", "Info.plist"), "utf8"),
