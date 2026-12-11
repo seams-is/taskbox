@@ -397,8 +397,6 @@ enum Copy {
   static func appRemoveDataKept(name: String, size: String, path: String) -> String { "taskbox's \(name), \(size), at \(path): delete that folder when you no longer need it" }
   // app.remove.data-not-ours (label)
   static func appRemoveDataNotOurs(name: String, size: String, path: String) -> String { "\(name), \(size), at \(path): not taskbox's, left alone" }
-  // app.remove.data-maybe-ours (label)
-  static func appRemoveDataMaybeOurs(name: String, size: String, path: String, why: String) -> String { "\(name), \(size), at \(path): \(why), so it was left alone" }
   // app.remove.tailscale (label)
   static let appRemoveTailscale = "Tailscale: it is Tailscale's own app, not taskbox's"
   // app.remove.background (label)

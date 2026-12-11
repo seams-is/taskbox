@@ -1,6 +1,6 @@
 // Remove everything deletes only what is provably taskbox's in ~/.tart, with a fake Tart in a made-up home: VMs by
-// taskbox's names (now and in v2 and v3), images pinned in versions.json. The person's VMs and images, and a pinned
-// image their own tag may point at, are never touched. Keep my data deletes nothing and lists what stays.
+// taskbox's names (now and in v2 and v3), images of the repositories versions.json pins (by digest now, by :latest
+// before v4.0.0-rc.6). The person's VMs and images are never touched. Keep my data deletes nothing and lists what stays.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,8 +49,21 @@ const MINE = [
   { Name: "base-macos-0123456789ab-0123456789ab" }, // v3's tool base
   { Name: "job-m3x9k2ab-1a2b3c" }, // v2's job VM
   { Name: UBUNTU },
+  { Name: MACOS },
+  { Name: "ghcr.io/cirruslabs/ubuntu:latest" }, // pulled by tag before v4.0.0-rc.6
+  { Name: "ghcr.io/cirruslabs/macos-tahoe-base:latest" },
+  { Name: "ghcr.io/cirruslabs/macos-tahoe-xcode:latest" },
+  { Name: `ghcr.io/cirruslabs/ubuntu@sha256:${"1".repeat(64)}` }, // a digest an older versions.json pinned
 ];
-const THEIRS = [{ Name: "my-dev-vm" }, { Name: "tb" }, { Name: "job-anything" }, { Name: "ghcr.io/cirruslabs/macos-sequoia-base:latest" }, { Name: "ghcr.io/acme/tool@sha256:" + "a".repeat(64) }];
+const THEIRS = [
+  { Name: "my-dev-vm" },
+  { Name: "tb" },
+  { Name: "job-anything" },
+  { Name: "ghcr.io/cirruslabs/macos-sequoia-base:latest" },
+  { Name: "ghcr.io/cirruslabs/ubuntu-runner:latest" },
+  { Name: "ghcr.io/acme/tool@sha256:" + "a".repeat(64) },
+  { Name: "ghcr.io/cirruslabs/ubuntu" }, // a local VM someone named so: no tag, not an image
+];
 
 describe("which VMs and images are taskbox's", () => {
   test("taskbox's names, now and in v2 and v3; nothing else", () => {
@@ -58,7 +71,7 @@ describe("which VMs and images are taskbox's", () => {
     for (const n of ["tb", "my-vm", "job-anything", "job-j_ABCDEFGH", "base-macos-xyz", "tb-../x"]) expect(taskboxVm(n)).toBe(false);
   });
 
-  test("pinned images by digest are taskbox's; the person's VMs, tags and other images aren't", () => {
+  test("taskbox's images, pinned and old, are taskbox's; the person's VMs and other images aren't", () => {
     const t = fakeTart([...MINE, ...THEIRS]);
     const p = classify([...MINE, ...THEIRS], t.home);
     expect(p.ours.map((e) => e.name).sort()).toEqual(MINE.map((m) => m.Name).sort());
@@ -68,11 +81,12 @@ describe("which VMs and images are taskbox's", () => {
     expect(p.ours.find((e) => e.name === UBUNTU)!.path).toBe(join(t.home, "cache", "OCIs", UBUNTU.split("@")[0]!, UBUNTU.split("@")[1]!));
   });
 
-  test("a pinned image the person's own tag of the same repository may point at stays, with why", () => {
+  test("an upgraded Mac: the :latest images an older release pulled go with the pinned ones", () => {
     const tag = `${MACOS.split("@")[0]}:latest`;
     const p = classify([{ Name: MACOS }, { Name: tag }], mkdtempSync(join(root, "tag-")));
-    expect(p.ours).toEqual([]);
-    expect(p.notOurs.find((e) => e.name === MACOS)!.why).toContain("by its tag");
+    expect(p.ours.map((e) => e.name).sort()).toEqual([MACOS, tag].sort());
+    expect(p.ours.find((e) => e.name === tag)!.path).toEndWith(join("cache", "OCIs", "ghcr.io", "cirruslabs", "macos-tahoe-base", "latest"));
+    expect(p.notOurs).toEqual([]);
   });
 });
 
@@ -87,7 +101,7 @@ describe("Remove's data step", () => {
     for (const n of THEIRS) expect(t.calls.some((c) => c.endsWith(` ${n.Name}`))).toBe(false);
     expect([...t.listed.keys()].sort()).toEqual(THEIRS.map((m) => m.Name).sort());
     expect(steps).toHaveLength(MINE.length);
-    expect(steps[0]).toMatch(/^deleting taskbox's VMs and images: 1 of 6 \(\d+ (KB|MB)\)$/);
+    expect(steps[0]).toMatch(new RegExp(`^deleting taskbox's VMs and images: 1 of ${MINE.length} \\(\\d+ (KB|MB)\\)$`));
   });
 
   test("keep my data: nothing deleted, taskbox's listed with sizes and paths", async () => {

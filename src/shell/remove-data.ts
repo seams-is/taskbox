@@ -1,15 +1,16 @@
 // Remove's data: the Tart VMs and images taskbox pulled or made, which Remove everything deletes and Remove
-// taskbox, keep my data lists. Only what is provably taskbox's counts: an image pinned by digest in versions.json,
-// or a VM named by taskbox's own scheme, now or in an older version. Everything else in ~/.tart is the person's
-// and is never touched: it is listed as not taskbox's, left alone.
+// taskbox, keep my data lists. Only what is provably taskbox's counts: an image of one of the repositories
+// versions.json pins (by this release's digest, or an older release's tag or digest: ownImage), or a VM named by
+// taskbox's own scheme, now or in an older version. Everything else in ~/.tart is the person's and is never
+// touched: it is listed as not taskbox's, left alone.
 // rc.7's kept storage (a workspace's saved disk) joins ours here as its own kind, by its own record, so Remove
 // everything deletes it and keep my data lists it.
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { EMBEDDED } from "./embedded.ts";
 import { freeBytes, sizeText } from "./limits.ts";
 import { say } from "../copy/copy.ts";
 import { OWN_VM } from "./work/guard.ts";
+import { IMAGES, ownImage } from "./work/order.ts";
 import type { Tart } from "./work/tart.ts";
 
 // The VMs older versions named (src/jobs.ts, src/loop.ts, src/tools/base.ts before v4): v3's job VMs and tool bases,
@@ -17,14 +18,14 @@ import type { Tart } from "./work/tart.ts";
 const OLDER_VMS = [/^job-j_[0-9abcdefghjkmnpqrstvwxyz]{8}$/, /^base-(macos|linux)-[0-9a-f]{12}-[0-9a-f]{12}$/, /^job-[0-9a-z]{1,12}-[0-9a-f]{6}$/];
 export const taskboxVm = (name: string): boolean => OWN_VM.test(name) || OLDER_VMS.some((r) => r.test(name));
 
-// The images taskbox pulls, each by its digest (versions.json images).
-export const PINNED: string[] = Object.values((JSON.parse(EMBEDDED["versions.json"]) as { images: Record<string, { image: string }> }).images).map((i) => i.image);
+// The images this release pulls, each by its digest (versions.json images).
+export const PINNED: string[] = Object.values(IMAGES).map((i) => i.image);
 
 export interface Entry {
   name: string;
   path: string;
   bytes?: number; // the space it takes on disk; undefined when it can't be read
-  why?: string; // a pinned image left alone: why
+  why?: string; // one of ours Tart didn't delete: why
 }
 
 export interface Plan {
@@ -69,22 +70,17 @@ export function sizeOf(path: string): number | undefined {
   }
 }
 
-// What Tart lists, split into taskbox's and the rest. An image is by its repository and tag or digest; a pinned
-// image some tag of the same repository may point at is the person's too, so it stays.
-export function classify(vms: { Name: string; Running?: boolean }[], tartHome: string, pins: string[] = PINNED): Plan {
+// What Tart lists, split into taskbox's and the rest. An image is by its repository: each of taskbox's, by tag or
+// digest, the old ones from before v4.0.0-rc.6 (pulled as :latest) included, is taskbox's.
+export function classify(vms: { Name: string; Running?: boolean }[], tartHome: string): Plan {
   const plan: Plan = { ours: [], notOurs: [], running: [] };
-  const names = vms.map((v) => v.Name);
-  const tagged = new Set(names.filter((n) => n.includes("/") && !n.includes("@")).map((n) => n.slice(0, n.lastIndexOf(":"))));
   for (const v of vms) {
     const name = v.Name;
     if (typeof name !== "string" || name.includes("..")) continue;
     const entry: Entry = { name, path: pathOf(tartHome, name) };
     const bytes = sizeOf(entry.path);
     if (bytes !== undefined) entry.bytes = bytes;
-    const pinned = pins.includes(name);
-    const repo = name.split("@")[0]!;
-    if (pinned && tagged.has(repo)) plan.notOurs.push({ ...entry, why: say("remove.data-shared", { repo }) });
-    else if (pinned || (!name.includes("/") && taskboxVm(name))) {
+    if (ownImage(name) || (!name.includes("/") && taskboxVm(name))) {
       plan.ours.push(entry);
       if (v.Running) plan.running.push(name);
     } else plan.notOurs.push(entry);
