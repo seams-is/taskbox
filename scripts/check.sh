@@ -20,4 +20,7 @@ if [ -z "$bun" ] || [ "$("$bun" --version)" != "$pin" ]; then
     rm -f "$cache/bun.zip"
   fi
 fi
+# Some tests start bun by name.
+PATH="$(dirname "$bun"):$PATH"
+export PATH
 exec "$bun" "$repo/scripts/check.ts" "$@"

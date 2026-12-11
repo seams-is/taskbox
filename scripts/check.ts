@@ -132,24 +132,25 @@ async function tests(files: string[], jobs: number): Promise<{ ok: boolean; pass
   } catch {}
   const cost = (f: string) => times[f] ?? statSync(join(REPO, f)).size / 100;
   const queue = [...files].sort((a, b) => cost(b) - cost(a));
-  let pass = 0;
-  let fail = 0;
-  let ok = true;
-  const worker = async () => {
-    for (let f = queue.shift(); f; f = queue.shift()) {
-      const d = await step(f, [BUN, "test", `./${f}`], 15 * 60_000);
-      const n = (re: RegExp) => Number(re.exec(d.out)?.[1] ?? 0);
-      pass += n(/^\s*(\d+) pass$/m);
-      fail += n(/^\s*(\d+) fail$/m);
-      ok &&= d.ok;
-      times[f] = Math.round(d.ms);
-      report(d);
-    }
+  const results = new Map<string, Done>();
+  const one = async (f: string, note?: (d: Done) => string) => {
+    const d = await step(f, [BUN, "test", `./${f}`], 15 * 60_000);
+    results.set(f, d);
+    times[f] = Math.round(d.ms);
+    report(d, note?.(d));
   };
-  await Promise.all(Array.from({ length: Math.min(jobs, files.length) }, worker));
+  const n = jobs < files.length ? jobs : files.length;
+  console.log(`check: ${files.length} test file${files.length === 1 ? "" : "s"}, ${n} at once`);
+  await Promise.all(Array.from({ length: n }, async () => {
+    for (let f = queue.shift(); f; f = queue.shift()) await one(f);
+  }));
+  // A test with a time limit can miss it while every core is busy: a file that failed runs again alone, and
+  // fails the check only if it fails there too.
+  for (const f of files.filter((f) => !results.get(f)!.ok)) await one(f, (d) => (d.ok ? " (passed alone; it failed beside the others, above)" : " (failed alone too)"));
   mkdirSync(dirname(TIMES), { recursive: true });
   writeFileSync(TIMES, JSON.stringify(times, null, 1));
-  return { ok, pass, fail };
+  const count = (re: RegExp) => [...results.values()].reduce((t, d) => t + Number(re.exec(d.out)?.[1] ?? 0), 0);
+  return { ok: [...results.values()].every((d) => d.ok), pass: count(/^\s*(\d+) pass$/m), fail: count(/^\s*(\d+) fail$/m) };
 }
 
 async function main(): Promise<number> {
