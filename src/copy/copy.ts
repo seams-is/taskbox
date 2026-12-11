@@ -139,7 +139,6 @@ export const COPY = {
   "remove.data-step": { kind: "progress", text: "deleting taskbox's VMs and images: {n} of {of} ({size})" },
   "remove.data-unread": { kind: "fix", text: "Tart's list couldn't be read, so nothing in ~/.tart was deleted: taskbox's VMs there are named tb-…; delete the ones you don't need in Finder" },
   "remove.data-tart-failed": { kind: "label", text: "Tart didn't delete it" },
-  "remove.data-shared": { kind: "label", text: "an image of {repo} you pulled by its tag may be this one" },
   "remove.github-app": { kind: "fix", text: "Your GitHub App {slug} on GitHub: delete it at {url} if no other Mac uses it", app: true },
   // The app's setup: the whole-Mac account form.
   "app.whole-mac-ask": { kind: "label", text: "Whole-Mac work (Blender, Unreal, any app) runs in a separate account on this Mac, never yours. Choose it, or add a user for it.", app: true },

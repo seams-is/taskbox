@@ -231,7 +231,6 @@ export const APP = {
   "app.remove.data-left": { kind: "fix", text: "taskbox's {name}, {size} ({why}): delete the folder {path} in Finder", app: true },
   "app.remove.data-kept": { kind: "fix", text: "taskbox's {name}, {size}, at {path}: delete that folder when you no longer need it", app: true },
   "app.remove.data-not-ours": { kind: "label", text: "{name}, {size}, at {path}: not taskbox's, left alone", app: true },
-  "app.remove.data-maybe-ours": { kind: "label", text: "{name}, {size}, at {path}: {why}, so it was left alone", app: true },
   "app.remove.tailscale": { kind: "label", text: "Tailscale: it is Tailscale's own app, not taskbox's", app: true },
   "app.remove.background": { kind: "label", text: "taskbox's background process", app: true },
   "app.remove.background-left": { kind: "fix", text: "taskbox's background process ({why}): turn it off in System Settings, General, Login Items", app: true },

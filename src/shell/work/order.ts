@@ -33,6 +33,15 @@ export type ImagePin = { tag: string; image: string };
 export const IMAGES = (JSON.parse(EMBEDDED["versions.json"]) as { images: Record<"linux" | "macos" | "macosXcode", ImagePin> }).images;
 // What a VM job runs in when it names no image: one place, so the CLI and the executors agree.
 export const DEFAULT_IMAGES = { linux: IMAGES.linux.image, macos: IMAGES.macos.image } as const;
+// An image taskbox pulled: any of its own repositories (each pinned image's, and its tag's), by this release's
+// digest or an older one's: a :latest that releases before v4.0.0-rc.6 pulled by tag, or a digest a newer
+// versions.json replaced. An oldImage is one this release doesn't pin, which no job here needs. A person's own
+// images, of any other repository, are neither.
+const PINNED = new Set(Object.values(IMAGES).map((i) => i.image));
+const repoOf = (name: string) => name.replace(/@sha256:[0-9a-f]+$/, "").replace(/:[^/:]+$/, "");
+const OWN_REPOS = new Set(Object.values(IMAGES).flatMap((i) => [repoOf(i.image), repoOf(i.tag)]));
+export const ownImage = (name: string) => repoOf(name) !== name && OWN_REPOS.has(repoOf(name));
+export const oldImage = (name: string) => ownImage(name) && !PINNED.has(name);
 // The folder in the work folder whose contents come back as the job's outputs (taskbox run --out).
 export const OUT_DIR = "out";
 

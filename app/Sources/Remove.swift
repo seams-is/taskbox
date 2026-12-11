@@ -104,9 +104,7 @@ enum Remove {
     for e in d.left { r.left.append(Copy.appRemoveDataLeft(name: e.name, size: e.size, why: e.why ?? "", path: e.path)) }
     if !d.everything { for e in d.ours { r.stays.append(Copy.appRemoveDataKept(name: e.name, size: e.size, path: e.path)) } }
     if let u = d.unread { r.stays.append(u) }
-    for e in d.notOurs {
-      r.stays.append(e.why.map { Copy.appRemoveDataMaybeOurs(name: e.name, size: e.size, path: e.path, why: $0) } ?? Copy.appRemoveDataNotOurs(name: e.name, size: e.size, path: e.path))
-    }
+    for e in d.notOurs { r.stays.append(Copy.appRemoveDataNotOurs(name: e.name, size: e.size, path: e.path)) }
   }
 
   // The Secure Enclave keys taskbox made: the person key and its pin (PersonKey.swift), and the device keys by the hashes it wrote when it made them (src/shell/keys.ts).
