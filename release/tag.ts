@@ -4,6 +4,7 @@
 // on GitHub, which starts release.yml, then follows that run live. What comes next: bun release/publish.ts VERSION.
 import { bundleVersion, REPO } from "./appcast.ts";
 import { type Run, spawn, Stop } from "./publish.ts";
+import { guardClone } from "./clone.ts";
 
 export interface Deps {
   gh(args: string[]): Promise<Run>; // stdout and stderr captured
@@ -91,6 +92,7 @@ if (import.meta.main) {
     console.log("usage: bun release/tag.ts VERSION [--dry-run]   (tag main's head vVERSION, which starts the release run, and follow it)");
     process.exit(2);
   }
+  await guardClone(dryRun);
   process.exitCode = await tag(
     {
       gh: (a) => spawn(["gh", ...a]),
