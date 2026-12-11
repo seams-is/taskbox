@@ -181,7 +181,7 @@ describe("7. Silence is never success", () => {
     answer(o, MAC_B, { items: [{ id: "k", state: "running", from: MAC_C, kind: "linux" }] });
     o.at(3 * M);
     const v = view(o.m, o.now);
-    expect(v.alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", id: "k" }));
+    expect(v.alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: MAC_B, text: expect.stringContaining("running k:") }));
   });
 });
 

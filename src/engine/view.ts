@@ -246,11 +246,12 @@ export interface View {
   banner?: string;
 }
 
-// The items a peer held at its last read that are still open, once that read is 3 min old in time this Mac
-// was awake: "lost contact".
-export function lostContact(p: Peer, f: Facts, now: number): string[] {
-  if (p.pairing !== "paired" || !p.read || awakeSince(f, p.read.at, now) < LOST_MS) return [];
-  return p.read.status.items.filter((i) => !isFinal(i.state)).map((i) => i.id);
+// The items this Mac sent that a peer held at its last read and that are still open, once that read is 3 min
+// old in time this Mac was awake and on the tailnet: "lost contact". None while this Mac is itself cut off: that
+// outage is its own, and its banner says so. Other Macs' work and GitHub jobs there are theirs to watch.
+export function lostContact(p: Peer, f: Facts, now: number, me: string): string[] {
+  if (p.pairing !== "paired" || !p.read || f.cut || !f.tailnet.selfOnline || awakeSince(f, p.read.at, now) < LOST_MS) return [];
+  return p.read.status.items.filter((i) => i.from === me && !isFinal(i.state)).map((i) => i.id);
 }
 
 export function view(m: Model, now: number): View {
@@ -258,7 +259,7 @@ export function view(m: Model, now: number): View {
   const self = headline(mine);
   const peers = Object.values(m.peers).map((p) => {
     const offers = p.pairing === "paired" ? peerOffers(p.read?.status) : undefined;
-    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now), ...(offers ? { offers } : {}) };
+    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.name), ...(offers ? { offers } : {}) };
   });
   const needsYou: NeedsYou[] = [];
   const alarms: Alarm[] = [];
@@ -274,7 +275,9 @@ export function view(m: Model, now: number): View {
     // It still trusts this Mac's old approval key, and no handover can be made for it (src/shell/handover.ts).
     if (m.peers[p.name]!.pairing === "paired" && m.peers[p.name]!.handover === "lost") needsYou.push({ mac: p.name, text: say("mac.handover-lost", { mac: p.name }), action: "" });
     if (m.peers[p.name]!.pairing === "key-changed") alarms.push({ kind: "key-changed", peer: p.name, text: say("pair.new-key-alarm", { mac: p.name }) });
-    for (const id of p.lostContact) alarms.push({ kind: "lost-contact", peer: p.name, id, since: read?.at, text: say("item.lost-contact", { id, mac: p.name }) });
+    // One alarm per paired Mac, however many of this Mac's jobs it held: a blip is never a notification per job.
+    const lost = p.lostContact;
+    if (lost.length) alarms.push({ kind: "lost-contact", peer: p.name, since: read?.at, text: lost.length === 1 ? say("item.lost-contact", { id: lost[0]!, mac: p.name }) : say("item.lost-contact-many", { n: lost.length, mac: p.name }) });
   }
   // Invariant 2 across the network: one id open on two boxes is never guessed away, only shown.
   const holders = new Map<string, string[]>();
@@ -283,9 +286,11 @@ export function view(m: Model, now: number): View {
   for (const p of Object.values(m.peers)) if (p.pairing === "paired") for (const i of p.read?.status.items ?? []) if (!isFinal(i.state)) hold(i.id, p.name);
   for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: say("item.may-run-twice", { id, macs: macs.join(" and ") }) });
   if (mine.health === "failing") alarms.push({ kind: "failing", text: say("alarm.failing") });
-  const offline = !m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired");
-  if (offline) alarms.push({ kind: "this-mac-offline", text: say("alarm.offline") });
-  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: say("alarm.offline") } : {}) };
+  // This Mac's own outage, said as its own: Tailscale down here, or no working network under it.
+  const cut = m.facts.cut?.why ?? (!m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired") ? "signed-out" : undefined);
+  const offline = cut && say(cut === "no-network" ? "alarm.no-network" : "alarm.offline");
+  if (offline) alarms.push({ kind: "this-mac-offline", text: offline });
+  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: offline } : {}) };
 }
 
 // What pairing with peer lets it do here, from this Mac's offers and Ask first: shown wherever a pairing is

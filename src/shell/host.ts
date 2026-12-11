@@ -224,7 +224,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
         failing,
         sleeps: sleeping,
         ...(await fileVault().then((on) => (on === undefined ? {} : { fileVault: on }))),
-        tailnet: { selfOnline: up, peers: {} },
+        tailnet: { selfOnline: up, ...(up && t.state.linked === false ? { linked: false } : {}), peers: {} },
         addresses,
         ...(t.ok ? { names: namesIn(t.state) } : {}),
       };

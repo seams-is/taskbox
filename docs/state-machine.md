@@ -287,10 +287,10 @@ stateDiagram-v2
 
 | Row | From | To | When |
 | --- | --- | --- | --- |
-| R1 | fresh | stale | no answer for 40 s |
+| R1 | fresh | stale | no answer for 40 s, or this Mac cut off |
 | R2 | stale | fresh | answer |
-| R3 | stale | offline | 3 min of this Mac awake, Tailscale says peer offline |
-| R4 | stale | not-answering | 3 min of this Mac awake, Tailscale says peer online |
+| R3 | stale | offline | 3 min of this Mac awake and on the tailnet, Tailscale says peer offline |
+| R4 | stale | not-answering | 3 min of this Mac awake and on the tailnet, Tailscale says peer online |
 | R5 | offline | fresh | answer |
 | R6 | not-answering | fresh | answer |
 | R7 | offline | not-answering | Tailscale sees it come online |

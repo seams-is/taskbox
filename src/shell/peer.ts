@@ -469,9 +469,21 @@ export class Peers {
         } else void this.readPeer(m.from);
         return reply({});
       }
-      case "tell":
-        a.notice(`${m.from}: ${String(m.body.id).slice(0, 64)}: ${String(m.body.text).slice(0, 200)}`);
+      case "tell": {
+        // A hint that something this Mac sent ended there: its status is read now. A job's end is then told from
+        // that read (P.read), once, or from the first read after this Mac is back if this one fails. A service's
+        // end, or anything from a Mac too old to list its services, is told from the hint itself.
+        const id = String(m.body.id).slice(0, 64);
+        const text = String(m.body.text).slice(0, 200);
+        void this.readPeer(m.from)
+          .catch(() => undefined)
+          .then(() => {
+            const st = a.model.peers[m.from]?.read?.status;
+            const job = st?.items.some((i) => i.id === id) || (st?.services && !st.services.some((s) => s.id === id));
+            if (!job) a.notice(`${m.from}: ${id}: ${text}`);
+          });
         return reply({});
+      }
       case "pair-ask":
         return this.asked(m, key, from);
       case "pair-reveal": {
