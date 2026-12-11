@@ -1,0 +1,176 @@
+// release/setup-github.sh against a fake gh: every step shows itself, a failure says what to do, a secret goes
+// to gh on stdin and nowhere else, and a mistake stops the script before it stores anything. Never the real GitHub.
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmp } from "./tmpclean.ts";
+
+const SCRIPT = join(import.meta.dir, "..", "release", "setup-github.sh");
+const P12_BYTES = "p12-bytes-\u0001\u0002";
+const SECRET_PASSWORD = "hunter2-the-p12-password";
+const P8_TEXT = "-----BEGIN PRIVATE KEY-----\nTOPSECRETKEYBODY\n-----END PRIVATE KEY-----\n";
+const PROFILE_BYTES = "profile-bytes";
+
+// The fake gh keeps one file per stored secret (its stdin), logs every call's arguments, and answers by environment:
+// FAIL_SECRET=NAME, NO_LOGIN=1, NO_PAGES=1, PAGES_ERROR=1, HAS_RULESET=1, HAS_TAG_RULE=1, FAIL_API=PATH-substring.
+const FAKE_GH = `#!/bin/bash
+echo "gh $*" >> "$FAKE/calls.log"
+case "$1" in
+  auth) [ -z "\${NO_LOGIN:-}" ] || { echo "gh: you are not logged in (fake)" >&2; exit 1; } ;;
+  secret)
+    [ "$2" = set ] || exit 9
+    name=$3
+    cat > "$FAKE/secrets/$name"
+    [ "\${FAIL_SECRET:-}" != "$name" ] || { echo "gh: HTTP 403 (fake)" >&2; exit 1; }
+    ;;
+  api)
+    shift
+    all="$*"
+    path="" method=GET input=""
+    while [ $# -gt 0 ]; do
+      case "$1" in -X) method=$2; shift ;; --input) input=$2; shift ;; repos/*) path=$1 ;; esac
+      shift
+    done
+    n=$(ls "$FAKE/bodies" | wc -l | tr -d ' ')
+    [ -z "$input" ] || cat > "$FAKE/bodies/$n-$method-\${path//\\//_}"
+    if [ -n "\${FAIL_API:-}" ] && [[ "$path" == *"$FAIL_API"* ]] && [ "$method" != GET ]; then echo "gh: HTTP 403 (fake)" >&2; exit 1; fi
+    case "$method $path" in
+      "GET repos/seams-is/taskbox/pages")
+        [ -z "\${PAGES_ERROR:-}" ] || { echo "gh: HTTP 500 (fake)" >&2; exit 1; }
+        [ -z "\${NO_PAGES:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+      "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || echo 41 ;;
+      "GET repos/seams-is/taskbox/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
+      "GET repos/seams-is/taskbox/rulesets/7")
+        if [[ "$all" == *--jq\\ .name* ]]; then echo "Main rules"; else echo '{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}'; fi ;;
+    esac
+    ;;
+esac
+`;
+
+function run(o: { env?: Record<string, string>; answers?: (f: { p12: string; p8: string; prof: string }) => string[]; files?: Record<string, string | null> } = {}) {
+  const root = tmp("taskbox-setup-gh-");
+  const fake = join(root, "fake");
+  const bin = join(root, "bin");
+  for (const d of [bin, join(fake, "secrets"), join(fake, "bodies")]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(bin, "gh"), FAKE_GH);
+  chmodSync(join(bin, "gh"), 0o755);
+  const f = { p12: join(root, "id.p12"), p8: join(root, "AuthKey_X.p8"), prof: join(root, "app.provisionprofile") };
+  const contents: Record<string, string | null> = { p12: P12_BYTES, p8: P8_TEXT, prof: PROFILE_BYTES, ...o.files };
+  for (const k of ["p12", "p8", "prof"] as const) if (contents[k] !== null) writeFileSync(f[k], contents[k]!);
+  const answers = o.answers ? o.answers(f) : [f.p12, SECRET_PASSWORD, f.p8, "KEYID12345", "issuer-uuid-1234", f.prof];
+  const r = spawnSync("/bin/bash", [SCRIPT], {
+    input: answers.join("\n") + "\n",
+    encoding: "utf8",
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FAKE: fake, ...o.env },
+    timeout: 30_000,
+  });
+  const secrets = Object.fromEntries(readdirSync(join(fake, "secrets")).map((n) => [n, readFileSync(join(fake, "secrets", n), "utf8")]));
+  const calls = existsSync(join(fake, "calls.log")) ? readFileSync(join(fake, "calls.log"), "utf8") : "";
+  const bodies = Object.fromEntries(readdirSync(join(fake, "bodies")).map((n) => [n, readFileSync(join(fake, "bodies", n), "utf8")]));
+  return { r, out: r.stdout + r.stderr, secrets, calls, bodies };
+}
+
+describe("release/setup-github.sh", () => {
+  test("stores each secret from stdin, shows every step, and never prints or passes a secret as an argument", () => {
+    const { r, out, secrets, calls } = run();
+    expect(r.status).toBe(0);
+    expect(secrets).toEqual({
+      DEVELOPER_ID_P12: Buffer.from(P12_BYTES).toString("base64"),
+      DEVELOPER_ID_P12_PASSWORD: SECRET_PASSWORD,
+      NOTARY_KEY: P8_TEXT,
+      NOTARY_KEY_ID: "KEYID12345",
+      NOTARY_ISSUER: "issuer-uuid-1234",
+      DEVELOPER_ID_PROFILE: Buffer.from(PROFILE_BYTES).toString("base64"),
+    });
+    for (const n of Object.keys(secrets)) expect(out).toContain(`storing the release secret ${n} ...`);
+    for (const s of [SECRET_PASSWORD, "TOPSECRETKEYBODY", Buffer.from(P12_BYTES).toString("base64"), Buffer.from(PROFILE_BYTES).toString("base64")]) {
+      expect(out).not.toContain(s);
+      expect(calls).not.toContain(s);
+    }
+    expect(calls).toContain("gh secret set DEVELOPER_ID_P12_PASSWORD --env release --repo seams-is/taskbox");
+    for (const step of ["checking gh is logged in", "setting the release environment", "setting GitHub Pages", "reading the repo's branch ruleset", "creating a branch ruleset for main"]) expect(out).toContain(step);
+    expect(out).toContain("Done.");
+  });
+
+  test("a new ruleset is made when there is none, and an existing one keeps its name and branches", () => {
+    const fresh = run();
+    expect(Object.keys(fresh.bodies).some((k) => k.includes("POST-repos_seams-is_taskbox_rulesets"))).toBe(true);
+    const kept = run({ env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" } });
+    expect(kept.r.status).toBe(0);
+    const put = Object.entries(kept.bodies).find(([k]) => k.includes("PUT-repos_seams-is_taskbox_rulesets_7"));
+    const body = JSON.parse(put![1]);
+    expect(body.name).toBe("Main rules");
+    expect(body.conditions.ref_name.include).toEqual(["refs/heads/main"]);
+    expect(kept.out).toContain("takes v* tags already");
+    expect(kept.calls).not.toContain("deployment-branch-policies -f");
+  });
+
+  test("Pages that are off are turned on; any other Pages error stops with what to do", () => {
+    const off = run({ env: { NO_PAGES: "1" } });
+    expect(off.r.status).toBe(0);
+    expect(off.out).toContain("GitHub Pages is off: turning it on");
+    expect(off.calls).toContain("gh api -X POST repos/seams-is/taskbox/pages");
+    const broken = run({ env: { PAGES_ERROR: "1" } });
+    expect(broken.r.status).toBe(1);
+    expect(broken.out).toContain("FAILED while setting GitHub Pages");
+    expect(broken.out).toContain("HTTP 500");
+    expect(broken.out).toContain("then run this again");
+  });
+
+  test("gh not logged in says so and what to do, before asking for anything", () => {
+    const { r, out, secrets } = run({ env: { NO_LOGIN: "1" } });
+    expect(r.status).toBe(1);
+    expect(out).toContain("FAILED while checking gh is logged in");
+    expect(out).toContain("Run gh auth login");
+    expect(out).not.toContain("Path to the .p12");
+    expect(secrets).toEqual({});
+  });
+
+  test("a missing file, an empty file, an empty secret and an empty ID each stop with a message, and store nothing", () => {
+    const cases: { name: string; run: ReturnType<typeof run>; says: string }[] = [
+      { name: "missing p12", run: run({ answers: () => ["/nonexistent/id.p12"] }), says: "there is no file at /nonexistent/id.p12" },
+      { name: "empty p8", run: run({ files: { p8: "" } }), says: "is empty" },
+      { name: "empty password", run: run({ answers: (f) => [f.p12, ""] }), says: "nothing was typed for \"The .p12's password\"" },
+      { name: "empty key id", run: run({ answers: (f) => [f.p12, SECRET_PASSWORD, f.p8, ""] }), says: "nothing was typed for \"Its Key ID\"" },
+      { name: "empty issuer", run: run({ answers: (f) => [f.p12, SECRET_PASSWORD, f.p8, "KEYID12345", ""] }), says: "nothing was typed for \"Its Issuer ID\"" },
+      { name: "no answers", run: run({ answers: () => [] }), says: "no path was typed" },
+    ];
+    for (const c of cases) {
+      expect({ name: c.name, status: c.run.r.status }).toEqual({ name: c.name, status: 1 });
+      expect(c.run.out).toContain("FAILED while asking");
+      expect(c.run.out).toContain(c.says);
+      expect(c.run.secrets).toEqual({});
+      expect(c.run.calls).not.toContain("secret set");
+    }
+  });
+
+  test("a secret GitHub refuses stops the run with what happened and what to do, and later secrets aren't tried", () => {
+    const { r, out, secrets } = run({ env: { FAIL_SECRET: "NOTARY_KEY" } });
+    expect(r.status).toBe(1);
+    expect(out).toContain("FAILED while storing the release secret NOTARY_KEY");
+    expect(out).toContain("HTTP 403");
+    expect(out).toContain("then run this again");
+    expect(Object.keys(secrets)).not.toContain("NOTARY_ISSUER");
+    expect(out).not.toContain("TOPSECRETKEYBODY");
+  });
+
+  test("a failed setting is named, with its message and what to do", () => {
+    for (const where of ["environments/release", "pages", "rulesets"]) {
+      const { r, out } = run({ env: { FAIL_API: where } });
+      expect({ where, status: r.status }).toEqual({ where, status: 1 });
+      expect(out).toContain("FAILED while");
+      expect(out).toContain("HTTP 403");
+      expect(out).toContain("run this again");
+      expect(out).not.toContain("STOPPED while");
+    }
+  });
+
+  test("nothing in the script hides a failure", () => {
+    const text = readFileSync(SCRIPT, "utf8");
+    expect(text).toContain("set -euo pipefail");
+    expect(text).not.toMatch(/2>\s*\/dev\/null/);
+    expect(text).not.toMatch(/\|\|\s*true/);
+    expect(text).not.toMatch(/\bset -x\b/);
+  });
+});

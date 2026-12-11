@@ -1,6 +1,6 @@
 #!/bin/sh
 # The VM self-test, inside a fresh macOS VM: sh selftest-guest.sh fresh|upgrade|move, from the kit's folder
-# (selftest-kit.ts built it; selftest-box.sh copied it in). It runs as the image's user, the one logged in at
+# (selftest-kit.ts built it; selftest-mac.sh copied it in). It runs as the image's user, the one logged in at
 # the VM's screen, which needs sudo without a password. sudo installer stands in for the person who opens the
 # pkg and approves it in Installer.app; nothing after that uses sudo.
 #   fresh:   1 the candidate's pkg on a fresh Mac, 4 commands, 6 the user's environment, 7 Remove

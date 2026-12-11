@@ -2,12 +2,12 @@
 # The VM self-test of a release candidate: release/selftest.sh VERSION, from a checkout holding the tag
 # vVERSION. Run it before approving the release run; exit 0 means the candidate passed.
 # It builds the candidate and the last published release, signed by a key made for this run
-# (selftest-kit.ts), sends them over ssh to the box with selftest-box.sh, which runs them in fresh macOS
-# VMs from the pinned image (selftest-guest.sh) and always deletes the VMs. Nothing is installed on the box.
+# (selftest-kit.ts), sends them over ssh to the Mac with selftest-mac.sh, which runs them in fresh macOS
+# VMs from the pinned image (selftest-guest.sh) and always deletes the VMs. Nothing is installed on the Mac.
 # Settings, asked for once and kept in ~/.config/taskbox/selftest:
-#   BOX    the ssh address of the account that runs the box's VMs, as ACCOUNT@HOST
+#   MAC    the ssh address of the account that runs the Mac's VMs, as ACCOUNT@HOST
 #   IMAGE  the pinned macOS image, NAME@sha256:DIGEST, which that account has pulled
-#   TART   Tart's path on the box
+#   TART   Tart's path on the Mac
 set -u
 USAGE="Type release/selftest.sh VERSION, with VERSION the candidate's, like 3.0.0-rc.11."
 VERSION=${1:-}
@@ -22,8 +22,10 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/taskbox/selftest"
 
 # Settings: read, else asked for at a terminal and kept; never guessed.
-BOX="" IMAGE="" TART=""
+MAC="" IMAGE="" TART=""
 [ -f "$SETTINGS" ] && . "$SETTINGS"
+# An earlier run kept the address as BOX.
+[ -n "$MAC" ] || MAC=${BOX:-}
 ask() {
   key=$1 what=$2 check=$3
   eval "val=\${$key}"
@@ -36,9 +38,9 @@ ask() {
   /bin/mkdir -p "$(dirname "$SETTINGS")"
   { /usr/bin/grep -v "^$key=" "$SETTINGS" 2>/dev/null; printf "%s='%s'\n" "$key" "$val"; } > "$SETTINGS.new" && /bin/mv "$SETTINGS.new" "$SETTINGS"
 }
-ask BOX "The ssh address of the box account that runs its VMs (it has Tart and the macOS image), as ACCOUNT@HOST." '^[a-z_][a-z0-9_.-]*@[A-Za-z0-9.-]+$'
-ask IMAGE "The macOS image the VMs start from, pinned by digest, as NAME@sha256:DIGEST. On the box, taskbox settings show names the box's own." '^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
-ask TART "Tart's path on the box, as the box's account runs it." '^/[A-Za-z0-9._/-]+$'
+ask MAC "The ssh address of the Mac account that runs its VMs (it has Tart and the macOS image), as ACCOUNT@HOST." '^[a-z_][a-z0-9_.-]*@[A-Za-z0-9.-]+$'
+ask IMAGE "The macOS image the VMs start from, pinned by digest, as NAME@sha256:DIGEST. On the Mac, taskbox settings show names the Mac's own." '^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
+ask TART "Tart's path on the Mac, as the Mac's account runs it." '^/[A-Za-z0-9._/-]+$'
 
 LOG_DIR="$HOME/Library/Logs/taskbox-selftest"
 /bin/mkdir -p "$LOG_DIR"
@@ -47,22 +49,22 @@ WORK=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/taskbox-selftest.XXXXXX")
 trap '/bin/rm -rf "$WORK"' EXIT
 
 {
-  echo "release self-test of v$VERSION on $BOX, from $IMAGE"
+  echo "release self-test of v$VERSION on $MAC, from $IMAGE"
   echo "building the kit ..."
   if ! (cd "$HERE/.." && bun --no-install "$HERE/selftest-kit.ts" "$VERSION" "$WORK/kit"); then
     echo "selftest v$VERSION: failed: the kit couldn't be built (above)"
     exit 1
   fi
-  /bin/cp "$HERE/selftest-box.sh" "$HERE/selftest-guest.sh" "$WORK/kit/"
-  echo "sending the kit to $BOX ..."
+  /bin/cp "$HERE/selftest-mac.sh" "$HERE/selftest-guest.sh" "$WORK/kit/"
+  echo "sending the kit to $MAC ..."
   RUN="taskbox-selftest-kit-$(/bin/date +%s)-$$"
-  if ! /usr/bin/tar -C "$WORK/kit" -czf - . | /usr/bin/ssh -o BatchMode=yes "$BOX" "/bin/mkdir -m 700 \"\$HOME/$RUN\" && /usr/bin/tar -xzf - -C \"\$HOME/$RUN\""; then
-    echo "selftest v$VERSION: failed: the kit couldn't be sent. Check that ssh $BOX works without a password prompt."
+  if ! /usr/bin/tar -C "$WORK/kit" -czf - . | /usr/bin/ssh -o BatchMode=yes "$MAC" "/bin/mkdir -m 700 \"\$HOME/$RUN\" && /usr/bin/tar -xzf - -C \"\$HOME/$RUN\""; then
+    echo "selftest v$VERSION: failed: the kit couldn't be sent. Check that ssh $MAC works without a password prompt."
     exit 1
   fi
-  echo "done: the kit is on the box"
-  # -tt: a dropped connection hangs up the box's side, which then deletes its VM and resumes the box.
-  /usr/bin/ssh -tt -o BatchMode=yes -o ServerAliveInterval=30 "$BOX" "cd \"\$HOME/$RUN\" && /bin/sh selftest-box.sh '$IMAGE' '$TART'" < /dev/null
+  echo "done: the kit is on the Mac"
+  # -tt: a dropped connection hangs up the Mac's side, which then deletes its VM and resumes the Mac.
+  /usr/bin/ssh -tt -o BatchMode=yes -o ServerAliveInterval=30 "$MAC" "cd \"\$HOME/$RUN\" && /bin/sh selftest-mac.sh '$IMAGE' '$TART'" < /dev/null
   code=$?
   if [ $code -eq 0 ]; then echo "selftest v$VERSION: passed"; else echo "selftest v$VERSION: failed: the failing step and its log are above"; fi
   exit $code
