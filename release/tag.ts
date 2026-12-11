@@ -1,9 +1,9 @@
 // Starting a release: bun release/tag.ts VERSION [--dry-run], run by the owner in Terminal once the release PR
 // (SHELL_VERSION in src/shell/service.ts set to VERSION) is merged. It checks main's head is that version, that every
-// check on that commit passed and that the tag is new; once the owner types the version it tags main's head vVERSION
+// check on that commit passed and that the tag is new; once the owner presses Enter it tags main's head vVERSION
 // on GitHub, which starts release.yml, then follows that run live. What comes next: bun release/publish.ts VERSION.
 import { bundleVersion, REPO } from "./appcast.ts";
-import { type Run, spawn, Stop } from "./publish.ts";
+import { confirm, type Run, spawn, Stop } from "./publish.ts";
 import { guardClone } from "./clone.ts";
 
 export interface Deps {
@@ -62,7 +62,9 @@ export async function tag(d: Deps, version: string, dryRun: boolean): Promise<nu
       d.out(`dry run: would tag ${sha.slice(0, 7)} ${tag}, which starts release.yml; nothing was changed`);
       return 0;
     }
-    if ((await d.ask(`Type ${version} to tag ${sha.slice(0, 7)} ${tag} and start the release run, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was tagged");
+    d.out("");
+    d.out(`Tagging ${sha.slice(0, 7)} (main's head) ${tag} starts release.yml, which builds, signs and notarizes a draft ${tag}. Nothing is published until bun release/publish.ts ${version}.`);
+    await confirm(d.ask, `tag ${sha.slice(0, 7)} ${tag} and start the release run`, "stopped: nothing was tagged");
     d.out(`tagging ${sha.slice(0, 7)} ${tag}`);
     await ghOut(d, ["api", "-X", "POST", `repos/${REPO}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${sha}`], `${tag} couldn't be made`);
     d.out("waiting for the release run to start");

@@ -1,5 +1,5 @@
 // Publishing a release from the owner's Mac (release/publish.ts), against a fake GitHub, fake Apple tools and a fake
-// sign_update with a test key: it checks the draft first, signs only once the version is typed, signs nothing a Mac
+// sign_update with a test key: it checks the draft first, signs only once Enter is pressed, signs nothing a Mac
 // wouldn't take, publishes only a feed signed by the key the app pins, and puts that feed up on the release channel.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -43,7 +43,7 @@ describe("publish", () => {
     expect(w.calls[edit(w.calls)]).toEqual(["gh", "release", "edit", "v4.0.0", "--draft=false", "--prerelease=false"]);
   });
 
-  test("signs and publishes nothing for a draft that fails a check, or when the version isn't typed", async () => {
+  test("signs and publishes nothing for a draft that fails a check, or when Enter isn't pressed", async () => {
     for (const [o, why] of [
       [{ typed: "yes" }, "stopped: nothing was signed or published"],
       [{ draft: false }, "is published already"],

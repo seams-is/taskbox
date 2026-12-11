@@ -2,7 +2,7 @@
 // clone. The release run leaves a draft: the zip and the pkg, signed with Developer ID and notarized, and appcast.xml
 // with the new item unsigned. No Sparkle key is in CI; it is only in the owner's login Keychain. This checks the
 // draft's app and pkg with Apple's own tools, shows the tag's commit and every PR merged since the last release,
-// and once the owner types the version, signs the zip and the whole feed with Sparkle's sign_update (at its pin in
+// and once the owner presses Enter, signs the zip and the whole feed with Sparkle's sign_update (at its pin in
 // versions.json), checks both against the key the app pins (app/Info.plist SUPublicEDKey), uploads the feed,
 // publishes the draft and puts the feed up on the release channel (channel.ts). A Mac takes only a feed signed by
 // that key (SURequireSignedFeed), so a GitHub token alone can't ship an update.
@@ -36,6 +36,13 @@ export interface Draft {
 }
 
 export class Stop extends Error {}
+
+// One key goes on: Enter. Ctrl-C stops; so does any typed answer, or no Terminal to answer in (ask gives undefined).
+export async function confirm(ask: (q: string) => Promise<string | undefined>, action: string, stopped: string): Promise<void> {
+  const a = await ask(`Press Enter to ${action}, or Ctrl-C to stop: `);
+  if (a === undefined) throw new Stop(`${stopped}: there's no Terminal to confirm in. Run this in Terminal.`);
+  if (a.trim() !== "") throw new Stop(`${stopped}: only Enter goes on`);
+}
 export const FEED_ASSET = "appcast.xml";
 const CODESIGN = "/usr/bin/codesign";
 const SPCTL = "/usr/sbin/spctl";
@@ -169,7 +176,7 @@ export const publishFlags = (version: string) => ["--draft=false", `--prerelease
 export async function publish(d: Deps, version: string): Promise<number> {
   try {
     const draft = await check(d, version);
-    if ((await d.ask(`Type ${version} to sign it with your Sparkle key and publish it, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was signed or published");
+    await confirm(d.ask, `sign ${draft.tag} with your Sparkle key and publish it`, "stopped: nothing was signed or published");
     await sign(d, draft);
     d.out(`publishing ${draft.tag}`);
     await ghOut(d, ["release", "edit", draft.tag, ...publishFlags(version)], "the draft couldn't be published");

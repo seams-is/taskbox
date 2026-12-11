@@ -2,7 +2,7 @@
 // owner in the Terminal app. Macs on rc.5 take a release only with a statement signed by the release key they pin
 // (signers/allowed_signers), so while that file is in the tree the release run also puts that statement, unsigned,
 // in its draft. This shows it, checks it against the draft's own files and the tag, and runs release/publish.ts's
-// checks; once the owner types the version, it signs the statement with the release key (Touch ID), checks that
+// checks; once the owner presses Enter, it signs the statement with the release key (Touch ID), checks that
 // signature as rc.5 will, signs the zip and the feed with the Sparkle key (publish.ts), uploads both, publishes
 // the draft and puts the feed up on the release channel (channel.ts): one command. Deleted, with signers/, once rc.6 is out: later releases use bun release/publish.ts.
 import { createHash } from "node:crypto";
@@ -13,7 +13,7 @@ import { describeStatement, NAMESPACE, parseStatement, pkgName, SIGNATURE, STATE
 import { REVOKES } from "../src/release/revokes.ts";
 import { pinnedKey, REPO } from "./appcast.ts";
 import { byHand, CHANNEL, putFeed } from "./channel.ts";
-import { check, type Deps as PublishDeps, publishFlags, type Run, sign, signUpdatePath, Stop, tempWork } from "./publish.ts";
+import { check, confirm, type Deps as PublishDeps, publishFlags, type Run, sign, signUpdatePath, Stop, tempWork } from "./publish.ts";
 import { guardClone } from "./clone.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
@@ -65,7 +65,7 @@ export async function bridge(d: Deps, version: string): Promise<number> {
     if (commit !== s.commit) throw new Stop(`the statement is for ${s.commit.slice(0, 7)}, and ${tag} is ${commit.slice(0, 7)}`);
     for (const line of describeStatement(s)) d.out(line);
     const draft = await check(d, version);
-    if ((await d.ask(`Type ${version} to sign this with the release key (Touch ID) and your Sparkle key, and publish it, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was signed");
+    await confirm(d.ask, `sign ${tag} with the release key (Touch ID) and your Sparkle key, and publish it`, "stopped: nothing was signed");
     const file = join(d.work, STATEMENT);
     const r = await d.keygen(["-Y", "sign", "-n", NAMESPACE, "-f", d.key, file]);
     if (r.code !== 0) throw new Stop(`ssh-keygen didn't sign: ${r.stderr.trim() || `exit ${r.code}`}. If you cancelled Touch ID, run this again when ready.`);

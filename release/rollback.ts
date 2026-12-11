@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { bundleVersion, FEED, feedSignedBy, itemsOf, pinnedKey, REPO } from "./appcast.ts";
 import { byHand, CHANNEL, channelKeyProblem, putFeed } from "./channel.ts";
-import { type Run, spawn, Stop, tempWork } from "./publish.ts";
+import { confirm, type Run, spawn, Stop, tempWork } from "./publish.ts";
 import { ghOut, versionAt } from "./tag.ts";
 import { guardClone } from "./clone.ts";
 
@@ -188,7 +188,7 @@ export async function rollback(d: Deps, version: string, dryRun: boolean): Promi
       d.out("dry run: nothing was changed");
       return 0;
     }
-    if ((await d.ask(`Type ${version} to roll it back as above, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was changed");
+    await confirm(d.ask, `roll ${p.tag} back as above`, "stopped: nothing was changed");
     await pull(d, p);
     await forward(d, version, p);
     d.out(`rolled back ${p.tag}`);
