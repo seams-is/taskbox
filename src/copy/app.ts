@@ -197,7 +197,7 @@ export const APP = {
   "app.fix.report-there": { kind: "fix", text: "Describe what happened at the page that opened, and attach {mac}'s log, {log} on {mac}.", app: true },
   "app.fix.installer-here": { kind: "fix", text: "Download the Taskbox pkg from the page that opened and open it. Installer asks an admin to approve it, once: it adds the VM network filter, which macOS protects.", app: true },
   "app.fix.installer-there": { kind: "fix", text: "On {mac}, download the Taskbox pkg from the page that opened and open it, and an admin approves it, once. Reach {mac} only over ssh? Run taskbox check there for the command.", app: true },
-  "app.fix.install-as-admin": { kind: "fix", text: "Select the command above, copy it, and run it on {mac} as an admin, in Terminal there or over ssh. It's needed once.", app: true },
+  "app.fix.install-as-admin": { kind: "fix", text: "Select the command above, copy it, and run it on {mac} as an admin, at that Mac or over ssh. It's needed once.", app: true },
   "app.fix.connect-github": { kind: "fix", text: "On {mac}, give the GitHub org whose jobs {mac} runs under Needs you in Taskbox's menu (or run taskbox connect github), then its browser opens GitHub to make and install the App.", app: true },
   "app.github.org": { kind: "label", text: "GitHub org", app: true },
   "app.github.org-help": { kind: "label", text: "The org whose jobs this Mac runs: the name in its github.com address. Your browser opens GitHub to make and install the App.", app: true },

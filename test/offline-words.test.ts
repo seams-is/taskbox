@@ -90,7 +90,7 @@ describe("a paired Mac on another version", () => {
     status.account = "builder";
     expect(needs()).toEqual([{
       mac: "the-box",
-      text: "Taskbox v4.0.0-rc.6 is ready on the-box. It needs an admin's approval, once: it updates the VM network filter, which macOS protects. As an admin on the-box, in Terminal there or over ssh, run: sudo installer -pkg ~builder/\"Library/Application Support/taskbox/app/.pkg-v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.pkg\" -target / Then, if builder isn't logged in at the-box's screen, log in once (Screen Sharing works) so Taskbox opens again",
+      text: "Taskbox v4.0.0-rc.6 is ready on the-box. It needs an admin's approval, once: it updates the VM network filter, which macOS protects. As an admin on the-box, at that Mac or over ssh, run: sudo installer -pkg ~builder/\"Library/Application Support/taskbox/app/.pkg-v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.pkg\" -target / Then, if builder isn't logged in at the-box's screen, log in once (Screen Sharing works) so Taskbox opens again",
       action: "Install as an admin",
     }]);
     // An account name a shell would read as more never reaches the command.

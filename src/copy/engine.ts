@@ -246,7 +246,7 @@ export const ENGINE = {
   "headline.check-unknown": { kind: "fix", text: "{mac} says its check \"{id}\" fails, which this Mac's taskbox doesn't know: update both to the same version (taskbox update {mac}, and taskbox update here), and taskbox check {mac} then says what to do" },
   // v4.0.0-rc.5's own updater, on its hop to rc.6: it raises check "admin" and waits. Its pkg is staged on that Mac,
   // in the home of the account taskbox runs as; the command names it (view.ts headline).
-  "check.admin-old": { kind: "fix", text: "Taskbox v{version} is ready on {mac}. It needs an admin's approval, once: it updates the VM network filter, which macOS protects. As an admin on {mac}, in Terminal there or over ssh, run: {command} Then, if {account} isn't logged in at {mac}'s screen, log in once (Screen Sharing works) so Taskbox opens again" },
+  "check.admin-old": { kind: "fix", text: "Taskbox v{version} is ready on {mac}. It needs an admin's approval, once: it updates the VM network filter, which macOS protects. As an admin on {mac}, at that Mac or over ssh, run: {command} Then, if {account} isn't logged in at {mac}'s screen, log in once (Screen Sharing works) so Taskbox opens again" },
   "check.admin-old-command": { kind: "label", text: "sudo installer -pkg ~{account}/\"Library/Application Support/taskbox/app/.pkg-v{version}/Taskbox-v{version}.pkg\" -target /" },
   "headline.finishing": { kind: "progress", text: "{n} finishing" },
   "headline.ready": { kind: "progress", text: "waiting for work" },
