@@ -38,11 +38,11 @@ test("notices and approval requests show in watch, a line each time; only the la
   expect(needs.filter((n) => n.id === "ws")).toEqual([]);
   expect(b.agent.view().needsYou).toContainEqual(expect.objectContaining({ mac: "the-box", id: "ws", action: "Approve or Deny" }));
 
-  // A job of this Mac ending on a peer is a notice here, from the read its tell asks for.
+  // A peer's word (the engine's tell) is a notice here.
   b.agent.apply({ type: "cancel", by: { mac: "the-box", at: clock.now() }, id: "ws" });
   await settle();
   await settle();
-  expect(last().map((n) => n.text)).toContainEqual(expect.stringMatching(/^the-box: ws cancelled: /));
+  expect(last().map((n) => n.text)).toContainEqual(expect.stringMatching(/^the-box: ws: /));
 
   for (let i = 0; i < NOTICES_KEPT + 5; i++) a.agent.notice(`n${i}`);
   expect(last()).toHaveLength(NOTICES_KEPT);

@@ -117,6 +117,7 @@ export const ENGINE = {
   "item.lost-contact-many": { kind: "fix", text: "Lost contact with {mac}, which was running {n} of this Mac's jobs: they carry on there, and show here once {mac} answers. If it doesn't, check {mac} is on and online" },
   "item.ended-there": { kind: "label", text: "{mac}: {id} {state}: {reason}" },
   "item.ended-there-plain": { kind: "label", text: "{mac}: {id} {state}" },
+  "item.told-there": { kind: "label", text: "{mac}: {id}: {text}" },
   "item.may-run-twice": { kind: "fix", text: "{id} is open on {macs}: it may run twice. Cancel it on one: taskbox job cancel {id} MAC" },
   "lease.beat-past": { kind: "label", text: "a beat must reach past now" },
   "progress.too-many": { kind: "fix", text: "a checklist is at most {max} steps" },

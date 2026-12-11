@@ -108,10 +108,18 @@ describe("a job's end, told to the Mac that sent it", () => {
     const back = answer(lap, MAC_B, { items: [job("old", MAC_C, "done", "exit 0"), job("j", MAC_C, "failed", "interrupted"), job("theirs", BOX, "done", "exit 0")] });
     expect(notices(back)).toEqual(["mac-b: j failed: interrupted"]);
     expect(notices(answer(lap, MAC_B, { items: [job("old", MAC_C, "done", "exit 0"), job("j", MAC_C, "failed", "interrupted")] }))).toEqual([]);
-    // Kept with the pairing, so a restart doesn't tell it again; dropped once the read no longer lists it.
+    // Kept with the pairing (stored), so a restart doesn't tell it again.
     expect(lap.m.peers[MAC_B]!.told).toEqual(["old", "j"]);
-    answer(lap, MAC_B, { items: [] });
-    expect(lap.m.peers[MAC_B]!.told).toEqual([]);
+  });
+
+  test("the box's tell says it at once, and only once: neither a second tell nor a later read repeats it", () => {
+    const lap = laptop();
+    answer(lap, MAC_B, { items: [job("j", MAC_C)] });
+    expect(notices(lap.ok({ type: "peer-told", peer: MAC_B, id: "j", text: "exit 0" }))).toEqual(["mac-b: j: exit 0"]);
+    expect(notices(lap.ok({ type: "peer-told", peer: MAC_B, id: "j", text: "exit 0" }))).toEqual([]);
+    // A read from before it ended, then one after: nothing more.
+    expect(notices(answer(lap, MAC_B, { items: [job("j", MAC_C)] }))).toEqual([]);
+    expect(notices(answer(lap, MAC_B, { items: [job("j", MAC_C, "done", "exit 0")] }))).toEqual([]);
   });
 
   test("a job that ran and ended between two reads is still told", () => {

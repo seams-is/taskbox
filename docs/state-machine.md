@@ -267,6 +267,7 @@ stateDiagram-v2
 | P4 | unpair, peer-removed | paired | not-paired |
 | P5 | peer-answered | paired | key-changed |
 | P.read | peer-answered | paired | paired |
+| P.told | peer-told | paired | paired |
 | P6 | pair | key-changed | pairing |
 | P7 | forget | key-changed | not-paired |
 | P8 | hand-over | paired | paired |

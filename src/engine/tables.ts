@@ -1009,13 +1009,16 @@ const startPairing = (c: Ctx, e: { code: string; key: string; person?: string },
 // Each job this Mac sent that a paired Mac's read shows ended, told once (the box's own tell is only a hint): a
 // Mac that was offline or asleep as its job ended learns of it from the first read after it's back. Those ended
 // before the first read since pairing (or since this Mac was updated) are taken as told: old news.
+// The box's own tell (P.told) says it at once, when it gets here; this is for when it didn't. The latest TOLD_KEPT
+// are kept: far more than a status's last day of jobs holds.
+const TOLD_KEPT = 1000;
 const told = (c: Ctx, p: Model["peers"][string]) => {
   const me = c.m.self.name;
   const ended = (p.read?.status.items ?? []).filter((i) => i.from === me && isFinal(i.state));
-  if (p.told)
-    for (const i of ended)
-      if (!p.told.includes(i.id)) c.out.push({ do: "notify", text: say(i.reason ? "item.ended-there" : "item.ended-there-plain", { mac: p.name, id: i.id, state: i.state, reason: i.reason ?? "" }) });
-  p.told = ended.map((i) => i.id);
+  if (!p.told) return void (p.told = ended.map((i) => i.id).slice(-TOLD_KEPT));
+  const fresh = ended.filter((i) => !p.told!.includes(i.id));
+  for (const i of fresh) c.out.push({ do: "notify", text: say(i.reason ? "item.ended-there" : "item.ended-there-plain", { mac: p.name, id: i.id, state: i.state, reason: i.reason ?? "" }) });
+  if (fresh.length) p.told = [...p.told, ...fresh.map((i) => i.id)].slice(-TOLD_KEPT);
 };
 
 // Whether this Mac is cut off from the tailnet now (observed.ts cutOff), judged at each facts and each answer.
@@ -1099,6 +1102,17 @@ const pairingRows: Row[] = [
       p.read = { at: c.now, protocol: e.protocol, status: e.status };
       told(c, p);
       judgeCut(c);
+    },
+  },
+  // Its tell: what this Mac sent there ended. Said at once, and only once: a read that shows it later says nothing.
+  {
+    id: "P.told", dim: "pairing", on: ["peer-told"], from: ["paired"], to: "paired",
+    run: (c) => {
+      const e = E<"peer-told">(c);
+      const p = c.m.peers[c.key]!;
+      if (p.told?.includes(e.id)) return;
+      c.out.push({ do: "notify", text: say("item.told-there", { mac: c.key, id: e.id, text: e.text }) });
+      p.told = [...(p.told ?? []), e.id].slice(-TOLD_KEPT);
     },
   },
   { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c), false) },
