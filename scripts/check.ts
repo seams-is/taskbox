@@ -10,7 +10,7 @@
 //                                      changes too, and with --affected the tests are picked here
 // --affected follows imports and the paths a file names, from each changed file to the tests that reach it. A
 // change to config, the lockfile, the test kits or this script runs the whole suite.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
@@ -43,7 +43,8 @@ function git(...a: string[]): string {
 }
 const lines = (s: string) => s.split("\n").filter(Boolean);
 const trackedAndNew = () => lines(git("ls-files", "-co", "--exclude-standard")).filter((f) => existsSync(join(REPO, f)));
-const allTests = () => trackedAndNew().filter((f) => /^test\/.*\.test\.ts$/.test(f)).sort();
+// Every test file, without git: a box's copy of the tree has none.
+const allTests = () => readdirSync(join(REPO, "test")).filter((f) => f.endsWith(".test.ts")).map((f) => `test/${f}`).sort();
 
 // The test files the change since base reaches, or "all".
 function affected(base: string): string[] | "all" {
