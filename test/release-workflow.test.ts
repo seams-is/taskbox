@@ -127,7 +127,7 @@ describe("the release's keys and pins", () => {
     expect(pins.sparkle.url).toBe(`https://github.com/sparkle-project/Sparkle/releases/download/${pins.sparkle.version}/Sparkle-${pins.sparkle.version}.tar.xz`);
     expect(pins.sparkle.sha256).toMatch(/^[0-9a-f]{64}$/);
     const b = read("app/build.sh");
-    expect(b).toContain('[ "$(/usr/bin/shasum -a 256 "$sparkle.part/sparkle.tar.xz" | cut -c1-64)" = "$sparkle_sha" ]');
+    expect(b).toContain('sparkle=$("$repo/scripts/fetch.sh" sparkle)');
     expect(b).toContain('rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"');
     expect(b).toContain('for f in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.framework"; do');
     expect(b).not.toMatch(/codesign[^\n]*--deep[^\n]*--sign/);
