@@ -119,7 +119,7 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
     if (cur.state === "waiting-on-you" && cur.detail && ans.tailscale !== "install") return { state: "waiting-on-you", detail: cur.detail, ask: { tailscale: true } };
     return { state: "waiting-on-you", detail: h.installTailscale ? await h.installTailscale() : say("tailscale.install"), ask: { tailscale: true } };
   },
-  agent: async () => ({ state: "done", detail: say("setup.agent-runs") }),
+  agent: async () => ({ state: "done", detail: say("setup.agent-done") }),
   // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
   pair: async ({ a }) => (Object.values(a.model.peers).some((p) => p.pairing === "paired") ? { state: "done", detail: say("setup.paired") } : { state: "skipped", detail: say("setup.pair-later") }),
 };
@@ -159,7 +159,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   for (const step of SETUP_STEPS) {
     if (step === "installer") continue;
     const cur = m().install.setup[step].state;
-    // A step done stays done; a skipped one is judged again (Tailscale set up later, host work turned on).
+    // A step done stays done; a skipped one is judged again (Tailscale set up later, host jobs turned on).
     if (cur === "done") continue;
     const start = cur === "pending" ? put(step, "doing") : undefined;
     if (start) return { ok: false, why: start };

@@ -135,7 +135,8 @@ export const freshNeeds = (): Model["settings"]["needs"] => Object.fromEntries(N
 
 // --- Install ---------------------------------------------------------------------------------------------
 
-// No item and no service runs: what a restart onto a new version of the app waits for.
+// No item and no service runs: what a restart onto a new version of the app waits for. Waiting work doesn't
+// hold it: it stays in state, and while the restart is due (facts.restarting) none of it starts.
 export const idle = (m: Model) => busyWith(m) === 0;
 // Ends every item still open, through its own declared row, as removal or a lost account needs.
 function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
@@ -492,6 +493,7 @@ const offered = (o: Model["settings"]["offers"], it: Pick<Item, "kind" | "github
 export function canStart(m: Model, it: Pick<Item, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string | undefined {
   if (m.install.state !== "installed") return say("item.wait-not-installed");
   if (m.facts.quitting) return QUITTING;
+  if (m.facts.restarting) return say("item.wait-restart");
   if (m.admission.state === "paused") return say("item.wait-paused");
   if (failingNow(m, now)) return say("item.wait-failing");
   const b = blockedBy(m, it);

@@ -260,7 +260,7 @@ describe("placing work", () => {
     if (!r.ok) expect(r.why).toMatch(/Not sure mac-b got j2: taskbox job show j2 mac-b/);
   });
 
-  test("host work from a peer starts with no person; a box that asks first asks its person", async () => {
+  test("host jobs from a peer starts with no person; a box that asks first asks its person", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
     expect((await a.agent.remote("mac-b", { type: "submit", item: { id: "h0", kind: "host", shape: "job", memoryGB: 4 } })).ok).toBe(true);

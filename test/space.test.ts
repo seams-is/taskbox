@@ -1,5 +1,5 @@
-// Free space is what VM work needs, never the Mac's setup: a Mac short on space finishes setup and pairs, its VM
-// services wait for setup with the numbers and one action, host work runs, and freeing space makes them active
+// Free space is what VM jobs needs, never the Mac's setup: a Mac short on space finishes setup and pairs, its VM
+// services wait for setup with the numbers and one action, host jobs runs, and freeing space makes them active
 // on the next turn with nothing pressed. A Mac stuck in setup on rc.3 over it comes out set up.
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
@@ -32,7 +32,7 @@ function fakeMac(free = 22e9, offers: Offers = ALL_OFFERS) {
 }
 
 describe("what this Mac reads of its free space", () => {
-  test("measured as macOS counts it and shown in Finder's GB; VM work needs a VM's room, host work a small margin", async () => {
+  test("measured as macOS counts it and shown in Finder's GB; VM jobs needs a VM's room, host jobs a small margin", async () => {
     const { m, host } = fakeMac(96_864_524_657);
     expect((await host.facts()).disk).toEqual({ free: 96, need: DISK_VM_GB });
     expect((await host.facts()).failing).not.toContain("disk");
@@ -46,7 +46,7 @@ describe("what this Mac reads of its free space", () => {
     expect((await host.facts()).failing).toEqual(["disk-hard"]);
   });
 
-  test("host work alone never asks for a VM's room", async () => {
+  test("host jobs alone never asks for a VM's room", async () => {
     const { host } = fakeMac(22e9, { ...ALL_OFFERS, vm: false, github: false });
     const f = await host.facts();
     expect(f.failing).toEqual([]);
@@ -62,17 +62,17 @@ describe("what this Mac reads of its free space", () => {
 describe("a Mac short on space", () => {
   const low = { failing: ["disk" as const], disk: { free: 22, need: 60 } };
 
-  test("VM work and GitHub jobs wait for setup with the numbers and one action; host work is active; the Mac is Ready", () => {
+  test("VM jobs and GitHub jobs wait for setup with the numbers and one action; host jobs is active; the Mac is Ready", () => {
     const b = installed();
     b.ok({ type: "facts", facts: low });
     expect(rows(b.m)).toEqual({ vm: "waiting-for-setup", host: "active", github: "waiting-for-setup" });
     const v = view(b.m, b.now);
     expect(v.self.word).toBe("Ready");
-    expect(v.needsYou).toEqual([{ mac: b.m.self.name, text: "VM work: needs 60 GB free; this Mac has 22 GB", action: "Free space" }]);
-    expect(v.offered.find((r) => r.type === "github")).toMatchObject({ detail: "waiting for VM work", action: "" });
+    expect(v.needsYou).toEqual([{ mac: b.m.self.name, text: "VM jobs: needs 60 GB free; this Mac has 22 GB", action: "Free space" }]);
+    expect(v.offered.find((r) => r.type === "github")).toMatchObject({ detail: "waiting for VM jobs", action: "" });
   });
 
-  test("VM work waits and host work runs; freed space starts the VM work with nothing pressed", () => {
+  test("VM jobs waits and host jobs runs; freed space starts the VM jobs with nothing pressed", () => {
     const b = installed();
     b.ok({ type: "facts", facts: low });
     b.submit({ id: "h1", kind: "host", memoryGB: 1 });
@@ -85,7 +85,7 @@ describe("a Mac short on space", () => {
     expect(rows(b.m)).toEqual({ vm: "active", host: "active", github: "active" });
   });
 
-  test("space running low later: new VM work waits, nothing is uninstalled or unpaired", () => {
+  test("space running low later: new VM jobs waits, nothing is uninstalled or unpaired", () => {
     const b = installed();
     b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: "key-b-1" });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
@@ -192,17 +192,17 @@ describe("one problem is said once, in plain words", () => {
     return { self: v.self, needsYou: v.needsYou.map((n) => `${n.text} [${n.action}]`), rows: v.offered.map((r) => `${r.name}: ${[r.word, r.detail].filter(Boolean).join(", ")}`) };
   };
 
-  test("the network helper missing: VM work waits for it with Open installer; GitHub jobs waits for VM work; the headline stays Ready", () => {
+  test("the network helper missing: VM jobs waits for it with Open installer; GitHub jobs waits for VM jobs; the headline stays Ready", () => {
     const b = installed();
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
     expect(said(b)).toEqual({
       self: { word: "Ready", detail: "waiting for work" },
-      needsYou: ["VM work: needs taskbox's network helper, which the installer adds [Open installer]"],
-      rows: ["VM work: Waiting for setup, needs taskbox's network helper, which the installer adds", "Host work: Active", "GitHub jobs: Waiting for setup, waiting for VM work"],
+      needsYou: ["VM jobs: needs taskbox's network helper, which the installer adds [Open installer]"],
+      rows: ["VM jobs: Waiting for setup, needs taskbox's network helper, which the installer adds", "Host jobs: Active", "GitHub jobs: Waiting for setup, waiting for VM jobs"],
     });
   });
 
-  test("GitHub jobs offered without VM work says the reason itself", () => {
+  test("GitHub jobs offered without VM jobs says the reason itself", () => {
     const b = installed({ ...ALL_OFFERS, vm: false, host: false });
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
     expect(said(b).needsYou).toEqual(["GitHub jobs: needs taskbox's network helper, which the installer adds [Open installer]"]);
@@ -214,11 +214,11 @@ describe("one problem is said once, in plain words", () => {
     const s = said(b);
     expect(s.self).toEqual({ word: "Needs you", detail: "the disk is nearly full: the newest work is ended", action: "Free space" });
     expect(s.needsYou).toEqual(["the disk is nearly full: the newest work is ended [Free space]"]);
-    expect(s.rows).toEqual(["VM work: Error, this Mac needs you", "Host work: Error, this Mac needs you", "GitHub jobs: Error, this Mac needs you"]);
+    expect(s.rows).toEqual(["VM jobs: Error, this Mac needs you", "Host jobs: Error, this Mac needs you", "GitHub jobs: Error, this Mac needs you"]);
   });
 
   test("no check's words name another service, nest a headline, or use jargon", () => {
-    for (const c of Object.values(CHECK_INFO)) expect(c.text).not.toMatch(/Softnet|missing or changed|VM work:|GitHub jobs:|Needs you/);
+    for (const c of Object.values(CHECK_INFO)) expect(c.text).not.toMatch(/Softnet|missing or changed|VM jobs:|GitHub jobs:|Needs you/);
     expect(CHECK_INFO.softnet.fix).toBe("Open installer");
   });
 });

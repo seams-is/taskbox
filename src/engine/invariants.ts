@@ -79,7 +79,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     },
   },
   {
-    n: 3, name: "A paused box admits nothing new",
+    n: 3, name: "A paused Mac admits nothing new",
     check: (m, c) => (m.admission.state === "paused" && (started(c.prev, m).length || newWarm(c.prev, m).length || newServices(c.prev, m).length) ? say("invariant.started-paused") : undefined),
   },
   {
@@ -126,7 +126,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
       return lostDone ? say("invariant.lost-done", { id: lostDone.id }) : undefined;
     },
   },
-  { n: 8, name: "No state needs the terminal or sudo to leave", check: () => TABLE_PROBLEMS[0] },
+  { n: 8, name: "No state needs the terminal or an admin command to leave", check: () => TABLE_PROBLEMS[0] },
   {
     n: 9, name: "Every change is signed",
     check: (m, c) => {
@@ -144,7 +144,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     },
   },
   {
-    n: 11, name: "One account per box",
+    n: 11, name: "One account per Mac",
     check: (m, c) => {
       const a = c.prev.install.account;
       return a && a.uid !== m.self.uid && c.event.type !== "set-up-again" && JSON.stringify(m) !== JSON.stringify(c.prev) ? say("invariant.other-account") : undefined;
@@ -178,7 +178,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     },
   },
   {
-    n: 16, name: "A tokened service is never on a no-secrets box",
+    n: 16, name: "A tokened service is never on a no-secrets Mac",
     check: (m) => {
       const bad = openServices(m).find((s) => s.token && s.state !== "closing" && (s.noSecrets || m.settings.offers.noSecrets));
       return bad ? say("invariant.token-no-secrets", { id: bad.id }) : undefined;

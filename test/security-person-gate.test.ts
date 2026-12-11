@@ -38,7 +38,7 @@ async function onSocket(a: Mac, f: (sock: string) => Promise<void>) {
 }
 
 describe("lowering a safety setting needs the person here", () => {
-  test("F2: Ask first, No secrets and host work can't be switched over the socket with no person; nothing changes", async () => {
+  test("F2: Ask first, No secrets and host jobs can't be switched over the socket with no person; nothing changes", async () => {
     const { a } = await box();
     await onSocket(a, async (sock) => {
       for (const offers of [{ ...SAFE, ask: false }, { ...SAFE, noSecrets: false }, { ...SAFE, host: true }, { ...SAFE, github: true }, { vm: true, host: true, github: false, noSecrets: false, ask: false }]) {
@@ -67,7 +67,7 @@ describe("lowering a safety setting needs the person here", () => {
     const { a, clock } = await box();
     const want = { ...SAFE, host: true };
     const caps = { ...a.agent.model.settings.caps, host: 2 };
-    // A yes to host work alone isn't a yes to host work and a higher cap, nor to turning No secrets off.
+    // A yes to host jobs alone isn't a yes to host jobs and a higher cap, nor to turning No secrets off.
     const yes = offersYes(a.agent, want)!;
     expect(a.agent.local({ type: "set-offers", offers: want, caps }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
     expect(a.agent.local({ type: "set-offers", offers: { ...want, noSecrets: false } }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
@@ -75,7 +75,7 @@ describe("lowering a safety setting needs the person here", () => {
     const other = await proof(mac("x", { clock }).person!, { mac: "box", on: "box", action: "set-offers", id: offersId(want), at: clock.now() });
     expect(a.agent.local({ type: "set-offers", offers: want }, other)).toMatchObject({ ok: false, why: expect.stringMatching(/doesn't check against box's approval key/) });
     clock.t += 10 * 60_000;
-    expect(a.agent.local({ type: "set-offers", offers: want }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/more than 5 min old/) });
+    expect(a.agent.local({ type: "set-offers", offers: want }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/off by more than 5 min/) });
     expect(a.agent.model.settings.offers).toEqual(SAFE);
     // A fresh yes to exactly this change makes it.
     expect(a.agent.local({ type: "set-offers", offers: want, caps }, offersYes(a.agent, want, caps))).toMatchObject({ ok: true });

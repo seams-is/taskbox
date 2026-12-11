@@ -101,6 +101,8 @@ export interface AgentDeps {
   about?(): Promise<MacPart>;
   // Ends this process cleanly; launchd starts it again. Without it (a test, a checkout), it can't restart itself.
   restart?(): void;
+  // The version the app here was updated to, while this agent waits to restart on it (update/restart.ts).
+  restartDue?(): string | undefined;
   // Connect GitHub: the person's browser makes the App (setup/github.ts githubConnector), reporting what comes back.
   connect?(e: { org: string; attempt: number }, report: (f: Fact) => void): Promise<void>;
 }
@@ -593,7 +595,8 @@ export class Agent {
     const r = this.shell.starts;
     this.apply({
       type: "facts",
-      facts: { ...facts, ...(sawVms ? { vms } : {}), beat: { until: this.now + BEAT_MS }, ...(r.length ? { restarts: { count: r.length, since: r[0]! } } : {}) },
+      // A restart due holds new starts, so it waits only for what runs: queued work stays queued through it.
+      facts: { ...facts, ...(sawVms ? { vms } : {}), beat: { until: this.now + BEAT_MS }, ...(r.length ? { restarts: { count: r.length, since: r[0]! } } : {}), restarting: !!this.restartFor || !!this.d.restartDue?.() },
     });
   }
 
@@ -682,7 +685,7 @@ export class Agent {
   private savePayload(id: string, p: Payload, job: boolean, from: string): string | undefined {
     const text = JSON.stringify(p);
     if (!p || typeof p !== "object" || Array.isArray(p) || text.length > PAYLOAD_MAX) return say("submit.payload", { max: PAYLOAD_MAX / 1024 });
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id)) return say("submit.id");
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id)) return say("item.bad-id");
     const s = p.source as { size?: unknown; sha256?: unknown } | undefined;
     let staged: string | undefined;
     if (job && s !== undefined) {

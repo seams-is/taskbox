@@ -305,7 +305,7 @@ export class VmExecutor implements Executor {
         const a = await sourceIn(ctx.dir(id), o.source);
         if (typeof a === "string") return this.failed(run, "prestart", a);
         const r = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", work], 10 * 60_000, { stdin: { file: a.file } });
-        if (!r.ok) return this.failed(run, "prestart", say("vm.code-not-in", { why: r.stderr.trim().slice(0, 200) }));
+        if (!r.ok) return this.failed(run, "prestart", say("job.code-not-in", { why: r.stderr.trim().slice(0, 200) }));
         this.note(run, sourceText(o.source));
       }
       if (run.cleaning) return;

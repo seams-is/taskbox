@@ -27,12 +27,10 @@ export const COPY = {
   "wire.not-taskbox": { kind: "fix", text: "not a taskbox message" },
   "wire.too-big": { kind: "fix", text: "too big" },
   "wire.not-for-here": { kind: "fix", text: "not a taskbox message for this Mac" },
-  "wire.clock": { kind: "fix", text: "the message is more than 5 min old or ahead: check both Macs' clocks" },
   "wire.bad-signature": { kind: "fix", text: "{peer}'s signature doesn't check" },
   "peer.busy": { kind: "fix", text: "{me} is answering too many requests from this address just now: wait a minute, then try again" },
   "peer.offline": { kind: "fix", text: "{peer} is offline, Tailscale says, so nothing was sent: wake {peer}, or open Tailscale on it, then try again" },
   // Pairing (src/shell/peer.ts): an ask this Mac doesn't take, a pairing that ran out, and who Tailscale says asked.
-  "pair.address-busy": { kind: "fix", text: "{me} is already pairing with the Mac at this address: approve or deny that in Taskbox on {me}, or wait 5 min, then pair again" },
   "pair.whois-unread": { kind: "fix", text: "{me} couldn't ask Tailscale which Mac this is, so it didn't pair: check Tailscale is running on {me}, then pair again" },
   "pair.whois-unknown": { kind: "fix", text: "Tailscale on {me} doesn't know this Mac's address, so it didn't pair: check both Macs are signed in to the same tailnet, then pair again" },
   "pair.whois-mismatch": { kind: "fix", text: "this Mac asked to pair as {peer}, but Tailscale calls it {node}, so it didn't pair: give it the same name in both (its Local hostname in System Settings > General > Sharing, and its name in the Tailscale admin console), then pair again" },
@@ -53,7 +51,7 @@ export const COPY = {
   "job.files-gone": { kind: "fix", text: "{id} ended more than {kept} ago, so its log and outputs were deleted: taskbox keeps them {kept} after a job ends. Run the job again to get them." },
   // Bounds (src/shell/limits.ts, and the engine's QUEUED_MAX and VM_MEMORY_MIN_GB): what a Mac or a job may make
   // this Mac store or hold, each refused or cut with the limit and what to do.
-  "bounds.staged-full": { kind: "fix", text: "{peer} already has {held} of code on {me} for jobs it hasn't placed yet, and {me} holds at most {files} archives or {max} from one Mac: place those jobs, or wait up to an hour for the code to be dropped, then send it again" },
+  "bounds.staged-full": { kind: "fix", text: "place the jobs {peer} already sent, or wait up to an hour for the code to be dropped, then send this one again: {peer} already has {held} of code on {me} for jobs it hasn't placed yet, and {me} holds at most {files} archives or {max} from one Mac" },
   "bounds.no-room-code": { kind: "fix", text: "{me} has {free} free, and taking {size} of code would leave less than the {floor} taskbox keeps free: free some space on {me}, then send it again" },
   "bounds.queue-full": { kind: "fix", text: "{peer} already has {max} jobs waiting on {me}, the most taskbox queues from one Mac: wait for some to start, or cancel some (taskbox job list {me}), then place it again" },
   "bounds.vm-memory": { kind: "fix", text: "a VM needs at least {min} GB of memory: use --memory {min} or more" },
@@ -68,7 +66,7 @@ export const COPY = {
   // The app, when the agent answers no without saying why.
   "app.refused-no-reason": { kind: "bug", text: "taskbox refused, without a reason: {BUG}", app: true },
   // Remove, when no admin approved its one root step: what the pkg placed for every account stays.
-  "remove.root-left": { kind: "fix", text: "{path}: an admin removes it with the command sudo rm -rf '{path}', then puts Taskbox.app in the Trash", app: true },
+  "remove.root-left": { kind: "fix", text: "{path}: taskbox couldn't remove it without an admin: choose Remove… in Taskbox's menu again and approve macOS's prompt, or ask an admin of this Mac to. Then drag Taskbox.app to the Trash", app: true },
   // A release copy of the engine outside the two places a release runs from (src/shell/placement.ts).
   "placement.elsewhere": {
     kind: "fix",
@@ -76,8 +74,8 @@ export const COPY = {
   },
   "placement.agent-elsewhere": { kind: "progress", text: "stopping: this background process runs from {app}, not from Taskbox.app in /Applications or ~/Applications. Taskbox there registers it again." },
   // Lowering a safety setting on this Mac (B.offers): only its person can, with Touch ID or the Mac's password.
-  "setting.vm": { kind: "label", text: "VM work" },
-  "setting.host": { kind: "label", text: "host work" },
+  "setting.vm": { kind: "label", text: "VM jobs" },
+  "setting.host": { kind: "label", text: "host jobs" },
   "setting.github": { kind: "label", text: "GitHub jobs", app: true },
   "setting.no-secrets": { kind: "label", text: "No secrets", app: true },
   "setting.ask": { kind: "label", text: "Ask first", app: true },
@@ -114,7 +112,7 @@ export const COPY = {
   "check.macos-old": { kind: "fix", text: "taskbox needs macOS 26 or later: Open Software Update" },
   "setup.cant-record": { kind: "bug", text: "setup couldn't record its {step} step ({why}). This is {BUG}." },
   // The whole-Mac account: a separate macOS account whole-Mac work is for, chosen or added in setup.
-  "whole.not-needed": { kind: "progress", text: "not needed: this Mac doesn't offer host work, so it takes no whole-Mac work" },
+  "whole.not-needed": { kind: "progress", text: "not needed: this Mac doesn't offer host jobs, so it takes no whole-Mac work" },
   "whole.chosen": { kind: "progress", text: "whole-Mac work runs in {name}'s account" },
   "whole.choose": { kind: "fix", text: "choose the account whole-Mac work runs in, or add a user for it: it is never your own account" },
   "whole.added": { kind: "fix", text: "System Settings is open at Users & Groups: click Add User, make a Standard account (an admin approves it with Touch ID), then come back and choose it here" },
@@ -155,7 +153,7 @@ export const COPY = {
   "app.person-approve-command": { kind: "label", text: "approve {id} on {mac}, which runs: {command}", app: true },
   // This Mac's approval key isn't the one pinned for it (PersonKey.swift): nothing is approved with it until the
   // person accepts it here.
-  "person.key-changed": { kind: "fix", text: "this Mac's approval key changed, so nothing is approved with it: accept the new key in Taskbox's menu on {mac}, with Touch ID or the Mac's password, then try again" },
+  "person.key-changed": { kind: "fix", text: "this Mac's approval key isn't the one paired Macs know, so nothing is approved with it: if you didn't reset Taskbox's keys, don't accept it (unpair, then pair again); if you did, choose Accept new key in Taskbox's menu on {mac}, with Touch ID or the Mac's password, then try again" },
   "cli.accept-key": { kind: "fix", text: "in Taskbox's menu on this Mac, Accept new key, with Touch ID or the Mac's password" },
   "app.accept-key": { kind: "label", text: "Accept new key", app: true },
   "app.person-accept-key": { kind: "label", text: "accept this Mac's new approval key", app: true },
@@ -180,10 +178,20 @@ type Args<I extends Id> = [Slots<I>] extends [never] ? [] : [Record<Slots<I>, st
 
 const SLOT = /\{([A-Za-z]+)\}/g;
 
+// A request's event name as a person says it, for the refusals that name one in {type}.
+const PLAIN_VERB: Record<string, string> = {
+  "pause-now": "pause now",
+  "set-offers": "change what this Mac offers",
+  "set-whole-mac": "change the whole-Mac account",
+  "confirm-code": "confirm a pairing",
+};
+const VERB_SLOT = new Set<string>(["engine.here-only", "engine.cant-while", "engine.cant-while-pairing", "item.only-sender", "service.only-starter", "service.only-starter-or"]);
+const plainVerb = (type: string): string => PLAIN_VERB[type] ?? type.replace(/-/g, " ");
+
 // An entry's words with its slots filled in.
 export function say<I extends Id>(id: I, ...args: Args<I>): string {
   const slots = (args[0] ?? {}) as Record<string, string | number>;
-  return COPY[id].text.replace(SLOT, (_, k: string) => (k === "BUG" ? BUG : String(slots[k])));
+  return COPY[id].text.replace(SLOT, (_, k: string) => (k === "BUG" ? BUG : k === "type" && VERB_SLOT.has(id) ? plainVerb(String(slots[k])) : String(slots[k])));
 }
 
 // The slot names an entry's text uses, {BUG} included, in order of first use.

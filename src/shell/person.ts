@@ -70,6 +70,6 @@ export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: 
   const p = proof as Partial<Proof> | undefined;
   if (!p || typeof p !== "object" || typeof p.sig !== "string" || typeof p.at !== "number") return say("person.needed", { verb, how });
   if (p.mac !== o.mac || p.on !== o.box || p.action !== c.type || p.id !== proofId(c, o.box)) return say("person.other-approval", { type: c.type });
-  if (Math.abs(o.now - p.at) > SKEW_MS) return say("person.clock");
+  if (Math.abs(o.now - p.at) > SKEW_MS) return say("check.clock");
   return signsInProcess(o.key, proofText(p as Proof), p.sig, PERSON_NS, true) ? undefined : say("person.bad-signature", { mac: o.mac, type: c.type });
 }

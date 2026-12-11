@@ -220,17 +220,19 @@ struct TailnetMac: Decodable, Identifiable, Equatable {
 
   // "Online, taskbox set up", "Offline, last seen 3 hours ago", "Already paired with this Mac".
   var detail: String {
-    if paired { return Copy.appTailnetPaired }
-    var where_ = online ? Copy.appTailnetOnline : Copy.appTailnetOffline
+    if paired { return sentence(Copy.macsPaired) }
+    var where_ = online ? Copy.macsOnline : Copy.macsOfflineRow
     if !online, let t = lastSeen {
-      where_ = Copy.appTailnetLastSeen(when: RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: t / 1000), relativeTo: Date()))
+      where_ = Copy.macsLastSeen(when: RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: t / 1000), relativeTo: Date()))
     }
     let tb: String? = switch taskbox {
-    case "installed": Copy.appTailnetSetUp
-    case "setting-up": Copy.appTailnetSettingUp
-    case "not-set-up": Copy.appTailnetNotSetUp
-    default: online ? Copy.appTailnetNotAnswering : nil
+    case "installed": Copy.macsSetUp
+    case "setting-up": Copy.macsSettingUp
+    case "not-set-up": Copy.macsNotSetUp
+    default: online ? Copy.macsNotAnswering : nil
     }
-    return [where_, tb].compactMap { $0 }.joined(separator: ", ")
+    return sentence([where_, tb].compactMap { $0 }.joined(separator: ", "))
   }
+  // The shared words (Copy.macs*) are lower case, as the CLI prints them; the row starts a capital.
+  private func sentence(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
 }

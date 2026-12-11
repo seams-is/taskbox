@@ -193,7 +193,7 @@ export class Services {
       if (size > SOURCE_MAX) return rmSync(tar, { force: true }), say("serve.too-big", { dir: src.dir, size: sizeText(size), max: sizeText(SOURCE_MAX) });
       const r = await t.execRun(run.vm, [...AS_SERVER, "/bin/sh", "-c", 'mkdir -p "$1" && tar -xf - -C "$1"', "sh", WORK], 10 * 60_000, { stdin: { file: tar } });
       rmSync(tar, { force: true });
-      return r.ok ? (this.x.note(run, say("service.code-in-from", { dir: src.dir })), undefined) : say("service.code-not-in", { why: r.stderr.trim().slice(0, 200) });
+      return r.ok ? (this.x.note(run, say("service.code-in-from", { dir: src.dir })), undefined) : say("job.code-not-in", { why: r.stderr.trim().slice(0, 200) });
     }
     if (src) {
       // not copy: a script run in the VM

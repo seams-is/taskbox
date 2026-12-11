@@ -93,12 +93,12 @@ esac
 # Softnet: root's and setuid, as the pkg placed it, in a folder of root's that only this account may open (one
 # ACL entry). Nothing is changed unless the folder and the file are exactly that.
 softnet() (
-  enter network || { say "$DIR/network isn't a folder of root's alone, so Softnet wasn't set up: VM work waits for it. Delete $DIR/network, then open the installer again."; return 1; }
+  enter network || { say "$DIR/network isn't a folder of root's alone, so Softnet wasn't set up: VM jobs wait for it. Delete $DIR/network, then open the installer again."; return 1; }
   if [ ! -f softnet ] || [ -L softnet ] || [ "$(/usr/bin/stat -f '%u %l %Mp%Lp' softnet)" != "$OWNER 1 4755" ]; then
-    say "$DIR/network/softnet isn't the Softnet the installer placed (root's, setuid, one link), so it wasn't set up: VM work waits for it. Delete $DIR/network, then open the installer again."
+    say "$DIR/network/softnet isn't the Softnet the installer placed (root's, setuid, one link), so it wasn't set up: VM jobs wait for it. Delete $DIR/network, then open the installer again."
     return 1
   fi
-  /bin/chmod 700 . && /bin/chmod -N . && /bin/chmod +a "user:$user allow search" . || { say "can't let $user open $DIR/network, so VM work waits for Softnet. $BUG"; return 1; }
+  /bin/chmod 700 . && /bin/chmod -N . && /bin/chmod +a "user:$user allow search" . || { say "can't let $user open $DIR/network, so VM jobs wait for Softnet. $BUG"; return 1; }
   say "Softnet is set up in $DIR/network, for $user alone"
 )
 softnet || status=1

@@ -317,6 +317,9 @@ export interface Facts {
   disk?: { free: number; need: number }; // GB free, and what VM work needs: set while VM work or GitHub jobs are offered
   // Quit: taskbox is stopping here, so nothing starts while what ran ends. Never stored: the next start clears it.
   quitting?: boolean;
+  // A restart is due here (a new version of the app, or taskbox restart): nothing new starts, so it waits only for
+  // what runs. Queued work stays queued in state and starts after it. Never stored: the next start clears it.
+  restarting?: boolean;
   // This Mac's recent sleeps, newest last (B.woke): when it woke and how long it slept. A paired Mac's silence
   // while this one slept isn't held against it (observed.ts reach).
   slept?: { at: number; ms: number }[];

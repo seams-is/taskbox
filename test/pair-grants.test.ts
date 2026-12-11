@@ -8,12 +8,12 @@ import { pairingLine } from "../src/shell/main.ts";
 const o = (vm: boolean, host: boolean, ask = false) => ({ vm, host, ask });
 
 test("the grant line says only what this Mac's offers allow", () => {
-  expect(pairingGrant(o(true, true), "mac-b")).toBe("Once paired, mac-b can run VM work and host work on this Mac, the whole Mac included, and pause it. Unpair any time.");
-  expect(pairingGrant(o(true, true, true), "mac-b")).toBe("Once paired, mac-b can run VM work and host work on this Mac, the whole Mac included, and pause it. Host work waits for a person here to approve it. Unpair any time.");
-  expect(pairingGrant(o(true, false), "mac-b")).toBe("Once paired, mac-b can run VM work on this Mac and pause it. Unpair any time.");
-  expect(pairingGrant(o(false, true), "mac-b")).toBe("Once paired, mac-b can run host work on this Mac, the whole Mac included, and pause it. Unpair any time.");
+  expect(pairingGrant(o(true, true), "mac-b")).toBe("Once paired, mac-b can run VM jobs and host jobs on this Mac, the whole Mac included, and pause it. Unpair any time.");
+  expect(pairingGrant(o(true, true, true), "mac-b")).toBe("Once paired, mac-b can run VM jobs and host jobs on this Mac, the whole Mac included, and pause it. Host jobs waits for a person here to approve it. Unpair any time.");
+  expect(pairingGrant(o(true, false), "mac-b")).toBe("Once paired, mac-b can run VM jobs on this Mac and pause it. Unpair any time.");
+  expect(pairingGrant(o(false, true), "mac-b")).toBe("Once paired, mac-b can run host jobs on this Mac, the whole Mac included, and pause it. Unpair any time.");
   expect(pairingGrant(o(false, false, true), "mac-b")).toBe("Once paired, mac-b can see this Mac and pause it, but this Mac offers it no work. Unpair any time.");
-  // Ask first only matters for host work; the whole Mac only with host work.
+  // Ask first only matters for host jobs; the whole Mac only with host jobs.
   for (const [vm, host, ask] of [[true, false, true], [false, false, false]] as const) {
     expect(pairingGrant(o(vm, host, ask), "mac-b")).not.toMatch(/whole Mac|approve/);
   }

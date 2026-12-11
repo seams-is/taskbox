@@ -115,10 +115,10 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow?
       let body: unknown;
       try {
         const text = await textOf(req, BODY_MAX);
-        if (text === undefined) return new Response(say("net.body-too-big"), { status: 413 });
+        if (text === undefined) return new Response(say("fetch.too-big"), { status: 413 });
         body = JSON.parse(text);
       } catch {
-        return new Response(say("net.not-json"), { status: 400 });
+        return new Response(say("socket.not-json"), { status: 400 });
       }
       if (path === "/v1/outputs") {
         const d = await agent.receiveDownload(body);

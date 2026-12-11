@@ -215,7 +215,7 @@ export function personDep(k = personKey()): () => string {
 }
 
 // Every Mac has a person key, as Taskbox.app makes on every Mac; person: null is one whose app hasn't made it yet.
-export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null; connect?: AgentDeps["connect"] } = { clock: new FakeClock() }): Mac {
+export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null; connect?: AgentDeps["connect"]; restartDue?: AgentDeps["restartDue"] } = { clock: new FakeClock() }): Mac {
   const dir = o.dir ?? tmp(`shell-${name}-`);
   const paths = pathsFor(dir, join(dir, "state"));
   const key = o.key ?? testKey();
@@ -229,7 +229,7 @@ export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string
   const person = o.person === null ? undefined : (o.person ?? personKey());
   const agent = new Agent({
     paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, person: person && "signNow" in person ? personDep(person as ReturnType<typeof testKey>) : () => person?.key, host, transport: net.transportFor(name), executors: [exec],
-    lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log, ...(o.connect ? { connect: o.connect } : {}),
+    lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log, ...(o.connect ? { connect: o.connect } : {}), ...(o.restartDue ? { restartDue: o.restartDue } : {}),
   });
   net.agents.set(name, agent);
   return { agent, host, exec, key, dir, notices, logs, ...(person ? { person } : {}) };
