@@ -176,8 +176,8 @@ export async function publish(d: Deps, version: string): Promise<number> {
     // Only now: the feed's zip is public once the release is.
     d.out(`putting its feed up on ${CHANNEL}`);
     const put = await putFeed(d, draft.feed);
-    if ("problem" in put) throw new Stop(`${draft.tag} is published and GitHub Pages serves its feed, but ${CHANNEL} didn't take it: ${put.problem}. Put it up by hand: ${byHand(draft.tag, REPO)}`);
-    d.out(`published ${draft.tag}: GitHub Pages serves its feed now, and releases.seams.is once ${put.url} merges (its CI checks the signature, then deploys). Macs take it at their next check, within the hour`);
+    if ("problem" in put) throw new Stop(`${draft.tag} is published, but ${CHANNEL} didn't take its feed: ${put.problem}. Put it up by hand: ${byHand(draft.tag, REPO)}`);
+    d.out(`published ${draft.tag}: releases.seams.is serves its feed once ${put.url} merges (its CI checks the signature, then deploys). Macs take it at their next check, within the hour`);
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;

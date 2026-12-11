@@ -1,8 +1,8 @@
 // Rolling back a bad release: bun release/rollback.ts VERSION [--dry-run], run by the owner in Terminal from a clone.
 // Sparkle never installs an older version over a newer one, so a release is rolled back in two moves:
 //   1. pulled. A draft is deleted with its tag (no Mac ever saw it). A published release goes back to a draft, so no
-//      Mac and no person is offered it, and the release channel (channel.ts) and GitHub Pages serve again the feed of
-//      the release before it. That feed was signed with the Sparkle key when it was published (publish.ts); this
+//      Mac and no person is offered it, and the release channel (channel.ts) serves again the feed of the release
+//      before it. That feed was signed with the Sparkle key when it was published (publish.ts); this
 //      checks its signature against the key the app pins before it is served, so it needs no key itself. It is put
 //      up as it is (feed.ts publish, not feed.ts rollback), so running this again never goes back further. A Mac that
 //      hasn't installed VERSION never will.
@@ -13,14 +13,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bundleVersion, FEED, feedSignedBy, itemsOf, pinnedKey, REPO } from "./appcast.ts";
-import { byHand, CHANNEL, channelKeyProblem, PAGES_FEED, putFeed } from "./channel.ts";
+import { byHand, CHANNEL, channelKeyProblem, putFeed } from "./channel.ts";
 import { type Run, spawn, Stop, tempWork } from "./publish.ts";
 import { ghOut, versionAt } from "./tag.ts";
 import { guardClone } from "./clone.ts";
 
 export interface Deps {
   gh(args: string[]): Promise<Run>;
-  watch(args: string[]): Promise<number>; // gh with its output live
   git(args: string[], cwd: string): Promise<Run>;
   bun(args: string[]): Promise<Run>; // bun itself, running the release channel's feed.ts
   feed(url: string): Promise<string | undefined>; // what a feed URL serves now
@@ -98,9 +97,6 @@ export async function plan(d: Deps, version: string): Promise<Plan> {
     return { tag, draft, changes: [] };
   }
   d.out(`  the release before it is v${good.version}: its feed is signed by the pinned key`);
-  const dispatch = await d.gh(["api", `repos/${REPO}/contents/.github/workflows/pages.yml?ref=${tag}`, "--jq", ".content"]);
-  if (dispatch.code !== 0 || !Buffer.from(dispatch.stdout.trim(), "base64").toString("utf8").includes("workflow_dispatch"))
-    throw new Stop(`${tag}'s .github/workflows/pages.yml can't be run by hand (workflow_dispatch), so the feed can't be put back from here. Nothing was changed.`);
   const channel = await channelKeyProblem(d, d.edKey!);
   if (channel) throw new Stop(`${channel}. Nothing was changed.`);
 
@@ -121,13 +117,13 @@ function show(d: Deps, version: string, p: Plan): void {
   d.out(`Rolling back ${p.tag}:`);
   d.out(`  1. ${p.tag} goes back to a draft: nothing offers it any more.`);
   if (!p.good) return;
-  d.out(`  2. ${FEED} (a PR to ${CHANNEL}) and ${PAGES_FEED} (pages.yml, run from ${p.tag}) serve v${p.good.version}'s signed feed again: a Mac that hasn't installed ${version} never will.`);
+  d.out(`  2. ${FEED} (a PR to ${CHANNEL}) serves v${p.good.version}'s signed feed again: a Mac that hasn't installed ${version} never will.`);
   d.out(`  3. A PR from main, rollback/v${p.next}, reverts what ${p.tag} brought since v${p.good.version} and sets the version to ${p.next}:`);
   for (const c of p.changes) d.out(`       ${c.sha.slice(0, 7)} ${c.subject}`);
   d.out(`     Macs that installed ${version} keep it until ${p.next} is released.`);
 }
 
-async function pull(d: Deps, version: string, p: Plan): Promise<void> {
+async function pull(d: Deps, p: Plan): Promise<void> {
   if (p.draft) {
     d.out(`deleting the draft ${p.tag} and its tag`);
     await ghOut(d, ["release", "delete", p.tag, "--repo", REPO, "--yes", "--cleanup-tag"], `the draft ${p.tag} couldn't be deleted`);
@@ -137,38 +133,17 @@ async function pull(d: Deps, version: string, p: Plan): Promise<void> {
   await ghOut(d, ["release", "edit", p.tag, "--repo", REPO, "--draft=true"], `${p.tag} couldn't be made a draft`);
   if (!p.good) return;
   const good = p.good;
-  // The channel first: its CI runs while pages.yml does. If it fails, Pages still goes back, and the roll-forward.
-  const feeds = [PAGES_FEED];
-  if ((await d.feed(FEED)) === good.feed) d.out(`  ${FEED} serves v${good.version}'s feed already`);
-  else {
-    d.out(`serving v${good.version}'s feed again on ${CHANNEL}`);
-    const file = join(d.work, `v${good.version}`, "appcast.xml");
-    const put = await putFeed(d, file);
-    if ("problem" in put) d.out(`  FAILED ${CHANNEL} didn't take v${good.version}'s feed: ${put.problem}. Put it up by hand: ${byHand(`v${good.version}`, REPO)}`);
-    else {
-      d.out(`  PR: ${put.url} (merges itself once its CI has checked the signature, then deploys)`);
-      feeds.unshift(FEED);
-    }
+  if ((await d.feed(FEED)) === good.feed) return d.out(`  ${FEED} serves v${good.version}'s feed already`);
+  d.out(`serving v${good.version}'s feed again on ${CHANNEL}`);
+  const put = await putFeed(d, join(d.work, `v${good.version}`, "appcast.xml"));
+  if ("problem" in put) return d.out(`  FAILED ${CHANNEL} didn't take v${good.version}'s feed: ${put.problem}. Put it up by hand: ${byHand(`v${good.version}`, REPO)}`);
+  d.out(`  PR: ${put.url} (merges itself once its CI has checked the signature, then deploys)`);
+  let served = false;
+  for (let i = 0; i < 20 && !served; i++) {
+    served = (await d.feed(FEED)) === good.feed;
+    if (!served) await d.sleep(30_000);
   }
-  const since = new Date().toISOString();
-  d.out(`serving v${p.good.version}'s feed again: running pages.yml from ${p.tag}`);
-  await ghOut(d, ["workflow", "run", "pages.yml", "--repo", REPO, "--ref", p.tag], "pages.yml couldn't be started");
-  let id = "";
-  for (let i = 0; i < 30 && !id; i++) {
-    id = await ghOut(d, ["run", "list", "--repo", REPO, "--workflow", "pages.yml", "--event", "workflow_dispatch", "--limit", "1", "--json", "databaseId,createdAt", "--jq", `.[] | select(.createdAt >= "${since.slice(0, 19)}") | .databaseId`], "the pages run couldn't be listed");
-    if (!id) await d.sleep(2_000);
-  }
-  if (!id) throw new Stop(`${p.tag} is a draft, but no pages run started within a minute: start it at https://github.com/${REPO}/actions/workflows/pages.yml (Run workflow, from ${p.tag}), then run this again for the rest.`);
-  if ((await d.watch(["run", "watch", id, "--repo", REPO, "--exit-status", "--interval", "5"])) !== 0)
-    throw new Stop(`${p.tag} is a draft, but the pages run ${id} failed (gh run view ${id} --repo ${REPO} --log-failed). Its feed still names ${version}, whose zip is no longer public, so no Mac can install it. Fix the run and start it again.`);
-  // The channel's PR merges after its CI, and GitHub Pages' cache can lag the deploy by a few minutes.
-  let left = feeds;
-  for (let i = 0; i < 20 && left.length; i++) {
-    const served = await Promise.all(left.map((u) => d.feed(u)));
-    left = left.filter((_, k) => served[k] !== good.feed);
-    if (left.length) await d.sleep(30_000);
-  }
-  for (const u of feeds) d.out(left.includes(u) ? `  NOTE ${u} doesn't show v${good.version}'s feed yet: a PR's CI or a cache can take a few minutes. Check it again later.` : `  ${u} is v${good.version}'s signed feed again`);
+  d.out(served ? `  ${FEED} is v${good.version}'s signed feed again` : `  NOTE ${FEED} doesn't show v${good.version}'s feed yet: its PR's CI and the deploy can take a few minutes. Check it again later.`);
 }
 
 async function forward(d: Deps, version: string, p: Plan): Promise<void> {
@@ -214,7 +189,7 @@ export async function rollback(d: Deps, version: string, dryRun: boolean): Promi
       return 0;
     }
     if ((await d.ask(`Type ${version} to roll it back as above, or anything else to stop: `))?.trim() !== version) throw new Stop("stopped: nothing was changed");
-    await pull(d, version, p);
+    await pull(d, p);
     await forward(d, version, p);
     d.out(`rolled back ${p.tag}`);
     return 0;
@@ -241,7 +216,6 @@ if (import.meta.main) {
     process.exitCode = await rollback(
       {
         gh: (a) => spawn(["gh", ...a]),
-        watch: (a) => Bun.spawn(["gh", ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited,
         git: async (a, cwd) => {
           const p = Bun.spawn(["/usr/bin/git", ...a], { cwd, stdout: "pipe", stderr: "pipe" });
           const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);

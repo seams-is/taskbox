@@ -1,14 +1,11 @@
 // The release channel: seams-is/releases serves taskbox's signed feed at app/Info.plist's SUFeedURL
 // (https://releases.seams.is/taskbox/appcast.xml). It takes a feed only by a PR its own feed.ts opens with auto-merge
 // on; its CI merges it only if the feed is signed by the key its keys.json pins for taskbox, then deploys it.
-// Moving off GitHub Pages: Macs on a release from before the move read PAGES_FEED, which pages.yml keeps serving the
-// same signed feed until they have all taken a release that reads the channel. Then a PR removes pages.yml and this.
 import { join } from "node:path";
 import type { Run } from "./publish.ts";
 
 export const CHANNEL = "seams-is/releases";
 export const NAMESPACE = "taskbox";
-export const PAGES_FEED = "https://seams-is.github.io/taskbox/appcast.xml";
 
 export interface ChannelDeps {
   gh(args: string[]): Promise<Run>;

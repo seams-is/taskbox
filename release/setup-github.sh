@@ -2,9 +2,10 @@
 # The owner's one-time setup of the release run, in the Terminal app: bash release/setup-github.sh
 # bash release/setup-github.sh --check reads every secret's name and date and every setting, changes nothing and
 # prints no secret: what is missing or different says so, and the exit status is 1.
+# When every release secret is set already it keeps them and sets only the settings; --secrets asks for them again.
 # It stores the release's signing secrets in the repo's release environment and sets the repo's release settings.
 # Each secret goes from its file (or from a prompt that doesn't echo) straight to gh's stdin: nothing is printed,
-# logged or written anywhere else. Run it again any time: it sets the same values again.
+# logged or written anywhere else. Run it again any time: it sets the same settings again.
 #   DEVELOPER_ID_P12, DEVELOPER_ID_P12_PASSWORD  the Developer ID Application and Installer identities, one .p12
 #   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER     the App Store Connect API key (.p8) that notarizes
 #   DEVELOPER_ID_PROFILE                         the app's Developer ID provisioning profile, with Keychain Sharing:
@@ -12,8 +13,7 @@
 #                                                Sharing on; Profiles: Developer ID, for it; download the .provisionprofile
 # Sparkle's key is not here: it stays in your login Keychain, and you sign each release with release/publish.ts.
 # Settings: the release environment runs only from v* tags (no approval step: publishing the draft is the step);
-# GitHub Pages is published by pages.yml (the appcast), from v* tags; main takes changes only by PR, with CI
-# passing, and is never force-pushed or deleted.
+# main takes changes only by PR, with CI passing, and is never force-pushed or deleted.
 set -euo pipefail
 # The repo: release/appcast.ts REPO (test/sources.test.ts keeps them the same).
 REPO=seams-is/taskbox
@@ -24,7 +24,8 @@ MODE=set
 case "${1:-}" in
   "") ;;
   --check) MODE=check ;;
-  *) echo "usage: bash release/setup-github.sh [--check]" >&2; exit 2 ;;
+  --secrets) MODE=secrets ;;
+  *) echo "usage: bash release/setup-github.sh [--check | --secrets]   (--secrets asks for the release secrets again)" >&2; exit 2 ;;
 esac
 
 # Every step says what it is doing before it does it. A failure says what happened and what to do; a stop the script
@@ -115,12 +116,8 @@ if [ "$MODE" = check ]; then
   done
   step "reading the repo's secrets (names only)"
   if grep -qx NAME_SEARCH <<< "$(read_gh secret list --repo "$REPO" --json name --jq '.[].name')"; then ok "NAME_SEARCH (the PR check's private word list)"; else bad "NAME_SEARCH: gh secret set NAME_SEARCH --repo $REPO < WORDS_FILE (one word a line)"; fi
-  for env in release github-pages; do
-    step "reading the $env environment's rules"
-    if grep -qx 'tag v\*' <<< "$(read_gh api "repos/$REPO/environments/$env/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')"; then ok "the $env environment takes v* tags only"; else bad "the $env environment's v* tag rule: bash release/setup-github.sh sets it"; fi
-  done
-  step "reading GitHub Pages"
-  if [ "$(read_gh api "repos/$REPO/pages" --jq .build_type)" = workflow ]; then ok "GitHub Pages, published by pages.yml"; else bad "GitHub Pages published by a workflow: bash release/setup-github.sh sets it"; fi
+  step "reading the release environment's rules"
+  if grep -qx 'tag v\*' <<< "$(read_gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')"; then ok "the release environment takes v* tags only"; else bad "the release environment's v* tag rule: bash release/setup-github.sh sets it"; fi
   step "reading the workflows' default token"
   if [ "$(read_gh api "repos/$REPO/actions/permissions/workflow" --jq '"\(.default_workflow_permissions) \(.can_approve_pull_request_reviews)"')" = "read false" ]; then ok "workflow tokens read-only unless a workflow asks for more"; else bad "read-only workflow tokens: bash release/setup-github.sh sets them"; fi
   step "reading main's ruleset"
@@ -135,26 +132,43 @@ if [ "$MODE" = check ]; then
   exit 1
 fi
 
-echo "The release environment's secrets for $REPO."
-ask_file p12 "Path to the .p12 holding both Developer ID identities (Application and Installer)"
-ask_secret p12pass "The .p12's password"
-ask_file p8 "Path to the App Store Connect API key (AuthKey_XXXX.p8)"
-ask_text kid "Its Key ID"
-ask_text iss "Its Issuer ID"
-ask_file prof "Path to the app's Developer ID provisioning profile (is.seams.taskbox, Keychain Sharing; a .provisionprofile)"
+# Every secret set already: kept, unless --secrets asks for them again (a new .p12 or key).
+kept=""
+if [ "$MODE" = set ]; then
+  step "reading the release environment's secrets (names and dates only)"
+  if have=$(gh secret list --env release --repo "$REPO" --json name,updatedAt --jq '.[] | "\(.name) \(.updatedAt[0:10])"'); then
+    for s in $SECRETS; do
+      line=$(grep "^$s " <<< "$have") || { kept=""; break; }
+      [[ "${line#* }" < "$kept" ]] || kept=${line#* }
+    done
+  else
+    echo "the release environment's secrets couldn't be listed (above): asking for them"
+  fi
+fi
+if [ -n "$kept" ]; then
+  echo "release secrets: all set on $kept, keeping them (bash release/setup-github.sh --secrets asks for them again)"
+else
+  echo "The release environment's secrets for $REPO."
+  ask_file p12 "Path to the .p12 holding both Developer ID identities (Application and Installer)"
+  ask_secret p12pass "The .p12's password"
+  ask_file p8 "Path to the App Store Connect API key (AuthKey_XXXX.p8)"
+  ask_text kid "Its Key ID"
+  ask_text iss "Its Issuer ID"
+  ask_file prof "Path to the app's Developer ID provisioning profile (is.seams.taskbox, Keychain Sharing; a .provisionprofile)"
 
-# Everything is read and checked before anything is stored: a mistake costs nothing.
-b64 p12b64 "$p12"
-b64 profb64 "$prof"
-p8text=$(/bin/cat "$p8"; printf x) || fail "$p8 couldn't be read. Check you can read the file, then run this again."
-p8text=${p8text%x} # the file as it is, trailing newline and all
-put DEVELOPER_ID_P12 "$p12b64"
-put DEVELOPER_ID_P12_PASSWORD "$p12pass"
-put NOTARY_KEY "$p8text"
-put NOTARY_KEY_ID "$kid"
-put NOTARY_ISSUER "$iss"
-put DEVELOPER_ID_PROFILE "$profb64"
-unset p12b64 p12pass p8text profb64
+  # Everything is read and checked before anything is stored: a mistake costs nothing.
+  b64 p12b64 "$p12"
+  b64 profb64 "$prof"
+  p8text=$(/bin/cat "$p8"; printf x) || fail "$p8 couldn't be read. Check you can read the file, then run this again."
+  p8text=${p8text%x} # the file as it is, trailing newline and all
+  put DEVELOPER_ID_P12 "$p12b64"
+  put DEVELOPER_ID_P12_PASSWORD "$p12pass"
+  put NOTARY_KEY "$p8text"
+  put NOTARY_KEY_ID "$kid"
+  put NOTARY_ISSUER "$iss"
+  put DEVELOPER_ID_PROFILE "$profb64"
+  unset p12b64 p12pass p8text profb64
+fi
 
 echo "Settings."
 # The release environment: only from v* tags. No approval: the release run only leaves a draft, and publishing it
@@ -172,23 +186,6 @@ tag_only() {
 }
 tag_only release
 echo "set the release environment: v* tags only, no approval step"
-# GitHub Pages, published by pages.yml when a release is published: the appcast for Macs on a release from before
-# the release channel (release/channel.ts PAGES_FEED).
-step "setting GitHub Pages: published by a workflow"
-if err=$(gh api "repos/$REPO/pages" 2>&1 > /dev/null); then
-  echo "GitHub Pages is on already"
-elif printf '%s' "$err" | grep -q -E 'Not Found|404'; then
-  echo "GitHub Pages is off: turning it on"
-  try gh api -X POST "repos/$REPO/pages" -f build_type=workflow > /dev/null
-else
-  fail "GitHub wouldn't say whether Pages is on: $err. Check you can administer $REPO, then run this again."
-fi
-try gh api -X PUT "repos/$REPO/pages" -f build_type=workflow > /dev/null
-try gh api -X PUT "repos/$REPO/environments/github-pages" --input - > /dev/null <<EOF
-{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
-EOF
-tag_only github-pages
-echo "set GitHub Pages: published when a release is published, from v* tags"
 # main: PRs only, the CI checks passing, no force-push, no deletion.
 step "reading the repo's branch ruleset"
 id=$(gh api "repos/$REPO/rulesets" --jq '[.[] | select(.target == "branch") | .id][0] // empty') ||
@@ -214,4 +211,4 @@ echo "set main: PRs only, $REQUIRED_CHECKS passing, no force-push or deletion"
 step "making the workflows' default token read-only"
 try gh api -X PUT "repos/$REPO/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false > /dev/null
 echo "set workflow tokens: read-only unless a workflow asks for more"
-echo "Done. Delete the .p12 and the .p8, or keep them offline: GitHub holds what the release run needs."
+[ -n "$kept" ] && echo "Done." || echo "Done. Delete the .p12 and the .p8, or keep them offline: GitHub holds what the release run needs."

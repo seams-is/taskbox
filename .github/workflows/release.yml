@@ -2,8 +2,7 @@
 # release PR. The release job builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples
 # the app and the first-install pkg, and leaves a draft release with the zip, the pkg and appcast.xml, whose new item
 # is unsigned. No Sparkle key is here: it is only in the owner's login Keychain. The owner checks and publishes the
-# draft with bun release/publish.ts VERSION, which signs the zip and the feed and puts the feed up on releases.seams.is;
-# pages.yml serves it on GitHub Pages too, for Macs from before that channel.
+# draft with bun release/publish.ts VERSION, which signs the zip and the feed and puts the feed up on releases.seams.is.
 # Secrets live only in the release environment (runs from v* tags only), and only the steps that need one read it.
 # docs/release.md says how they are set.
 # The bridge (v4.0.0-rc.6 only): while signers/allowed_signers is in the tree, Macs on rc.5 still update with
@@ -92,10 +91,9 @@ jobs:
           set -euo pipefail
           zip="$RUNNER_TEMP/out/Taskbox-v${VERSION}.zip"
           published=()
-          # The channel's feed (SUFeedURL), or GitHub Pages' until the channel has one (release/channel.ts PAGES_FEED).
-          for feed in "$(plutil -extract SUFeedURL raw -o - app/Info.plist)" https://seams-is.github.io/taskbox/appcast.xml; do
-            if curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/published.xml" "$feed"; then published=("$RUNNER_TEMP/published.xml"); break; fi
-          done
+          # The items already published: the channel's feed (SUFeedURL), once it has one.
+          feed=$(plutil -extract SUFeedURL raw -o - app/Info.plist)
+          if curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/published.xml" "$feed"; then published=("$RUNNER_TEMP/published.xml"); fi
           bun release/appcast.ts "$VERSION" "$zip" ${published[@]+"${published[@]}"} > "$RUNNER_TEMP/out/appcast.xml"
       - name: The bridge, for Macs on rc.5 (only while signers/allowed_signers is in the tree)
         if: steps.check.outputs.bridge == 'true'

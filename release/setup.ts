@@ -225,6 +225,8 @@ export async function identities(d: Deps): Promise<void> {
   if (r.code !== 0) throw new Stop(`security couldn't list your identities (${lastLine(r)}). Run this again; if it still fails, report it.`);
   const ids = [...r.stdout.matchAll(/^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(.+)"\s*$/gm)].map((m) => ({ sha1: m[1]!.toUpperCase(), name: m[2]! }));
   const missing: string[] = [];
+  const doubled: { name: string; older: string[]; newer: string }[] = [];
+  const day = (t: Date) => t.toISOString().slice(0, 10);
   for (const kind of ["Developer ID Application", "Developer ID Installer"]) {
     const found = ids.filter((i) => i.name.startsWith(`${kind}: `) && i.name.endsWith(` (${TEAM})`));
     if (found.length === 0) {
@@ -232,6 +234,7 @@ export async function identities(d: Deps): Promise<void> {
       d.out(`  missing: ${kind} for team ${TEAM}`);
       continue;
     }
+    const dated: { name: string; until?: Date }[] = [];
     for (const { sha1, name: n } of found) {
       // man security: find-certificate -a finds every match (-c matches on name), -p prints each as PEM. The one
       // for this identity is the one whose SHA-1 fingerprint is find-identity's hash; its expiry is read with
@@ -244,20 +247,28 @@ export async function identities(d: Deps): Promise<void> {
           if (x.fingerprint.replace(/:/g, "").toUpperCase() === sha1) until = new Date(x.validTo);
         } catch {}
       }
-      if (!until) {
-        d.out(`  ${n}: found (its expiry couldn't be read; check it in Keychain Access)`);
-        continue;
-      }
-      const days = Math.floor((until.getTime() - d.now.getTime()) / 86_400_000);
-      const when = until.toISOString().slice(0, 10);
-      d.out(days < WARN_DAYS ? `  WARNING ${n}: expires ${when}, in ${days} days. Make a new one in Xcode (Settings, Accounts, Manage Certificates) and run this again.` : `  ${n}: expires ${when}`);
+      d.out(until ? `  ${n}: expires ${day(until)}` : `  ${n}: found (its expiry couldn't be read; check it in Keychain Access)`);
+      dated.push({ name: n, until });
+    }
+    // Only the newest of a kind is the one to renew; an older one beside it is a leftover.
+    dated.sort((x, y) => (y.until?.getTime() ?? 0) - (x.until?.getTime() ?? 0));
+    const newest = dated[0]!;
+    const days = newest.until ? Math.floor((newest.until.getTime() - d.now.getTime()) / 86_400_000) : Infinity;
+    if (days < WARN_DAYS) d.out(`  WARNING ${newest.name}: expires ${day(newest.until!)}, in ${days} days. Make a new one in Xcode (Settings, Accounts, Manage Certificates) and run this again.`);
+    for (const name of new Set(dated.map((x) => x.name))) {
+      const same = dated.filter((x) => x.name === name);
+      if (same.length > 1) doubled.push({ name, newer: same[0]!.until ? day(same[0]!.until) : "unknown", older: same.slice(1).map((x) => (x.until ? day(x.until) : "unknown")) });
     }
   }
+  if (doubled.length)
+    d.out(
+      `  NOTE ${doubled.map((x) => `"${x.name}" is here ${x.older.length + 1} times (expiring ${x.newer}, and ${x.older.join(", ")})`).join("; ")}, as after a renewal. codesign -s with that name can't tell which to use: in Keychain Access, My Certificates, delete the older one. The .p12 in the release environment (DEVELOPER_ID_P12) should hold the newer identities: if unsure, export them again and run bash release/setup-github.sh --secrets.`,
+    );
   if (missing.length)
     throw new Stop(
       `your login Keychain has no ${missing.join(" or ")} identity for team ${TEAM} (or it has expired, or its private key isn't on this Mac). In Xcode, Settings, Accounts, Manage Certificates, add it (+). Then run this again.`,
     );
-  d.out("  for the release run: in Keychain Access, My Certificates, select both identities, File, Export Items, as one .p12 with a password. setup-github.sh asks for it next.");
+  d.out("  for the release run: in Keychain Access, My Certificates, select both identities, File, Export Items, as one .p12 with a password. setup-github.sh asks for it next if GitHub has none; bash release/setup-github.sh --secrets replaces the one there.");
 }
 
 export async function setup(d: Deps): Promise<number> {

@@ -4,7 +4,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PAGES_FEED } from "../release/channel.ts";
 
 const REPO = join(import.meta.dir, "..");
 type Step = { uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; if?: string };
@@ -88,28 +87,12 @@ describe("the release workflow", () => {
   test("builds and notarizes, writes the appcast unsigned, and always leaves a draft for the owner to sign and publish", () => {
     expect(named("notarized").run).toContain('release/build.sh "$RUNNER_TEMP/out" --notarize');
     expect(named("appcast").run).toContain('bun release/appcast.ts "$VERSION" "$zip"');
-    // The items already published: the channel's feed, or Pages' until the channel has one.
-    expect(named("appcast").run).toContain(`for feed in "$(plutil -extract SUFeedURL raw -o - app/Info.plist)" ${PAGES_FEED}; do`);
+    // The items already published: the channel's feed (SUFeedURL), once it has one.
+    expect(named("appcast").run).toContain('feed=$(plutil -extract SUFeedURL raw -o - app/Info.plist)');
     expect(named("The release").run).toContain('flags=(--draft --verify-tag');
     expect(named("The release").run).toContain('[[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)');
     expect(named("The bridge").if).toBe("steps.check.outputs.bridge == 'true'");
     expect(steps.some((s) => s.uses?.includes("pages"))).toBe(false);
-  });
-});
-
-describe("the pages workflow", () => {
-  const w = parse(read(".github/workflows/pages.yml"));
-  const j = w.jobs.pages!;
-
-  test("serves the newest published release's signed appcast.xml, when one is published or by hand (a rollback), and nothing else", () => {
-    expect(w.on).toEqual({ release: { types: ["published"] }, workflow_dispatch: null });
-    expect(Object.keys(w.jobs)).toEqual(["pages"]);
-    expect(j.environment).toMatchObject({ name: "github-pages" });
-    expect(j.permissions).toEqual({ contents: "read", pages: "write", "id-token": "write" });
-    expect(j.steps!.map((s) => s.uses?.split("@")[0])).toEqual([undefined, "actions/upload-pages-artifact", "actions/deploy-pages"]);
-    expect(j.steps![0]!.run).toContain("gh release list --exclude-drafts");
-    expect(j.steps![0]!.run).toContain('gh release download "$TAG" --pattern appcast.xml');
-    expect(j.steps![0]!.run).toContain("sparkle-signatures");
   });
 });
 
