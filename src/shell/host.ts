@@ -120,7 +120,8 @@ export interface SetupHost {
   installTailscale?(): Promise<string>;
   tools(o: Offers): Promise<{ state: "done" | "failed"; detail: string }>;
   // GitHub read again; progress shows a read that's met while the runners download, so an old answer isn't left up.
-  github(progress?: (r: { state: "doing"; detail: string }) => void): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
+  // blip: it failed in a way that may pass by itself (GitHub not reached, or a server error).
+  github(progress?: (r: { state: "doing"; detail: string }) => void): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string; blip?: true }>;
   // The person accepted this Mac's approval key or handed the old one over, in the app: read it again now.
   recheckPerson?(): void;
 }

@@ -13,6 +13,21 @@ export interface AgentPart {
   pid: number;
   started: { at: number; why: string };
   install: { state: string; version: string };
+  // Taskbox.app checks for updates (Sparkle, app/Sources/Updates.swift): whether it is open here, and what it said
+  // of its last check. None from a Mac too old to say.
+  updates?: { open: boolean; said?: UpdateSaid };
+}
+
+// What Taskbox said of its last update check (the update-said op): newer one found and installing, none newer,
+// or failed and why (Sparkle's own words).
+export type UpdateSaid = { at: number; state: "found" | "up-to-date" | "checked" | "failed"; version?: string; why?: string };
+export const UPDATE_STATES = ["found", "up-to-date", "checked", "failed"] as const;
+
+// The last check, in words, at time (how the caller writes a time).
+export function updateSaidText(u: UpdateSaid, time: string): string {
+  if (u.state === "failed") return say("update.said-failed", { time, why: u.why || say("about.unread") });
+  if (u.state === "found") return say("update.said-found", { time, version: u.version || say("about.unread") });
+  return say(u.state === "up-to-date" ? "update.said-newest" : "update.said-checked", { time });
 }
 
 export interface MacPart {
@@ -166,5 +181,6 @@ export function aboutLines(a: About): string[] {
     row("about.label-disk", a.disk.freeGB !== undefined ? say("about.disk-free", { n: a.disk.freeGB }) : unread),
     row("about.label-memory", a.memory.totalGB !== undefined ? say("unit.gb", { n: a.memory.totalGB }) : unread, a.memory.freeGB !== undefined && say("about.gb-free", { n: a.memory.freeGB }), a.memory.pressure && say("about.pressure", { pressure: a.memory.pressure })),
     row("about.label-tailscale", a.tailscale.state, a.tailscale.address),
+    ...(a.updates ? [row("about.label-updates", !a.updates.open ? say("update.about-closed") : a.updates.said ? updateSaidText(a.updates.said, when(a.updates.said.at)) : say("update.about-none"))] : []),
   ];
 }

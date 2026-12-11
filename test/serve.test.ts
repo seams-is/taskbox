@@ -25,7 +25,7 @@ function service(id: string, over: Partial<Service> = {}): Service {
 
 // A server that stays up, a quick tunnel that prints its URL, and DNS that answers once `resolves` is set.
 function served(r: Rig, o: { resolves?: boolean; status?: number } = {}) {
-  const dns = { resolves: o.resolves ?? true, status: o.status ?? 200 };
+  const dns = { resolves: o.resolves ?? true, status: o.status ?? 200, offline: false };
   r.mac.commands.set("python3", (_a, c) => c.line(STARTED));
   r.mac.commands.set(CF, (_a, c) => {
     c.line(STARTED);
@@ -33,6 +33,7 @@ function served(r: Rig, o: { resolves?: boolean; status?: number } = {}) {
     c.line(`INF |  ${URL}  |`);
   });
   r.mac.curl = (argv) => {
+    if (dns.offline) return { out: "", code: 6 }; // curl: couldn't resolve or connect
     if (argv.some((a) => a.includes("dns-query"))) return { out: dns.resolves ? JSON.stringify({ Answer: [{ type: 5, data: "x." }, { type: 1, data: "104.16.0.1" }] }) : JSON.stringify({ Status: 3 }) };
     return { out: String(dns.status) };
   };
@@ -73,6 +74,18 @@ describe("the service executor", () => {
     await r.mac.advance(CHECK_EVERY_MS);
     expect(of(r, "service-check")).toEqual([{ type: "service-check", id: "web", ok: false }]);
     dns.status = 404;
+    await r.mac.advance(CHECK_EVERY_MS);
+    expect(of(r, "service-check").at(-1)).toEqual({ type: "service-check", id: "web", ok: true });
+    // This Mac off the internet: each check says so, so it isn't counted against the service; its log says why once.
+    dns.offline = true;
+    await r.mac.advance(CHECK_EVERY_MS);
+    await r.mac.advance(CHECK_EVERY_MS);
+    expect(of(r, "service-check").slice(-2)).toEqual([
+      { type: "service-check", id: "web", ok: false, offline: true },
+      { type: "service-check", id: "web", ok: false, offline: true },
+    ]);
+    expect(readFileSync(r.work.logOf("web"), "utf8").split("can't reach the internet").length).toBe(2);
+    dns.offline = false;
     await r.mac.advance(CHECK_EVERY_MS);
     expect(of(r, "service-check").at(-1)).toEqual({ type: "service-check", id: "web", ok: true });
     expect(await r.work.alive()).toEqual(["web", "tb-web"]);
@@ -193,13 +206,16 @@ describe("the service executor", () => {
   test("the outside check and the order, on their own", async () => {
     const r = rig();
     const dns = served(r);
-    for (const [code, ok] of [[200, true], [404, true], [500, true], [502, false], [530, false]] as const) {
+    for (const [code, got] of [[200, "pass"], [404, "pass"], [500, "pass"], [502, "fail"], [530, "fail"]] as const) {
       dns.status = code;
-      expect(await outsideCheck(r.mac, URL)).toBe(ok);
+      expect(await outsideCheck(r.mac, URL)).toBe(got);
     }
     dns.resolves = false;
-    expect(await outsideCheck(r.mac, URL)).toBe(false);
-    expect(await outsideCheck(r.mac, "not a url")).toBe(false);
+    expect(await outsideCheck(r.mac, URL)).toBe("fail");
+    expect(await outsideCheck(r.mac, "not a url")).toBe("fail");
+    // Cloudflare's DNS itself not reached: this Mac is off the internet, which says nothing of the URL.
+    dns.offline = true;
+    expect(await outsideCheck(r.mac, URL)).toBe("offline");
     expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { dir: "relative" } })).toMatch(/full path/);
     expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "ssh://github.com/a/b", ref: "main" } })).toMatch(/https/);
     expect(serveOrderOf({ image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "https://github.com/a/b.git", ref: "--upload-pack=x" } })).toMatch(/https/);

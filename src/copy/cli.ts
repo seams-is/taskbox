@@ -71,7 +71,8 @@ export const CLI = {
   "cli.report.note": { kind: "label", text: "Keys and tokens are cut out of it, and it went nowhere: read it, then attach it to your bug report." },
   "cli.report.by": { kind: "label", text: "the CLI, taskbox {version}" },
   "cli.said": { kind: "progress", text: "{mac}: {said}" },
-  "cli.update.started": { kind: "progress", text: "Taskbox is checking for a newer version. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about{on} shows its version." },
+  "cli.update.started": { kind: "progress", text: "Taskbox is checking for a newer version. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about{on} shows its version and how the check went." },
+  "cli.status.update-failed": { kind: "fix", text: "Updates: {said}" },
   "cli.vm.usage": { kind: "fix", text: "taskbox vm list [MAC], or taskbox vm stop VM [MAC]" },
   "cli.vm.stop-usage": { kind: "fix", text: "taskbox vm stop VM [MAC]: taskbox vm list names them" },
 
@@ -158,6 +159,10 @@ export const CLI = {
   "cli.checklist.step": { kind: "label", text: "step" },
   "cli.checklist.steps": { kind: "label", text: "steps" },
   "cli.follow.again": { kind: "fix", text: "{why}. taskbox job logs {id} {on} follows it again." },
+  // A paired Mac that stopped answering while its job is followed (main.ts patiently): asked again, then given up on.
+  "cli.follow.reconnecting": { kind: "progress", text: "taskbox: {on} isn't answering just now; still trying. {id} runs on there by itself..." },
+  "cli.follow.back": { kind: "progress", text: "taskbox: {on} answered again; carrying on with {id} from where it left off" },
+  "cli.follow.lost": { kind: "fix", text: "{on} hasn't answered for {time}, so this stopped waiting for {id}. It runs on there by itself: taskbox status shows when {on} is back, then taskbox job logs {id} {on} follows it again, and taskbox job outputs {id} DIR {on} brings its outputs back." },
   "cli.follow.ended": { kind: "progress", text: "taskbox: {id} {state}{reason}" },
   "cli.follow.asking": { kind: "progress", text: "taskbox: {id} is waiting for a person to approve it..." },
   "cli.follow.waiting": { kind: "progress", text: "taskbox: {id} is waiting for room..." },

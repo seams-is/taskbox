@@ -6,7 +6,7 @@
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
 // in the copy table (src/copy/cli.ts), said with say().
 import { say } from "../copy/copy.ts";
-import { CONNECT_WAIT_MS, CONNECTING, type Headline, type ItemSpec, type NeedState, type JobProgress, OFFER_NAMES, progressText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+import { CONNECT_WAIT_MS, CONNECTING, type Headline, type ItemSpec, type ItemState, isFinal, type NeedState, type JobProgress, OFFER_NAMES, progressText, reasonText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
@@ -17,6 +17,7 @@ import { BOTH } from "./person.ts";
 import { LOG_PATH } from "./report.ts";
 import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
+import { type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines } from "./diagnose.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
@@ -193,7 +194,9 @@ export function show(v: Record<string, unknown>, now: number, only?: string): st
   if (view.banner) out.push(view.banner);
   const width = Math.max(name.length, ...view.peers.map((p) => p.name.length)) + 2;
   if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
-  for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.offers ? [`  ${p.offers}`] : []));
+  const failed = v.updateFailed as UpdateSaid | undefined;
+  if (failed && (!only || only === name)) out.push(`  ${say("cli.status.update-failed", { said: updateSaidText(failed, hhmm(failed.at)) })}`);
+  for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.offers ? [`  ${p.offers}`] : []), ...(p.skew ? [`  ${p.skew}`] : []));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
   for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
   for (const n of view.needsYou)
@@ -390,7 +393,9 @@ async function jobShow(c: Ctx): Promise<number> {
   const p = r.ok && r.progress && typeof r.progress === "object" ? (r.progress as JobProgress) : undefined;
   const first = p?.steps[0]?.at;
   const time = first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` ${say("cli.job.for", { time: took(c.now() - first) })}` : "";
-  c.io.out(say("cli.job.line", { id, mac: here, state: i.state, time, kind: i.kind, from: i.from, private: privately(i), said: said(i) ? `: ${said(i)}` : "" }));
+  // A final reason taskbox gave as a word is said in full here, with what to do (job list keeps the word).
+  const why = isFinal(i.state as ItemState) && i.reason ? reasonText(i.reason, here, on) : said(i);
+  c.io.out(say("cli.job.line", { id, mac: here, state: i.state, time, kind: i.kind, from: i.from, private: privately(i), said: why ? `: ${why}` : "" }));
   // Private, and this isn't the Mac that sent it: the Mac that ran it says why there's no checklist.
   if (!r.ok && i.private) c.io.out(indent(whyOf(r)));
   if (!p?.steps.length) return 0;
@@ -404,10 +409,10 @@ async function jobWith(c: Ctx, sub: "logs" | "outputs" | "cancel" | "end"): Prom
   const { on, ws, onText } = await jobSide(c);
   const id = ws[0];
   if (!id) return c.fail(say("cli.job.usage-id", { sub }));
-  if (sub === "logs") return (await follow(c.io, id, on)) ? 0 : 1;
+  if (sub === "logs") return (await follow(c.io, c.now, id, on)) ? 0 : 1;
   if (sub === "outputs") {
     if (!ws[1]) return c.fail(say("cli.job.usage-outputs", { id, on: onText }));
-    return (await outputs(c.io, id, ws[1], on, c.flags.force === true)) ? 0 : 1;
+    return (await outputs(c.io, c.now, id, ws[1], on, c.flags.force === true)) ? 0 : 1;
   }
   return c.answer(await c.send({ type: sub, id }, on), sub === "end" ? say("cli.job.ending", { id }) : say("cli.job.cancelling", { id }));
 }
@@ -890,7 +895,7 @@ async function exec({ io, now, flags, send, command = [] }: Ctx, on?: string): P
   const stderr: string[] = [];
   const notes: string[] = [];
   const err = io.err ?? io.out;
-  const end = await follow(flags.json ? { ...io, out: (l) => void stdout.push(l), err: (l) => void stderr.push(l) } : io, id, on, { over: () => now() - t0 > limit, streams: true, note: flags.json ? (l) => void notes.push(l) : err });
+  const end = await follow(flags.json ? { ...io, out: (l) => void stdout.push(l), err: (l) => void stderr.push(l) } : io, now, id, on, { over: () => now() - t0 > limit, streams: true, note: flags.json ? (l) => void notes.push(l) : err });
   if (!end) return flags.json ? fail(notes.join("\n")) : 1;
   let code: number;
   let state = end.state;
@@ -916,7 +921,7 @@ export const DEFAULT_MEMORY_GB: Record<WorkKind, number> = { linux: 4, macos: 8,
 
 // taskbox run: the code goes first (its bytes, streamed), then the item; then it follows the log to the end,
 // brings the outputs back, and exits as the job did. A job that was refused, failed or was cancelled never exits 0.
-async function runJob({ io, flags, send, fail, command = [] }: Ctx): Promise<number> {
+async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promise<number> {
   const whole = flags["whole-mac"] === true;
   const workspace = whole || flags.workspace === true;
   const kind = (flags.kind ?? (whole ? "host" : undefined)) as WorkKind;
@@ -970,9 +975,9 @@ async function runJob({ io, flags, send, fail, command = [] }: Ctx): Promise<num
     return 0;
   }
   if (flags.detach) return io.out(say("cli.run.detached", { id, later })), 0;
-  const end = await follow(io, id, on);
+  const end = await follow(io, now, id, on);
   if (!end) return 1;
-  if (typeof flags.out === "string" && !(await outputs(io, id, flags.out, on, flags.force === true))) return 1;
+  if (typeof flags.out === "string" && !(await outputs(io, now, id, flags.out, on, flags.force === true))) return 1;
   if (end.state !== "done") return 1;
   const exit = /^exit (\d+)$/.exec(end.reason ?? "");
   return exit ? Number(exit[1]) : 0;
@@ -1003,17 +1008,43 @@ export function checklist(p: JobProgress, now: number): string[] {
   return out;
 }
 
+// A paired Mac that didn't answer (unreached: nothing came back from it) is asked again, at 1, 2, 5, then every
+// 15 s: its work runs on there whatever this Mac sees. Once it has been gone FOLLOW_QUIET_MS this says so, once,
+// and when it answers again, that too. After FOLLOW_LOST_MS gone it gives up, saying what to do (lost: true).
+export const FOLLOW_QUIET_MS = 5_000;
+export const FOLLOW_LOST_MS = 15 * 60_000;
+const AGAIN_MS = [1_000, 2_000, 5_000, 15_000];
+async function patiently(io: Io, now: () => number, req: Record<string, unknown>, id: string, note: (l: string) => void, over?: () => boolean): Promise<Record<string, unknown>> {
+  const on = typeof req.on === "string" ? req.on : undefined;
+  let gone: number | undefined;
+  let said = false;
+  for (let n = 0; ; n++) {
+    const asked = now();
+    const r = await io.call(req);
+    if (!on || r.ok || r.unreached !== true || over?.()) {
+      if (said && r.ok) note(say("cli.follow.back", { on: on!, id }));
+      return r;
+    }
+    gone ??= asked;
+    if (now() - gone >= FOLLOW_LOST_MS) return { ok: false, lost: true, why: say("cli.follow.lost", { on, id, time: took(now() - gone) }) };
+    if (!said && now() - gone >= FOLLOW_QUIET_MS) note(say("cli.follow.reconnecting", { on, id })), (said = true);
+    await io.sleep(AGAIN_MS[Math.min(n, AGAIN_MS.length - 1)]!);
+  }
+}
+
 // An item's log, followed until it ends: its final state and reason, or undefined when it can't be read.
+// A read that didn't reach the Mac is tried again (patiently) from the same offset, so no line comes twice.
 // streams: stderr lines (marked ERR, work/folder.ts) go to io.err; note: where taskbox's own words go (NOTE).
-async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean; streams?: boolean; note?: (l: string) => void } = {}): Promise<{ state: string; reason?: string } | undefined> {
+async function follow(io: Io, now: () => number, id: string, on?: string, o: { over?: () => boolean; streams?: boolean; note?: (l: string) => void } = {}): Promise<{ state: string; reason?: string } | undefined> {
   let offset = 0;
   let said = "";
   const note = o.note ?? io.out;
   for (;;) {
     if (o.over?.()) return { state: "timeout" };
-    const r = await io.call({ op: "logs", id, offset, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) });
+    const r = await patiently(io, now, { op: "logs", id, offset, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) }, id, note, o.over);
     if (!r.ok) {
-      note(on ? say("cli.follow.again", { why: whyOf(r), id, on }) : whyOf(r));
+      if (o.over?.()) return { state: "timeout" };
+      note(on && r.lost !== true ? say("cli.follow.again", { why: whyOf(r), id, on }) : whyOf(r));
       return undefined;
     }
     const text = String(r.text ?? "");
@@ -1022,7 +1053,7 @@ async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean
     const state = String(r.state);
     if (r.final === true) {
       const reason = typeof r.reason === "string" ? r.reason : undefined;
-      note(say("cli.follow.ended", { id, state, reason: reason ? `: ${reason}` : "" }));
+      note(say("cli.follow.ended", { id, state, reason: reason ? `: ${reasonText(reason, on ?? say("cli.this-mac"), on)}` : "" }));
       return { state, ...(reason ? { reason } : {}) };
     }
     if (state !== said && (state === "asking" || state === "waiting")) note(state === "asking" ? say("cli.follow.asking", { id }) : say("cli.follow.waiting", { id }));
@@ -1033,8 +1064,8 @@ async function follow(io: Io, id: string, on?: string, o: { over?: () => boolean
 
 // The item's out/ folder, into dir here. A private job's leave the Mac that ran it only once they are here.
 // A file already in dir stops it, named, unless force.
-async function outputs(io: Io, id: string, dir: string, on?: string, force = false): Promise<boolean> {
-  const r = await io.call({ op: "outputs", id, ...(on ? { on } : {}) });
+async function outputs(io: Io, now: () => number, id: string, dir: string, on?: string, force = false): Promise<boolean> {
+  const r = await patiently(io, now, { op: "outputs", id, ...(on ? { on } : {}) }, id, io.out);
   if (!r.ok) return io.out(whyOf(r)), false;
   const why = await io.unpack!(String(r.file), resolve(dir), force);
   if (why) return io.out(why), false;

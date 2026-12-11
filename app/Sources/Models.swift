@@ -17,6 +17,7 @@ struct PeerView: Decodable, Identifiable {
   let headline: Headline?
   let lostContact: [String]
   let offers: String? // what it offers, from its last read (peerOffers in src/engine/view.ts); none from an older Mac
+  let skew: String? // another version of taskbox than this Mac's, said plainly (versionSkew in src/engine/view.ts)
   var id: String { name }
 }
 

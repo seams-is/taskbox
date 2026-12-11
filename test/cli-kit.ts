@@ -86,6 +86,8 @@ export class JobExecutor extends FakeExecutor {
       if (it.shape === "workspace") return void (this.running.add(e.id), ctx.report({ type: "item-up", id: e.id }));
       if (p?.command[0] === "fail-start") return void ctx.report({ type: "item-start-failed", id: e.id, reason: "prestart" });
       ctx.report({ type: "item-up", id: e.id });
+      // hold: it runs until the test ends it (item-finished).
+      if (p?.command[0] === "hold") return void this.running.add(e.id);
       const exit = /^exit-(\d+)$/.exec(p?.command[0] ?? "")?.[1] ?? "0";
       ctx.report({ type: "item-finished", id: e.id, result: `exit ${exit}` });
       return;

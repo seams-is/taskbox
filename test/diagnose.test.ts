@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { ask } from "../src/shell/socket.ts";
+import { ask, request } from "../src/shell/socket.ts";
 import { scrub } from "../src/shell/secrets.ts";
 import { aboutLines, launchdOf, pkgOf, readMac } from "../src/shell/about.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
@@ -79,13 +79,37 @@ describe("taskbox update MAC", () => {
     (box.agent.d as { update?: () => Promise<Record<string, unknown>> }).update = async () => (asked++, { ok: true, checking: true });
     here.out.length = 0;
     expect(await cli(fm, here, ["update", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: Taskbox is checking for a newer version. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about box shows its version.");
+    expect(here.out.at(-1)).toBe("box: Taskbox is checking for a newer version. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about box shows its version and how the check went.");
     expect(box.agent.notices.map((n) => n.text)).toContainEqual("mac-a asked taskbox here to update");
     expect(asked).toBe(1);
     // A box older than taskbox update MAC.
     here.agent.peers.ops.set("box", ["about", "vm-list", "vm-stop"]);
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
     expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Check for updates in Taskbox's menu there).`);
+  }, 30_000);
+});
+
+describe("taskbox update MAC, with Taskbox closed there", () => {
+  // Taskbox checks for updates, so with it closed nothing would: the person is told so, and what to do, never
+  // "checking". Its own watch says it is open; once that closes, it isn't.
+  e2e("says Taskbox isn't open there and what to do; with it open, Sparkle checks", async (fm) => {
+    let asked = 0;
+    const { here, box } = await twoMacs(fm, "vm,host", async () => (asked++, { ok: true, checking: true }));
+    expect(await cli(fm, here, ["update", "box"])).toBe(1);
+    expect(here.out.at(-1)).toBe("Taskbox isn't open on box, so nothing there checks for updates: open Taskbox on box (Screen Sharing works for a Mac you reach remotely), then try again");
+    expect(asked).toBe(0);
+    let open = true;
+    void request(box.agent.d.paths.socket, { op: "watch", app: true }, () => open).catch(() => undefined);
+    await until(fm, "Taskbox's watch", () => box.agent.appOpen === 1, 30);
+    expect(await cli(fm, here, ["update", "box"])).toBe(0);
+    expect(here.out.at(-1)).toMatch(/^box: Taskbox is checking for a newer version/);
+    expect(asked).toBe(1);
+    // Taskbox quits: its watch closes at the next line it gets, and it is closed again.
+    open = false;
+    box.agent.saidUpdate({ state: "failed", why: "the feed didn't answer" });
+    await until(fm, "the watch to close", () => box.agent.appOpen === 0, 30);
+    expect(await cli(fm, here, ["update", "box"])).toBe(1);
+    expect(asked).toBe(1);
   }, 30_000);
 });
 

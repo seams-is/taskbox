@@ -80,6 +80,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       // Quit: the app closes when it sees this, so a quit from the CLI closes it too.
       ...(a.model.facts.quitting ? { quitting: true } : {}),
       ...(u?.restartDue() ? { restartDue: u.restartDue() } : {}),
+      // The last update check failed: status says so, with what to do (it was silent).
+      ...(a.updateSaid?.state === "failed" ? { updateFailed: a.updateSaid } : {}),
     };
   };
   let watched: { n: number; v: ReturnType<typeof viewOf>; text: string } | undefined;
@@ -106,8 +108,19 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
           if (watched.text !== shown) write(watched.v), (shown = watched.text);
         };
         send(true);
-        return a.watch(() => send());
+        // Taskbox.app's own watch says so: while one is open, Taskbox is, and it checks for updates.
+        const app = req.app === true;
+        if (app) a.appOpen++;
+        const stop = a.watch(() => send());
+        return () => {
+          stop();
+          if (app) a.appOpen--;
+        };
       }
+      // Taskbox says how its update check went (Updates.swift).
+      case "update-said":
+        write(a.saidUpdate(req));
+        return end();
       case "command": {
         const event = req.event as CommandBody;
         const payload = req.payload as Payload | undefined;
@@ -382,7 +395,8 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     ...(p.restart ? { restart: p.restart } : {}),
     ...(u ? { restartDue: () => u.restartDue() } : {}),
     ...(p.connect ? { connect: p.connect } : {}),
-    update: p.update ?? (async () => ({ ok: false, why: say("update.not-installed", { mac: await p.host.name() }) })),
+    // Taskbox checks for updates, so with it closed here nothing would: say so rather than "checking".
+    update: p.update ? async () => (made && made.appOpen > 0 ? p.update!() : { ok: false, why: say("update.app-closed", { mac: await p.host.name() }) }) : async () => ({ ok: false, why: say("update.not-installed", { mac: await p.host.name() }) }),
   });
   made = agent;
   p.made?.(agent);
@@ -457,7 +471,7 @@ export async function runAgent(exe: string): Promise<never> {
     // Read from GitHub each time, then the pinned actions runners, fetched like Tart once per start.
     github: async (progress?: (r: { state: "doing"; detail: string }) => void) => {
       const g = await proveGithub(realGithubSys, paths.dir);
-      if (g.state !== "done") return { state: g.state, detail: g.detail };
+      if (g.state !== "done") return { state: g.state, detail: g.detail, ...(g.blip ? { blip: true as const } : {}) };
       await hub.recheck();
       if (runnersHere) return g;
       progress?.({ state: "doing", detail: say("service.getting-runners", { detail: g.detail ?? "" }) });

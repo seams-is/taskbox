@@ -1,11 +1,12 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
 // the headline (one of ten words, first rule that matches wins), what needs a person, and the alarms.
-import { capacity, CHECK_INFO, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
+import { capacity, CHECK_INFO, reasonText, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { say } from "../copy/copy.ts";
+export { reasonText };
 import { canStart, noRoomYet } from "./tables.ts";
 
 export interface Headline {
@@ -141,6 +142,7 @@ export function progressText(i: { state: string; reason?: string; step?: string;
   return [step, percent].filter(Boolean).join(", ") || undefined;
 }
 
+
 // What a paired Mac offers, in words, from its last read: "Offers: VM work, GitHub jobs (Waiting for setup); No
 // secrets". Paused isn't said per offer: the Mac's own word says it. A Mac too old to say: nothing.
 export function peerOffers(s: StatusAnswer | undefined): string | undefined {
@@ -191,11 +193,37 @@ export function headline(s: StatusAnswer): Headline {
   if (s.health === "failing") return { word: "Needs you", detail: say("headline.failing"), action: "Report a bug" };
   if (s.health === "needs-you") {
     const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou && !i.row);
-    return { word: "Needs you", detail: c?.text ?? say("headline.check-failed"), ...(c?.fix ? { action: c.fix } : {}) };
+    if (c) return { word: "Needs you", detail: c.text, ...(c.fix ? { action: c.fix } : {}) };
+    // A check from an older Mac that this version doesn't have: v4.0.0-rc.5's admin, for its last hop, said
+    // with what to do; any other, by its id, rather than "a check failed".
+    const old = s.failing.find((f) => !(f in CHECK_INFO));
+    if (old === "admin") return { word: "Needs you", detail: say("check.admin-old", { mac: s.name }), action: "Install as an admin" };
+    if (old) return { word: "Needs you", detail: say("headline.check-unknown", { mac: s.name, id: old }), action: "Update" };
+    return { word: "Needs you", detail: say("headline.check-failed") };
   }
   if (s.admission === "paused") return { word: "Paused", detail: [say("admission.by", { who: String(s.pausedBy) }), ...(active.length ? [say("headline.finishing", { n: active.length })] : [])].join("; "), since: s.pausedSince, ...(active.length ? {} : { action: "Resume" }) };
   if (s.capacity !== "idle") return { word: "Running", detail: [...running(s), ...s.fullKinds.map((k) => say("room.full", { kind: KIND_WORD[k] }))].join("; ") };
   return { word: "Ready", detail: say("headline.ready") };
+}
+
+// "4.0.0-rc.5" before "4.0.0-rc.6" before "4.0.0"; undefined: one doesn't read as a version.
+const ORDER = /^v?(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/;
+function newer(a: string, b: string): boolean | undefined {
+  const [x, y] = [ORDER.exec(a), ORDER.exec(b)];
+  if (!x || !y) return undefined;
+  const n = (m: RegExpExecArray) => [1, 2, 3].map((i) => Number(m[i])).concat(m[4] === undefined ? Infinity : Number(m[4]));
+  const [p, q] = [n(x), n(y)];
+  const i = p.findIndex((v, k) => v !== q[k]);
+  return i >= 0 && p[i]! > q[i]!;
+}
+
+// Another version of taskbox on a paired Mac, said plainly even while the two still talk (the same PROTOCOL), and
+// which of the two an update would bring up: undefined while they run the same one, or before it has answered.
+export function versionSkew(p: Peer, mine: string): string | undefined {
+  const theirs = p.pairing === "paired" ? p.read?.status.version : undefined;
+  if (!theirs || !mine || theirs === mine) return undefined;
+  const ahead = newer(mine, theirs);
+  return say(ahead === true ? "mac.version-behind" : ahead === false ? "mac.version-ahead" : "mac.version-other", { mac: p.name, theirs, mine });
 }
 
 // Rows 1 to 4, then the box's own rows from its last read: how this Mac shows a paired Mac.
@@ -240,7 +268,7 @@ export interface NeedsYou {
 export interface View {
   self: Headline;
   offered: (OfferRow & { name: string; word: string })[]; // this Mac's services, each in its state
-  peers: { name: string; reach?: ReachState; headline?: Headline; lostContact: string[]; offers?: string }[];
+  peers: { name: string; reach?: ReachState; headline?: Headline; lostContact: string[]; offers?: string; skew?: string }[];
   needsYou: NeedsYou[];
   alarms: Alarm[];
   banner?: string;
@@ -259,7 +287,8 @@ export function view(m: Model, now: number): View {
   const self = headline(mine);
   const peers = Object.values(m.peers).map((p) => {
     const offers = p.pairing === "paired" ? peerOffers(p.read?.status) : undefined;
-    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.name), ...(offers ? { offers } : {}) };
+    const skew = versionSkew(p, m.install.version);
+    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.name), ...(offers ? { offers } : {}), ...(skew ? { skew } : {}) };
   });
   const needsYou: NeedsYou[] = [];
   const alarms: Alarm[] = [];

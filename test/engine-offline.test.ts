@@ -106,7 +106,7 @@ describe("a job's end, told to the Mac that sent it", () => {
     // The laptop is offline for an hour; j ends on mac-b meanwhile, and its tell never arrives.
     for (let i = 0; i < 240; i++) turn(lap, 15 * S, false);
     const back = answer(lap, MAC_B, { items: [job("old", MAC_C, "done", "exit 0"), job("j", MAC_C, "failed", "interrupted"), job("theirs", BOX, "done", "exit 0")] });
-    expect(notices(back)).toEqual(["mac-b: j failed: interrupted"]);
+    expect(notices(back)).toEqual([expect.stringMatching(/^mac-b: j failed: taskbox on mac-b restarted while it ran .*: run it again$/)]);
     expect(notices(answer(lap, MAC_B, { items: [job("old", MAC_C, "done", "exit 0"), job("j", MAC_C, "failed", "interrupted")] }))).toEqual([]);
     // Kept with the pairing (stored), so a restart doesn't tell it again.
     expect(lap.m.peers[MAC_B]!.told).toEqual(["old", "j"]);
@@ -130,7 +130,7 @@ describe("a job's end, told to the Mac that sent it", () => {
   });
 });
 
-test("this Mac's minutes cut off are kept like sleeps: a bounded list", () => {
+test("this Mac's minutes cut off are kept like sleeps: only those that can still matter", () => {
   const lap = laptop();
   for (let i = 0; i < 12; i++) {
     turn(lap, M, false);

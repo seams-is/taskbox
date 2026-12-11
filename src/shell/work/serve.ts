@@ -74,25 +74,28 @@ export function serveOrderOf(p: Payload | undefined): ServeOrder | string {
 
 // The check from outside: the URL's name resolved through Cloudflare's DNS over HTTPS (this Mac's own resolver
 // can cache the miss of a brand-new name for about 40 s), then one HTTPS request to that address. It passes when
-// the server answered: any status but Cloudflare's own "origin unreachable" ones.
-export async function outsideCheck(p: Procs, url: string): Promise<boolean> {
+// the server answered: any status but Cloudflare's own "origin unreachable" ones. "offline": the check couldn't
+// leave this Mac (Cloudflare's DNS itself didn't answer), so it says nothing about the URL.
+export type OutsideCheck = "pass" | "fail" | "offline";
+export async function outsideCheck(p: Procs, url: string): Promise<OutsideCheck> {
   let host: string;
   try {
     host = new URL(url).hostname;
   } catch {
-    return false;
+    return "fail";
   }
   const dns = await p.run({ argv: ["/usr/bin/curl", "-sS", "--max-time", "5", "-H", "accept: application/dns-json", `https://1.1.1.1/dns-query?name=${host}&type=A`], env: SYS_ENV, timeoutMs: 10_000 });
+  if (!dns.ok) return "offline";
   let ip: string | undefined;
   try {
     ip = (JSON.parse(dns.stdout) as { Answer?: { type: number; data: string }[] }).Answer?.find((a) => a.type === 1 && /^[0-9.]+$/.test(a.data))?.data;
   } catch {
-    return false;
+    return "fail";
   }
-  if (!dns.ok || !ip) return false;
+  if (!ip) return "fail";
   const r = await p.run({ argv: ["/usr/bin/curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "--resolve", `${host}:443:${ip}`, url], env: SYS_ENV, timeoutMs: 15_000 });
   const code = Number(r.stdout.trim());
-  return code >= 100 && code < 600 && ![502, 504, 530].includes(code);
+  return code >= 100 && code < 600 && ![502, 504, 530].includes(code) ? "pass" : "fail";
 }
 
 export class Services {
@@ -248,16 +251,23 @@ export class Services {
   private watch(run: VmRun, url: string, t0: number): void {
     const id = run.service!;
     let live = false;
+    let offline = false;
     let busy = false;
     let stopFast = () => {};
     const check = async () => {
       if (busy || run.cleaning) return;
       busy = true;
-      const ok = await outsideCheck(this.d.procs, url).catch(() => false);
+      const got = await outsideCheck(this.d.procs, url).catch(() => "fail" as const);
       busy = false;
       if (run.cleaning) return;
-      if (live) return run.ctx.report({ type: "service-check", id, ok });
-      if (!ok) return;
+      if (live) {
+        // This Mac off the internet isn't the service failing: the tunnel reconnects by itself, so the check
+        // doesn't count until it can leave this Mac again. Said once in its log.
+        if (got === "offline" && !offline) this.x.note(run, say("service.check-offline"));
+        offline = got === "offline";
+        return run.ctx.report({ type: "service-check", id, ok: got === "pass", ...(offline ? { offline: true } : {}) });
+      }
+      if (got !== "pass") return;
       live = true;
       stopFast();
       this.x.note(run, say("service.live", { url, secs: ((this.d.procs.now() - t0) / 1000).toFixed(1) }));

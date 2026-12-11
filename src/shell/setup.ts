@@ -229,12 +229,15 @@ const AGAIN_MS: Record<Need, Partial<Record<NeedState, number>>> = {
   // While GitHub's page is open in the browser the connect has the word (RQ3): only a forced read goes ahead.
   github: { "waiting-on-you": 15_000, failed: 60_000, done: 60_000, "waiting-for-browser": Infinity, created: Infinity },
 };
-const judging = new WeakMap<Agent, { busy: Map<Need, Promise<void>>; tried: Partial<Record<Need, number>> }>();
+// GitHub met, then a read that failed by itself (not reached, a server error): the need stays met, and warm VMs
+// stay up, until this many such reads in a row. A short outage is quiet; a long one shows as Error.
+export const GITHUB_BLIPS = 3;
+const judging = new WeakMap<Agent, { busy: Map<Need, Promise<void>>; tried: Partial<Record<Need, number>>; blips: number }>();
 export async function resumeNeeds(a: Agent, h: SetupHost, now: number, force: readonly Need[] = []): Promise<void> {
   const m = a.model;
   if (!m.install.account || !["setting-up", "installed"].includes(m.install.state)) return;
   const o = m.settings.offers;
-  const j = judging.get(a) ?? { busy: new Map<Need, Promise<void>>(), tried: {} };
+  const j = judging.get(a) ?? { busy: new Map<Need, Promise<void>>(), tried: {}, blips: 0 };
   judging.set(a, j);
   const wanted: Need[] = [...(o.vm || o.github ? (["tools"] as const) : []), ...(o.github ? (["github"] as const) : [])];
   const put = (need: Need, r: { state: NeedState; detail?: string }) => void a.fact({ type: "requirement", need, state: r.state, ...(r.detail ? { detail: r.detail } : {}) });
@@ -247,7 +250,14 @@ export async function resumeNeeds(a: Agent, h: SetupHost, now: number, force: re
       j.tried[need] = now;
       const run = (async () => {
         if (cur.state === "pending") put(need, { state: "doing" });
-        put(need, need === "tools" ? await h.tools(o) : await h.github((r) => put(need, r)));
+        if (need === "tools") return put(need, await h.tools(o));
+        const r = await h.github((p) => put(need, p));
+        if (r.blip && a.model.settings.needs.github.state === "done" && ++j.blips < GITHUB_BLIPS) {
+          if (j.blips === 1) a.d.log(say("need.github-blip", { why: r.detail, n: GITHUB_BLIPS }));
+          return;
+        }
+        if (!r.blip) j.blips = 0;
+        put(need, { state: r.state, detail: r.detail });
       })().finally(() => j.busy.delete(need));
       j.busy.set(need, run);
       return run;

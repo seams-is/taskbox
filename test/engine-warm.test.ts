@@ -62,6 +62,15 @@ describe("warm VMs stop once GitHub isn't wanted or isn't connected", () => {
     expect(stops(b.ok({ type: "facts", facts: { failing: ["github"] } }))).toEqual([]);
   });
 
+  test("GitHub failing to answer for long stops only the warm VMs: a GitHub job running in one goes on", () => {
+    const b = two();
+    b.ok({ type: "warm-took-job", vm: "tb-warm-m", item: { id: "gh-1", kind: "macos", shape: "job", memoryGB: 0 } });
+    const r = b.ok({ type: "requirement", need: "github", state: "failed", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute" });
+    expect(stops(r)).toEqual(["tb-warm-l"]);
+    b.tick(60_000);
+    expect(b.m.items["gh-1"]?.state).toBe("running");
+  });
+
   test("GitHub no longer connected (its need isn't met): warm VMs stop", () => {
     const b = two();
     const r = b.ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: "the App isn't installed yet" });

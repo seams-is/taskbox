@@ -6,7 +6,7 @@
 // and what an unpaired address can make this Mac sign (pairing, "not paired here") through a per-address bucket.
 // Only ids from keys this Mac knows go into the replay cache, so a stranger can't grow it.
 import { randomBytes } from "node:crypto";
-import { type Code, CODE_MS, type Command, isCode, pairingGrant, PROTOCOL, status, history, historyQuery, type StatusAnswer } from "../engine/index.ts";
+import { type Code, CODE_MS, type Command, isCode, pairingGrant, PROTOCOL, reasonText, status, history, historyQuery, type StatusAnswer } from "../engine/index.ts";
 import { say } from "../copy/copy.ts";
 import { type Answer, type Agent, type CommandBody, OPS, PLACE_RETRY_MS, READ_TIMEOUT_MS } from "./agent.ts";
 import type { Payload } from "./effects.ts";
@@ -50,6 +50,16 @@ function unsignedOf(raw: unknown): { why: string; code?: Code } | undefined {
 
 // A token bucket per address: what an unpaired address may make this Mac sign. Bounded: past BUCKETS_MAX
 // addresses, the one heard from longest ago is dropped (it starts again full, which is the most it could have).
+// Why nothing came back from a paired Mac, as a person can act on it: fetch's own words ("The operation timed out",
+// "Unable to connect") say neither what happened nor what to do. Nothing came back, so nothing there is known done.
+export function unreachedWhy(peer: string, x: unknown): string {
+  const e = (x ?? {}) as { name?: unknown; code?: unknown; message?: unknown };
+  const words = `${String(e.code ?? "")} ${String(e.message ?? "")}`;
+  if (e.name === "TimeoutError" || e.name === "AbortError" || /timed? ?out/i.test(words)) return say("peer.slow", { peer });
+  if (/refused/i.test(words)) return say("peer.refused", { peer });
+  return say("peer.unreached", { peer });
+}
+
 export class Buckets {
   private at = new Map<string, { tokens: number; t: number }>();
   constructor(private size = BUCKET_SIZE, private every = BUCKET_EVERY_MS, private max = BUCKETS_MAX) {}
@@ -191,7 +201,7 @@ export class Peers {
     try {
       raw = await this.a.d.transport.post(address, env, READ_TIMEOUT_MS);
     } catch (x) {
-      return { ok: false, unreached: true, why: say("peer.no-answer", { peer, why: (x as Error).message }) };
+      return { ok: false, unreached: true, why: unreachedWhy(peer, x) };
     }
     const plainNo = unsignedOf(raw);
     if (plainNo) return { ok: false, unsigned: true, ...plainNo };
@@ -221,11 +231,27 @@ export class Peers {
   // Each paired Mac's status, every 15 s. Silence changes nothing: Reach is computed from the last answer's age.
   async readPeers(): Promise<void> {
     this.a.handovers();
-    await Promise.all(this.paired().map((p) => this.readPeer(p)));
+    await Promise.all(this.paired().map((p) => this.reading.get(p) ?? this.readPeer(p)));
   }
 
-  // Why it couldn't be read, if it couldn't.
-  async readPeer(peer: string): Promise<string | undefined> {
+  // Why it couldn't be read, if it couldn't. One read of a Mac at a time: the 15 s round waits on a Mac's read
+  // still under way (one that doesn't answer takes 20 s) rather than start another, and a read asked for then (it announced a
+  // change, it was just paired) runs once that one ends, however many asked.
+  private reading = new Map<string, Promise<string | undefined>>();
+  private again = new Map<string, Promise<string | undefined>>();
+  readPeer(peer: string): Promise<string | undefined> {
+    const going = this.reading.get(peer);
+    if (going) {
+      const next = this.again.get(peer) ?? going.catch(() => undefined).then(() => (this.again.delete(peer), this.readPeer(peer)));
+      this.again.set(peer, next);
+      return next;
+    }
+    const r = this.readOnce(peer).finally(() => this.reading.delete(peer));
+    this.reading.set(peer, r);
+    return r;
+  }
+
+  private async readOnce(peer: string): Promise<string | undefined> {
     const a = await this.send(peer, "status", {});
     if (!a.ok) {
       // Its own signed word that this Mac isn't paired there (P4: told removed): its code, or, from a Mac too old
@@ -472,7 +498,7 @@ export class Peers {
       case "tell": {
         // Something this Mac sent ended there: told once (P.told). A job's end missed while this Mac was away is told
         // from the first read once it's back (P.read).
-        a.apply({ type: "peer-told", peer: m.from, id: String(m.body.id).slice(0, 64), text: String(m.body.text).slice(0, 200) });
+        a.apply({ type: "peer-told", peer: m.from, id: String(m.body.id).slice(0, 64), text: reasonText(String(m.body.text).slice(0, 200), m.from, m.from) });
         return reply({});
       }
       case "pair-ask":
@@ -500,6 +526,15 @@ export class Peers {
     const me = this.me;
     const a = this.a;
     if (typeof m.body.commit !== "string" || !/^[0-9a-f]{64}$/.test(m.body.commit)) return unsigned(say("pair.not-request"), "bad-request");
+    // The same Mac (its own key signed this ask) asking again: its last pairing broke off half-way, say a network
+    // blip lost the reveal or its answer. That one is dropped, code and all, so the retry goes ahead at once
+    // instead of waiting out its 5 min. Only that key could finish it, so no one else's ask can drop it.
+    const half = this.pending.get(m.from);
+    if (half?.theirCommit && half.theirKey === key) {
+      this.pending.delete(m.from);
+      if (a.model.peers[m.from]?.pairing === "pairing" && a.model.peers[m.from]?.askedKey === key) a.local({ type: "cancel-pairing", peer: m.from });
+      a.d.log(say("pair.asked-again", { peer: m.from }));
+    }
     if ([...this.pending.values()].some((p) => p.theirCommit && p.address === from)) return unsigned(say("pair.busy", { me }), "pairing-busy");
     // One pairing per name at a time, and only with a Mac that isn't paired: a second ask never replaces the first.
     if (this.pending.has(m.from) || (a.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired") return unsigned(say("pair.busy", { me }), "pairing-busy");
@@ -541,7 +576,7 @@ export class Peers {
     try {
       hi = (await a.d.transport.hello(address, READ_TIMEOUT_MS)) as Record<string, unknown>;
     } catch (x) {
-      return { ok: false, why: say("pair.nothing-there", { address, why: (x as Error).message }) };
+      return { ok: false, why: unreachedWhy(address, x) };
     }
     const peer = hi?.name;
     if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: say("pair.not-taskbox", { address }) };
@@ -559,7 +594,7 @@ export class Peers {
     try {
       raw = await a.d.transport.post(address, ask, READ_TIMEOUT_MS);
     } catch (x) {
-      return { ok: false, why: say("peer.no-answer", { peer, why: (x as Error).message }) };
+      return { ok: false, why: unreachedWhy(peer, x) };
     }
     const refusedAsk = unsignedOf(raw);
     if (refusedAsk) return { ok: false, why: refusedAsk.why };
@@ -582,7 +617,7 @@ export class Peers {
       const refused = refusal(r.m.body);
       if (refused) return refused;
     } catch (x) {
-      return { ok: false, why: say("peer.no-answer", { peer, why: (x as Error).message }) };
+      return { ok: false, why: unreachedWhy(peer, x) };
     }
     const tp = theirPerson as string;
     const c = pairCode({ key: ident(a.d.key.key, myPerson), nonce: mine }, { key: ident(o.key, tp), nonce: theirs });

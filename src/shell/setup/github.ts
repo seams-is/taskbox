@@ -46,7 +46,12 @@ function writeGithub(support: string, rec: GithubRecord, pem: string): void {
 
 // What GitHub's answer says about the App, read fresh each time: nothing of an earlier answer is kept. open is the
 // page that fixes it; remake, that only a new App will (its key is refused).
-export type GithubRead = { state: "done" | "waiting-on-you" | "failed"; detail: string; open?: string; remake?: true };
+// blip: GitHub wasn't reached, or answered with a server error: a failure that may pass by itself, unlike an
+// answer that says something is wrong.
+export type GithubRead = { state: "done" | "waiting-on-you" | "failed"; detail: string; open?: string; remake?: true; blip?: true };
+
+// GitHub busy or down for a moment (rate limited, a server error): tried again, not taken as an answer.
+const passing = (status: number) => status === 429 || status >= 500;
 
 // What GitHub jobs need from GitHub, read from GitHub's API each time it is judged (resumeNeeds: each minute, or
 // when the person looks): the App answers, installed once on the org, on selected repositories that are there,
@@ -55,8 +60,8 @@ export async function proveGithub(sys: GithubSys, support: string): Promise<Gith
   const got = readGithub(support);
   if (!got) return { state: "waiting-on-you", detail: say("need.github") };
   const { org, slug } = got.rec;
-  const offline: GithubRead = { state: "failed", detail: say("github.offline") };
-  const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: say("github.odd", { status, slug, what }) });
+  const offline: GithubRead = { state: "failed", detail: say("github.offline"), blip: true };
+  const odd = (status: number, what: string): GithubRead => ({ state: "failed", detail: say("github.odd", { status, slug, what }), ...(passing(status) ? { blip: true as const } : {}) });
   const refused: GithubRead = { state: "waiting-on-you", detail: say("github.refused", { slug }), remake: true };
   const app = new AppClient(sys, quiet, got.rec.appId, got.pem);
   const r = await app.installations().catch(() => undefined);
@@ -80,7 +85,7 @@ export async function proveGithub(sys: GithubSys, support: string): Promise<Gith
   if (n === 0) return { state: "waiting-on-you", detail: say("github.no-repos", { slug, page }), open: page };
   const g = await runnerGroup(sys, token, org).catch(() => undefined);
   if (!g) return offline;
-  if ("status" in g) return { state: "failed", detail: say("github.group-unread", { status: g.status, org }) };
+  if ("status" in g) return { state: "failed", detail: say("github.group-unread", { status: g.status, org }), ...(passing(g.status) ? { blip: true as const } : {}) };
   if ("why" in g) return { state: "waiting-on-you", detail: g.why, open: g.open };
   return { state: "done", detail: n === 1 ? say("github.done-one", { slug, org }) : say("github.done", { slug, org, n }) };
 }

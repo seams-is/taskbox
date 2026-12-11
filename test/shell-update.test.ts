@@ -14,6 +14,8 @@ import { FakeClock, FakeExecutor, installed as shellInstalled, mac, settle } fro
 import { waitingFor } from "../src/engine/index.ts";
 import { say } from "../src/copy/copy.ts";
 import { tmp } from "./tmpclean.ts";
+import { cliFor } from "./cli-kit.ts";
+import { aboutLines } from "../src/shell/about.ts";
 
 // A Taskbox.app holding version v, as far as plutil reads it.
 const setVersion = (a: string, v: string) =>
@@ -164,6 +166,40 @@ describe("taskbox update", () => {
     const swift = readFileSync(join(import.meta.dir, "..", "app", "Sources", "Updates.swift"), "utf8");
     expect(swift).toContain("updater.updateCheckInterval = Updates.interval(Double.random(in: 0..<1))");
     expect(swift).toContain("static func interval(_ r: Double) -> TimeInterval { 3600 + 900 * min(max(r, 0), 1) }");
+  });
+});
+
+describe("how Taskbox's update check went", () => {
+  // Taskbox tells the background process after each check (Updates.swift): a failure, which was silent, is logged
+  // and shown in status and about; a later good check clears status; about says whether Taskbox is even open.
+  test("is logged, a failure is in status until a check goes well, and about says it, or that Taskbox is closed", async () => {
+    const m = mac("mac-a", { clock: new FakeClock() });
+    await m.agent.start({ loop: false });
+    shellInstalled(m.agent);
+    const c = cliFor(m.agent);
+    expect(await c.io.call({ op: "update-said", state: "failed", why: "An error occurred in retrieving update information." })).toMatchObject({ ok: true });
+    expect(m.logs).toContainEqual(expect.stringMatching(/^update check: the check at \d\d:\d\d failed: An error occurred in retrieving update information\. Taskbox tries again within the hour, and taskbox update checks now$/));
+    expect(await c.go("status")).toBe(0);
+    expect(c.out).toContainEqual(expect.stringMatching(/^  Updates: the check at \d\d:\d\d failed: An error occurred/));
+    const updates = (l: string[]) => l.find((x) => x.startsWith("  updates"));
+    expect(updates(aboutLines(await m.agent.about()))).toBe("  updates    Taskbox isn't open here, so nothing checks for updates: open Taskbox");
+    m.agent.appOpen = 1;
+    expect(updates(aboutLines(await m.agent.about()))).toMatch(/^  updates {4}the check at .* failed: An error occurred/);
+    expect(await c.io.call({ op: "update-said", state: "up-to-date" })).toMatchObject({ ok: true });
+    c.out.length = 0;
+    expect(await c.go("status")).toBe(0);
+    expect(c.out.join("\n")).not.toContain("Updates:");
+    expect(updates(aboutLines(await m.agent.about()))).toMatch(/^  updates {4}checked at .*: this is the newest version$/);
+    expect(await c.io.call({ op: "update-said", state: "found", version: "4.0.0-rc.7" })).toMatchObject({ ok: true });
+    expect(updates(aboutLines(await m.agent.about()))).toMatch(/v4\.0\.0-rc\.7 is installing/);
+    expect(await c.io.call({ op: "update-said", state: "maybe" })).toMatchObject({ ok: false });
+  });
+
+  test("Updates.swift tells each check's outcome, and Taskbox's watch says it is Taskbox's", () => {
+    const src = (f: string) => readFileSync(join(import.meta.dir, "..", "app", "Sources", f), "utf8");
+    expect(src("Updates.swift")).toContain("didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?");
+    expect(src("Updates.swift")).toContain('"op": "update-said"');
+    expect(src("Feed.swift")).toContain('["op": "watch", "app": true]');
   });
 });
 

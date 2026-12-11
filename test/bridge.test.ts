@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import { copyFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bridge, type Deps, type Run } from "../release/bridge.ts";
+import { bridge, bridgeNotes, type Deps, type Run } from "../release/bridge.ts";
 import { NAMESPACE, statementText } from "../src/release.ts";
 import { feedSignedBy } from "../release/appcast.ts";
 import { publishWorld, type World } from "./publish-fixture.ts";
@@ -66,7 +66,12 @@ test("signs the draft's statement, checks it as rc.5 will, signs the zip and fee
   expect(w.calls.some((c) => c[0] === "/usr/bin/codesign")).toBe(true);
   expect(w.calls.filter((c) => c[0] === "gh" && c[2] === "upload").map((c) => c[4])).toEqual([join(w.d.work, "draft", "appcast.xml"), join(w.d.work, "statement.json.sig")]);
   expect(feedSignedBy(Buffer.from(w.p.uploaded["appcast.xml"]!), w.p.pinned.pub)).toBe(true);
-  expect(w.calls.at(-1)).toEqual(["gh", "release", "edit", `v${V}`, "--draft=false", "--prerelease=true"]);
+  expect(w.calls.at(-1)).toEqual(["gh", "release", "edit", `v${V}`, "--draft=false", "--prerelease=true", "--notes", bridgeNotes(V)]);
+  // A Mac on rc.5 reached only remotely: the exact command, at the path rc.5 stages the pkg, then a login there.
+  const remote = `sudo installer -pkg "$HOME/Library/Application Support/taskbox/app/.pkg-v${V}/Taskbox-v${V}.pkg" -target /`;
+  expect(bridgeNotes(V)).toContain(remote);
+  expect(bridgeNotes(V)).toContain("log in to that Mac once (Screen Sharing works)");
+  expect(w.said.at(-1)).toContain(remote);
 });
 
 test("a draft whose app fails a check is never signed, for rc.5 or for Sparkle", async () => {

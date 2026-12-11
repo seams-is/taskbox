@@ -32,3 +32,5 @@ Put it in `versions.json` in a PR, and run a real job on it before the release.
 ## v4.0.0-rc.6 only: the bridge from taskbox's own updater
 
 Macs on rc.5 still update with taskbox's own updater, which takes a release only with a statement signed by the release key in `signers/allowed_signers`. While that file is in the tree, the run also puts that statement, unsigned, in the draft. Run `bun release/bridge.ts 4.0.0-rc.6` instead of `publish.ts`: it does the same checks, signs the statement with Touch ID too, and publishes. Then merge the PR that removes `signers/`.
+
+A Mac on rc.5 downloads rc.6 itself and waits for an admin (its notice names the pkg). One reached only remotely: as an admin over ssh, `sudo installer -pkg "$HOME/Library/Application Support/taskbox/app/.pkg-v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.pkg" -target /` (`$HOME` of the account taskbox runs as), then log in to it once with Screen Sharing so Taskbox opens again. The release notes say the same.
