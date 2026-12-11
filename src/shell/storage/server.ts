@@ -74,7 +74,7 @@ export function policyOf(bucket: string, keys: Minted[]): object | undefined {
 
 // ps's line for a process is this store's versitygw: the exact program, serving this store's own folders.
 export function isOurs(args: string, bin: string, dir: string): boolean {
-  return args.startsWith(`${bin} `) && args.includes(` --iam-dir ${join(dir, "iam")} `);
+  return args.startsWith(`${bin} `) && args.includes(` --iam-dir ${join(dir, "iam")} `); // not copy: ps's line
 }
 
 export class StoreServer {
