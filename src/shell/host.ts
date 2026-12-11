@@ -22,6 +22,18 @@ export const USERS_SETTINGS = "x-apple.systempreferences:com.apple.Users-Groups-
 export const SNTP = "/usr/bin/sntp";
 // The clock is read against the time server this often, not every turn: one UDP query.
 export const CLOCK_EVERY_MS = 30 * 60_000;
+// One read of Tailscale that fails, times out or isn't Running isn't Tailscale down: once it was up, this Mac
+// says it's down (the tailscale check, the offline banner) only after this many reads in a row.
+export const TAILSCALE_DOWN_READS = 3;
+export function heldUp(reads = TAILSCALE_DOWN_READS): (running: boolean) => boolean {
+  let down = 0; // reads in a row that found it not up
+  let seen = false; // up at some read since this process started
+  return (running) => {
+    down = running ? 0 : down + 1;
+    seen ||= running;
+    return running || (seen && down < reads);
+  };
+}
 // FileVault rarely changes: read once an hour, and announced to peers (an unlock screen looks like Offline).
 export const FILEVAULT_EVERY_MS = 60 * 60_000;
 // Sleep settings and memory pressure move slowly (pressure only counts after PRESSURE_MS): read once a minute.
@@ -157,6 +169,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
   };
   const tailnet = () => readTailnet({ run });
   let address: string | undefined;
+  const tailnetUp = heldUp();
   let highSince: number | undefined;
   // The clock's last reading: off by more than SKEW_MS fails signed requests between Macs and Touch ID proofs.
   // No answer (offline) keeps the last reading rather than guessing.
@@ -210,8 +223,9 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if ((o.vm || o.host || o.github) && (await pressureHigh())) failing.push("memory");
       if (await clockOff()) failing.push("clock");
       const t = await tailnet();
-      const up = t.ok && t.state.running;
-      address = up ? t.state.self : undefined;
+      const running = t.ok && t.state.running;
+      address = running ? t.state.self : undefined;
+      const up = tailnetUp(running);
       // Macs talk only over the tailnet: once this one is paired, it needs Tailscale up.
       if (!up && paired() > 0) failing.push("tailscale");
       const sleeping = await sleeps();
@@ -224,7 +238,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
         failing,
         sleeps: sleeping,
         ...(await fileVault().then((on) => (on === undefined ? {} : { fileVault: on }))),
-        tailnet: { selfOnline: up, ...(up && t.state.linked === false ? { linked: false } : {}), peers: {} },
+        tailnet: { selfOnline: up, ...(running && t.state.linked === false ? { linked: false } : {}), peers: {} },
         addresses,
         ...(t.ok ? { names: namesIn(t.state) } : {}),
       };
