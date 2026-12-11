@@ -1,5 +1,5 @@
 #!/bin/sh
-# The network self-test of a box's VM work: release/selftest-net.sh MAC [--kind linux|macos]. It runs
+# The network self-test of a Mac's VM work: release/selftest-net.sh MAC [--kind linux|macos]. It runs
 # selftest-net-guest.sh as an ordinary job on MAC, through taskbox run, in a Linux VM and then a macOS VM (or
 # the one kind named), so it checks the rules MAC's own taskbox gives its VMs: the internet over IPv4 and
 # nothing else, and DNS from a public resolver. MAC must be paired with this Mac and offer VM work. The job's
@@ -18,7 +18,7 @@ fi
 TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this Mac's PATH. Install taskbox here first."; exit 1; }
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 
-# The box's tailnet address, which only its own taskbox knows; the guest finds the box's VM-side address itself.
+# The Mac's tailnet address, which only its own taskbox knows; the guest finds the Mac's VM-side address itself.
 ADDR=$("$TASKBOX" about "$MAC" --json 2> /dev/null | /usr/bin/plutil -extract tailscale.address raw -o - - 2> /dev/null)
 [ -n "$ADDR" ] || echo "note: $MAC didn't say its tailnet address (taskbox about $MAC); the test goes on without it"
 

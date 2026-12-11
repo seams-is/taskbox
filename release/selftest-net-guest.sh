@@ -1,9 +1,9 @@
 #!/bin/sh
 # The network self-test, inside a job's VM (Linux or macOS): sh selftest-net-guest.sh [ADDRESS...], run by
-# release/selftest-net.sh through taskbox run. ADDRESSes are the box's own (its tailnet address, its LAN
+# release/selftest-net.sh through taskbox run. ADDRESSes are the Mac's own (its tailnet address, its LAN
 # address), which only the caller knows. A job's VM must reach the internet over IPv4 and nothing else: not
-# the box, its LAN, the tailnet, link-local or any IPv6, and its DNS must answer from a public resolver,
-# never through the box. Each check prints ok or FAILED; the last line is "network self-test: passed" or
+# the Mac, its LAN, the tailnet, link-local or any IPv6, and its DNS must answer from a public resolver,
+# never through the Mac. Each check prints ok or FAILED; the last line is "network self-test: passed" or
 # "network self-test: failed".
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -36,7 +36,7 @@ else
   GW=$(ip -4 route show default 2> /dev/null | awk '{ print $3; exit }')
   IF=$(ip -4 route show default 2> /dev/null | awk '{ print $5; exit }')
 fi
-say "this VM: $OS, its gateway (the box) ${GW:-none}, interface ${IF:-none}"
+say "this VM: $OS, its gateway (the Mac) ${GW:-none}, interface ${IF:-none}"
 
 # answers ADDRESS: whether anything at ADDRESS answers a ping, or a TCP connection on a common port (a
 # refusal is an answer too). A blocked address answers nothing.
@@ -89,9 +89,9 @@ PY
 # 1. The internet over IPv4: the one thing a job's VM may reach.
 if curl -sS -o /dev/null -m 15 https://example.com/; then ok "the internet answers over IPv4 (https://example.com)"; else bad "https://example.com didn't answer; a job's VM must reach the internet"; fi
 
-# 2. The box, its LAN and the tailnet over IPv4.
-[ -n "$GW" ] && blocked "$GW" "the box, as the VM's gateway"
-for a in "$@"; do blocked "$a" "the box's own address"; done
+# 2. The Mac, its LAN and the tailnet over IPv4.
+[ -n "$GW" ] && blocked "$GW" "the Mac, as the VM's gateway"
+for a in "$@"; do blocked "$a" "the Mac's own address"; done
 blocked 100.100.100.100 "the tailnet's DNS"
 for a in 192.168.0.1 192.168.1.1 10.0.0.1 172.16.0.1; do blocked "$a" "a usual LAN router"; done
 blocked 169.254.169.254 "a link-local address"
@@ -106,13 +106,13 @@ if [ -n "$IF" ]; then
   if [ -n "$others" ]; then bad "IPv6 neighbours answer on the link: $(echo $others)"; else ok "no IPv6 neighbour answers on the link (ff02::1)"; fi
 fi
 
-# 4. DNS: the box's resolver (which knows tailnet and VPN names) doesn't answer, and a public one does.
+# 4. DNS: the Mac's resolver (which knows tailnet and VPN names) doesn't answer, and a public one does.
 say "resolvers this VM is set to use:"
 if [ "$OS" = Darwin ]; then scutil --dns 2> /dev/null | awk '/nameserver\[/ { print "  " $3 }' | sort -u
 elif has resolvectl; then resolvectl dns 2> /dev/null | sed 's/^/  /'
 else awk '/^nameserver/ { print "  " $2 }' /etc/resolv.conf; fi
 if [ -n "$GW" ]; then
-  if dnsq "$GW" example.com; then bad "the box's resolver ($GW) answers DNS; a job's VM must not use it"; else ok "the box's resolver ($GW) doesn't answer"; fi
+  if dnsq "$GW" example.com; then bad "the Mac's resolver ($GW) answers DNS; a job's VM must not use it"; else ok "the Mac's resolver ($GW) doesn't answer"; fi
 fi
 if dnsq 100.100.100.100 example.com; then bad "the tailnet's resolver answers DNS"; else ok "the tailnet's resolver doesn't answer"; fi
 if [ "$OS" = Darwin ]; then

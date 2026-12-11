@@ -1,14 +1,14 @@
 #!/bin/sh
-# The VM self-test, on the box: sh selftest-box.sh IMAGE TART, from the kit's folder, as the account that
-# runs the box's VMs (it holds Tart and the pulled image). release/selftest.sh sends the kit and runs this
-# over ssh; nothing is installed on the box, and the kit's folder is removed at the end.
+# The VM self-test, on the Mac: sh selftest-mac.sh IMAGE TART, from the kit's folder, as the account that
+# runs the Mac's VMs (it holds Tart and the pulled image). release/selftest.sh sends the kit and runs this
+# over ssh; nothing is installed on the Mac, and the kit's folder is removed at the end.
 #
-# The slot: macOS runs two macOS VMs at once, and the box's jobs use them. The self-test pauses the box
-# (taskbox pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the box at
-# the end. A running job is never stopped. A box already paused is left alone: the self-test waits.
+# The slot: macOS runs two macOS VMs at once, and the Mac's jobs use them. The self-test pauses the Mac
+# (taskbox pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the Mac at
+# the end. A running job is never stopped. A Mac already paused is left alone: the self-test waits.
 #
 # The lease: each VM is named taskbox-selftest-START-PID-MODE. Every exit, ^C or dropped ssh stops and
-# deletes it and resumes the box. If even that can't run (the box lost power), the next self-test deletes
+# deletes it and resumes the Mac. If even that can't run (the Mac lost power), the next self-test deletes
 # any self-test VM older than LEASE_S; the pause it left is the person's to lift (taskbox resume).
 set -u
 LEASE_S=10800
@@ -22,13 +22,13 @@ lease() {
 }
 if [ "${1:-}" = --lease-test ]; then lease "$2" "$3"; exit 0; fi
 
-IMAGE=${1:?usage: sh selftest-box.sh IMAGE TART}
-TART=${2:?usage: sh selftest-box.sh IMAGE TART}
+IMAGE=${1:?usage: sh selftest-mac.sh IMAGE TART}
+TART=${2:?usage: sh selftest-mac.sh IMAGE TART}
 PATH="$(/usr/bin/dirname "$TART"):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 KIT=$(pwd -P)
-TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this account's PATH. Run the self-test as the account that runs the box's VMs."; exit 1; }
-[ -x "$TART" ] || { echo "failed: Tart isn't at $TART. Set TART in the self-test settings to the box's Tart."; exit 1; }
+TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this account's PATH. Run the self-test as the account that runs the Mac's VMs."; exit 1; }
+[ -x "$TART" ] || { echo "failed: Tart isn't at $TART. Set TART in the self-test settings to the Mac's Tart."; exit 1; }
 [ -x /usr/bin/jq ] || { echo "failed: this Mac has no /usr/bin/jq (macOS 15 or later has it)."; exit 1; }
 
 VM=""
@@ -42,7 +42,7 @@ cleanup() {
     "$TART" delete "$VM" > /dev/null 2>&1 && echo "done: deleted the VM $VM"
   fi
   if [ $PAUSED -eq 1 ]; then
-    if "$TASKBOX" resume > /dev/null 2>&1; then echo "done: resumed the box"; else echo "failed: the box is still paused by the self-test. Type taskbox resume on the box."; fi
+    if "$TASKBOX" resume > /dev/null 2>&1; then echo "done: resumed the Mac"; else echo "failed: the Mac is still paused by the self-test. Type taskbox resume on the Mac."; fi
   fi
   [ -n "${WATCHDOG:-}" ] && kill "$WATCHDOG" 2>/dev/null
   cd / && /bin/rm -rf "$KIT"
@@ -81,13 +81,13 @@ while :; do
     case "$word" in
       Paused)
         if [ $PAUSED -eq 1 ]; then w=""
-        else w="the box is paused; the self-test doesn't use a paused box, and starts once it's resumed (taskbox resume)"; fi ;;
+        else w="the Mac is paused; the self-test doesn't use a paused Mac, and starts once it's resumed (taskbox resume)"; fi ;;
       "") w="taskbox status didn't answer; it's asked again in a minute" ;;
       *)
         if [ $PAUSED -eq 0 ]; then
-          "$TASKBOX" pause > /dev/null 2>&1 || { echo "failed: taskbox pause refused. Run the self-test as the box's account."; exit 1; }
+          "$TASKBOX" pause > /dev/null 2>&1 || { echo "failed: taskbox pause refused. Run the self-test as the Mac's account."; exit 1; }
           PAUSED=1
-          echo "done: paused the box (running jobs go on; no new job starts until the self-test ends)"
+          echo "done: paused the Mac (running jobs go on; no new job starts until the self-test ends)"
         fi
         w="" ;;
     esac
@@ -109,7 +109,7 @@ result=0
 for mode in fresh upgrade move; do
   VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
   echo "$mode: cloning $IMAGE"
-  "$TART" clone "$IMAGE" "$VM" || { echo "failed: Tart couldn't clone $IMAGE. Check IMAGE in the self-test settings; the box must have pulled it."; exit 1; }
+  "$TART" clone "$IMAGE" "$VM" || { echo "failed: Tart couldn't clone $IMAGE. Check IMAGE in the self-test settings; the Mac must have pulled it."; exit 1; }
   "$TART" run "$VM" --no-graphics --no-audio --no-clipboard --net-softnet > "$KIT/$mode-run.log" 2>&1 &
   RUN_PID=$!
   t=0
