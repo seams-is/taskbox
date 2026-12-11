@@ -17,6 +17,7 @@ export interface LifecycleDeps {
   data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
   ending?(): number; // how many jobs and services are still ending
   wait?(ms: number): Promise<void>; // the clock's sleep: without it, Remove doesn't wait for work to end
+  githubKey?: { forget(): void }; // the GitHub App's key in the login keychain (setup/github.ts): Remove deletes it
 }
 
 // What Remove did with the VMs and images, for the app's --remove to list (app/Sources/Remove.swift), which reads
@@ -41,6 +42,12 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
           writeFileSync(removedDataFile(d.paths), JSON.stringify(r), { mode: 0o600 });
           if (r.deleted.length) d.log(say("lifecycle.removed-data", { n: r.deleted.length, names: r.deleted.map((x) => x.name).join(", ") }));
           for (const x of r.left) d.log(say("lifecycle.not-removed-data", { name: x.name, why: x.why ?? "" }));
+        }
+        // The App's key goes with taskbox; the App itself stays on GitHub, and Remove names the page that deletes it.
+        try {
+          d.githubKey?.forget();
+        } catch (x) {
+          d.log(say("lifecycle.github-key-left", { why: (x as Error).message }));
         }
         return report({ type: "removal-done" });
       }

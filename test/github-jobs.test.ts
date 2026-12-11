@@ -13,7 +13,7 @@ import { pathsFor } from "../src/shell/store.ts";
 import { Guard } from "../src/shell/work/guard.ts";
 import { GITHUB_MAX_MINUTES, jobHasSecrets, RUNNER_POLL_MS, VmExecutor } from "../src/shell/work/vm.ts";
 import { Tart } from "../src/shell/work/tart.ts";
-import { FakeClock, FakeHost, installed, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
+import { FakeClock, FakeHost, installed, memoryKey, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -94,7 +94,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   mkdirSync(join(dir, "tools"), { recursive: true });
   for (const k of ["linux", "macos"] as const) writeFileSync(runnerTarball(dir, k), "tgz");
   const logs: string[] = [];
-  const hub = new GithubHub({ sys: { now: () => clock.now(), sleep: (ms) => clock.sleep(ms), timeout: (ms) => clock.timeout(ms), fetch: (u, i) => fetch(u.replace(API, g.url), i) }, support: dir, log: (l) => logs.push(l) });
+  const hub = new GithubHub({ sys: { now: () => clock.now(), sleep: (ms) => clock.sleep(ms), timeout: (ms) => clock.timeout(ms), fetch: (u, i) => fetch(u.replace(API, g.url), i), key: memoryKey() }, support: dir, log: (l) => logs.push(l) });
   const tart = new Tart(mac, { bin: TART, home: "/Users/builder", softnet: SOFTNET });
   const offers = { ...OFFERS, github: true, noSecrets: !!o.noSecrets };
   const vm = new VmExecutor({ procs: mac, guard: new Guard({ procs: mac, tart, uid: UID }), tart, state: join(dir, "work"), noSecrets: () => offers.noSecrets }, hub);

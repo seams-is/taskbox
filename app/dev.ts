@@ -56,7 +56,8 @@ async function macAt(name: string, offers: string, app: boolean) {
   const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
   const person = personKey();
   const shell = await startShell({
-    paths, clock: fm, uid: process.getuid!(), key: testKey(), person: app ? () => readAppKey(paths.socket) : () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(fm, loopback),
+    // The app here is a dev build's or a checkout's: every caller counts as it (the release checks: security.ts).
+    paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: app ? () => readAppKey(paths.socket) : () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(fm, loopback),
     binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => console.log(`${name}: ${l}`), peerPort: 0, allow: loopback,
   });
   stops.push(() => shell.stop());

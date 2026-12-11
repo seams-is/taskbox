@@ -57,7 +57,8 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   const person = personKey();
   const restarts: number[] = []; // each time taskbox restart ended the process, by the fake clock
   const shell = await startShell({
-    paths, clock: fm, uid: process.getuid!(), key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
+    // Every process here counts as Taskbox.app: the fake app below answers asks (the real check: security.ts).
+    paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
     binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, allow: loopback,
     restart: () => void restarts.push(fm.now()),
     ...(update ? { update } : {}),
