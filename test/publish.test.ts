@@ -91,11 +91,11 @@ describe("publish", () => {
   });
 
   test("a channel that doesn't pin the app's key stops it before anything is downloaded or signed", async () => {
-    for (const [channelKey, why] of [["none", "pins no key for taskbox"], ["other", "pins another key for taskbox"]] as const) {
+    for (const [channelKey, why] of [["none", "pins no key for taskbox"], ["other", "pins another key for taskbox"], ["scheme", "gives taskbox the scheme signed, not sparkle"]] as const) {
       const w = publishWorld({ channelKey });
       expect(await publish(w.d, w.version)).toBe(1);
       expect(w.said.at(-1)).toContain(why);
-      expect(w.calls.map((c) => c.slice(1, 3))).toEqual([["api", "repos/seams-is/releases/contents/keys.json"]]);
+      expect(w.calls.map((c) => c.slice(1, 3))).toEqual([["api", "repos/seams-is/releases/contents/namespaces.json"]]);
     }
   });
 

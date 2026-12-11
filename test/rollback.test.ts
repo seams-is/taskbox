@@ -58,7 +58,7 @@ interface World {
   badFeed?: boolean; // the good release's feed isn't signed by the pinned key
   conflict?: boolean;
   typed?: string;
-  channelKey?: "none"; // seams-is/releases' keys.json pins no key for taskbox
+  channelKey?: "none"; // seams-is/releases' namespaces.json pins no key for taskbox
   channelDown?: boolean; // the channel can't be cloned
   channelServesGood?: boolean; // the channel serves the good feed already
 }
@@ -82,7 +82,7 @@ function world(o: World = {}) {
     if (a[0] === "release" && a[1] === "view") return ok(JSON.stringify({ assets: a[2] === "v0.9.0" ? [] : [{ name: "appcast.xml" }] }));
     if (a[0] === "release" && a[1] === "download") return (writeFileSync(join(a[a.indexOf("--dir") + 1]!, "appcast.xml"), feed), ok());
     if (a[0] === "pr" && a[1] === "create") return ok("https://github.com/o/r/pull/9\n");
-    if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/keys.json") return ok(Buffer.from(JSON.stringify({ taskbox: o.channelKey === "none" ? "" : key.pub })).toString("base64"));
+    if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/namespaces.json") return ok(Buffer.from(JSON.stringify({ taskbox: { scheme: "sparkle", key: o.channelKey === "none" ? "" : key.pub } })).toString("base64"));
     if (a[0] === "repo" && a[1] === "clone") return o.channelDown ? no("Could not resolve to a Repository") : (mkdirSync(a[3]!, { recursive: true }), ok());
     if (changing(a)) return ok();
     return no(`the fake gh doesn't know ${a.join(" ")}`);
@@ -176,7 +176,7 @@ describe("rollback", () => {
   for (const [o, why] of [
     [{ newer: true }, "v1.0.0-rc.3 is newer than v1.0.0-rc.2"],
     [{ badFeed: true }, "isn't signed by the Sparkle key the app pins"],
-    [{ channelKey: "none" }, "seams-is/releases's keys.json pins no key for taskbox"],
+    [{ channelKey: "none" }, "seams-is/releases's namespaces.json pins no key for taskbox"],
   ] as const)
     test(`it stops, changing nothing, when ${why}`, async () => {
       const w = world(o);
