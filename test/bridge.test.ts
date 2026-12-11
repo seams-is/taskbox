@@ -87,7 +87,7 @@ test("a draft whose app fails a check is never signed, for rc.5 or for Sparkle",
   expect(published(w.calls)).toBe(false);
 });
 
-test("signs nothing unless the version is typed, and nothing for a pkg the statement doesn't name, another commit, or a published release", async () => {
+test("signs nothing unless Enter is pressed, and nothing for a pkg the statement doesn't name, another commit, or a published release", async () => {
   for (const [o, why] of [
     [{ typed: "yes" }, "stopped: nothing was signed"],
     [{ pkg: new TextEncoder().encode("another pkg") }, `the draft's Taskbox-v${V}.pkg isn't the one its statement names`],

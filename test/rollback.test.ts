@@ -103,7 +103,7 @@ function world(o: World = {}) {
     root: r.root,
     work: tmp("taskbox-rollback-work-"),
     out: (l) => void said.push(l),
-    ask: async () => o.typed ?? "1.0.0-rc.2",
+    ask: async () => o.typed ?? "",
     sleep: async () => {},
   };
   return { d, calls, said, changed: () => calls.filter(changing), ...r };
@@ -166,11 +166,11 @@ describe("rollback", () => {
     expect(w.changed()).toEqual([["release", "delete", "v1.0.0-rc.2", "--repo", expect.any(String), "--yes", "--cleanup-tag"]]);
   });
 
-  test("anything but the version typed stops it before anything changes", async () => {
+  test("anything but Enter stops it before anything changes", async () => {
     const w = world({ typed: "yes" });
     expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(1);
     expect(w.changed()).toEqual([]);
-    expect(w.said.at(-1)).toBe("failed   stopped: nothing was changed");
+    expect(w.said.at(-1)).toBe("failed   stopped: nothing was changed: only Enter goes on");
   });
 
   for (const [o, why] of [
@@ -197,9 +197,10 @@ describe("rollback", () => {
 });
 
 describe("tag", () => {
-  function tagWorld(o: { version?: string; tagged?: boolean; checks?: string; runFails?: boolean; typed?: string } = {}) {
+  function tagWorld(o: { version?: string; tagged?: boolean; checks?: string; runFails?: boolean; typed?: string; noTerminal?: boolean } = {}) {
     const calls: string[][] = [];
     const said: string[] = [];
+    const asked: string[] = [];
     const gh = async (a: string[]): Promise<Run> => {
       calls.push(a);
       const p = a[1] ?? "";
@@ -211,8 +212,8 @@ describe("tag", () => {
       if (a[0] === "run" && a[1] === "list") return ok("55\n");
       return no(`the fake gh doesn't know ${a.join(" ")}`);
     };
-    const d: TagDeps = { gh, watch: async (a) => (calls.push(a), o.runFails ? 1 : 0), out: (l) => void said.push(l), ask: async () => o.typed ?? "1.0.0-rc.2", sleep: async () => {} };
-    return { d, calls, said, tagged: () => calls.filter((c) => c.includes("POST")) };
+    const d: TagDeps = { gh, watch: async (a) => (calls.push(a), o.runFails ? 1 : 0), out: (l) => void said.push(l), ask: async (q) => (asked.push(q), o.noTerminal ? undefined : (o.typed ?? "")), sleep: async () => {} };
+    return { d, calls, said, asked, tagged: () => calls.filter((c) => c.includes("POST")) };
   }
 
   test("tags main's head once its checks pass, then follows the release run and says what's next", async () => {
@@ -223,12 +224,20 @@ describe("tag", () => {
     expect(w.said.at(-1)).toBe("the draft v1.0.0-rc.2 is ready. Next, in Terminal: bun release/publish.ts 1.0.0-rc.2");
   });
 
+  test("names the commit, the tag and the run above a one-key prompt: Enter goes on", async () => {
+    const w = tagWorld();
+    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.said).toContain("Tagging aaaaaaa (main's head) v1.0.0-rc.2 starts release.yml, which builds, signs and notarizes a draft v1.0.0-rc.2. Nothing is published until bun release/publish.ts 1.0.0-rc.2.");
+    expect(w.asked).toEqual(["Press Enter to tag aaaaaaa v1.0.0-rc.2 and start the release run, or Ctrl-C to stop: "]);
+  });
+
   for (const [o, why] of [
     [{ version: "1.0.0-rc.1" }, "is 1.0.0-rc.1, not 1.0.0-rc.2"],
     [{ tagged: true }, "v1.0.0-rc.2 exists already"],
     [{ checks: "test\tin_progress\t\n" }, "checks still running"],
     [{ checks: "test\tcompleted\tfailure\n" }, "checks didn't pass"],
-    [{ typed: "no" }, "stopped: nothing was tagged"],
+    [{ typed: "no" }, "stopped: nothing was tagged: only Enter goes on"],
+    [{ noTerminal: true }, "stopped: nothing was tagged: there's no Terminal to confirm in"],
   ] as const)
     test(`tags nothing when ${why}`, async () => {
       const w = tagWorld(o);

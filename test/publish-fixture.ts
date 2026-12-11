@@ -129,6 +129,6 @@ export function publishWorld(o: World = {}) {
     return ok("https://github.com/seams-is/releases/pull/7\n");
   };
 
-  const d: Deps = { gh, tool, signUpdate, bun, edKey: pinned.pub, work: tmp("taskbox-publish-test-"), out: (l) => said.push(l), ask: async () => o.typed ?? version };
+  const d: Deps = { gh, tool, signUpdate, bun, edKey: pinned.pub, work: tmp("taskbox-publish-test-"), out: (l) => said.push(l), ask: async () => o.typed ?? "" };
   return { d, calls, said, uploaded, channel, version, tag, pinned, head };
 }
