@@ -9,6 +9,8 @@ import { type Account, CHECK_INFO, create, migrate, type Model, type Offers, off
 import { DISK_HARD_GB, DISK_VM_GB, OSASCRIPT, realHost, type SetupHost } from "../src/shell/host.ts";
 import type { Runner } from "../src/shell/run.ts";
 import { localHandler } from "../src/shell/service.ts";
+import { checkLines } from "../src/shell/diagnose.ts";
+import { type Io, whereOf } from "../src/shell/main.ts";
 import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
 import { freshShell, save } from "../src/shell/store.ts";
 import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, installed, MAC_B } from "./engine-kit.ts";
@@ -204,20 +206,35 @@ describe("one problem is said once, in plain words", () => {
     return { self: v.self, needsYou: v.needsYou.map((n) => `${n.text} [${n.action}]`), rows: v.offered.map((r) => `${r.name}: ${[r.word, r.detail].filter(Boolean).join(", ")}`) };
   };
 
-  test("the network helper missing: VM jobs waits for it with Open installer; GitHub jobs waits for VM jobs; the headline stays Ready", () => {
+  test("the VM network filter missing: VM jobs waits for it with Open installer; GitHub jobs waits for VM jobs; the headline stays Ready", () => {
     const b = installed();
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
     expect(said(b)).toEqual({
       self: { word: "Ready", detail: "waiting for work" },
-      needsYou: ["VM jobs: needs taskbox's network helper, which the installer adds [Open installer]"],
-      rows: ["VM jobs: Waiting for setup, needs taskbox's network helper, which the installer adds", "Host jobs: Active", "GitHub jobs: Waiting for setup, waiting for VM jobs"],
+      needsYou: ["VM jobs: the VM network filter isn't installed. macOS protects it, so Taskbox's installer adds it, with an admin's approval once [Open installer]"],
+      rows: ["VM jobs: Waiting for setup, the VM network filter isn't installed. macOS protects it, so Taskbox's installer adds it, with an admin's approval once", "Host jobs: Active", "GitHub jobs: Waiting for setup, waiting for VM jobs"],
     });
+  });
+
+  test("taskbox check's fix for it: the release page at the screen; over ssh, the one command to paste", () => {
+    const b = installed();
+    b.ok({ type: "facts", facts: { failing: ["softnet"] } });
+    const rows = offerRows(b.m);
+    const io = (screen: boolean) => ({ version: "4.0.0-rc.6", screen: () => screen }) as unknown as Io;
+    const [here] = checkLines("box", ["softnet"], rows, false, whereOf(io(true)));
+    expect(here).toContain("Fix: at the Mac, open https://github.com/seams-is/taskbox/releases/latest, download the Taskbox pkg and open it");
+    const [ssh] = checkLines("box", ["softnet"], rows, false, whereOf(io(false)));
+    expect(ssh).toContain(
+      `Fix: Installer can't open over ssh. As an admin on the Mac, run: cd "$(mktemp -d)" && curl -fLO https://github.com/seams-is/taskbox/releases/download/v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.pkg && sudo installer -pkg "Taskbox-v4.0.0-rc.6.pkg" -target / Then`,
+    );
+    // No screen check (a test's Io, an older caller): the words for the screen.
+    expect(whereOf({ version: "4.0.0-rc.6" } as unknown as Io)).toEqual({});
   });
 
   test("GitHub jobs offered without VM jobs says the reason itself", () => {
     const b = installed({ ...ALL_OFFERS, vm: false, host: false });
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
-    expect(said(b).needsYou).toEqual(["GitHub jobs: needs taskbox's network helper, which the installer adds [Open installer]"]);
+    expect(said(b).needsYou).toEqual(["GitHub jobs: the VM network filter isn't installed. macOS protects it, so Taskbox's installer adds it, with an admin's approval once [Open installer]"]);
   });
 
   test("a Mac's own problem is its headline's one reason; its services only say this Mac needs you", () => {

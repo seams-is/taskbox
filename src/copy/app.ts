@@ -36,7 +36,7 @@ export const APP = {
   "app.menu.open-login-items": { kind: "label", text: "Open Login Items", app: true },
   "app.menu.show-log": { kind: "label", text: "Show the log", app: true },
   "app.menu.looking": { kind: "progress", text: "Looking for a newer version of Taskbox…", app: true },
-  "app.menu.update-started": { kind: "progress", text: "Looking for a newer version of Taskbox. A newer one installs by itself, and taskbox restarts on it once no work runs. If macOS asks for an admin's password, install the Taskbox pkg once more to stop it asking.", app: true },
+  "app.menu.update-started": { kind: "progress", text: "Looking for a newer version of Taskbox. A newer one installs by itself, and taskbox restarts on it once no work runs. If macOS asks for an admin, Taskbox is where only an admin may replace it: an admin approves this once, then open the Taskbox pkg once more and later updates won't ask.", app: true },
 
   // The menu's settings: what this Mac offers. Titles shared with the CLI are setting.* and cli.ask-help.
   "app.settings.title": { kind: "label", text: "Settings: what this Mac offers", app: true },
@@ -195,9 +195,9 @@ export const APP = {
   "app.fix.tailscale": { kind: "fix", text: "On {mac}, open the Tailscale app and sign in. If macOS asks, allow its VPN in System Settings.", app: true },
   "app.fix.report-here": { kind: "fix", text: "Describe what happened at the page that opened, and attach the log shown in Finder ({log}).", app: true },
   "app.fix.report-there": { kind: "fix", text: "Describe what happened at the page that opened, and attach {mac}'s log, {log} on {mac}.", app: true },
-  "app.fix.installer-here": { kind: "fix", text: "Here: download the newest Taskbox pkg from the page that opened, and open it. An admin approves it once.", app: true },
-  "app.fix.installer-there": { kind: "fix", text: "On {mac}: download the newest Taskbox pkg from the page that opened, and open it. An admin approves once.", app: true },
-  "app.fix.ask-admin": { kind: "fix", text: "An admin of {mac} must open the Taskbox pkg on {mac} and approve it once.", app: true },
+  "app.fix.installer-here": { kind: "fix", text: "Download the Taskbox pkg from the page that opened and open it. Installer asks an admin to approve it, once: it adds the VM network filter, which macOS protects.", app: true },
+  "app.fix.installer-there": { kind: "fix", text: "On {mac}, download the Taskbox pkg from the page that opened and open it, and an admin approves it, once. Reach {mac} only over ssh? Run taskbox check there for the command.", app: true },
+  "app.fix.install-as-admin": { kind: "fix", text: "Select the command above, copy it, and run it on {mac} as an admin, in Terminal there or over ssh. It's needed once.", app: true },
   "app.fix.connect-github": { kind: "fix", text: "On {mac}, give the GitHub org whose jobs {mac} runs under Needs you in Taskbox's menu (or run taskbox connect github), then its browser opens GitHub to make and install the App.", app: true },
   "app.github.org": { kind: "label", text: "GitHub org", app: true },
   "app.github.org-help": { kind: "label", text: "The org whose jobs this Mac runs: the name in its github.com address. Your browser opens GitHub to make and install the App.", app: true },

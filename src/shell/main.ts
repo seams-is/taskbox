@@ -18,7 +18,7 @@ import { LOG_PATH } from "./report.ts";
 import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
 import { type UpdateSaid, updateSaidText } from "./about.ts";
-import { checkLines, commandFor, hhmm, vmLines } from "./diagnose.ts";
+import { checkLines, commandFor, hhmm, vmLines, type Where } from "./diagnose.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
 export interface Io {
@@ -32,6 +32,8 @@ export interface Io {
   // A folder's full path, if it is one on this Mac; and a variable of the CLI's own environment.
   folder?(path: string): string | undefined;
   env?(name: string): string | undefined;
+  // false: no one at this Mac's screen sees what the CLI opens (over ssh, or another account is logged in there).
+  screen?(): boolean;
   // taskbox start: opens Taskbox, which starts the background process, and waits for it to answer.
   start?(): Promise<{ ok: true } | { ok: false; why: string }>;
   version?: string;
@@ -43,6 +45,9 @@ export interface Io {
   unpack?(archive: string, dir: string, force?: boolean): Promise<string | undefined>;
 }
 
+
+// Over ssh, a fix that needs Installer is said as a command to paste, for this CLI's version's pkg.
+export const whereOf = (io: Io): Where => (io.version && io.screen?.() === false ? { ssh: { version: io.version } } : {});
 
 // What every command that needs the background process says while it's stopped (quit, or not started yet).
 export const NOT_RUNNING = say("cli.not-running");
@@ -185,22 +190,22 @@ export function line(name: string, h: Headline | undefined, now: number, width =
 }
 
 // A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
-export const offeredLine = (r: View["offered"][number]) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? say("cli.status.checked", { time: hhmm(r.checked) }) : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action)}]` : ""}`;
+export const offeredLine = (r: View["offered"][number], w: Where = {}) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? say("cli.status.checked", { time: hhmm(r.checked) }) : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action, w)}]` : ""}`;
 
-export function show(v: Record<string, unknown>, now: number, only?: string): string[] {
+export function show(v: Record<string, unknown>, now: number, only?: string, w: Where = {}): string[] {
   const view = v.view as View;
   const name = v.name as string;
   const out: string[] = [];
   if (view.banner) out.push(view.banner);
   const width = Math.max(name.length, ...view.peers.map((p) => p.name.length)) + 2;
-  if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map(offeredLine));
+  if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.offered ?? []).map((r) => offeredLine(r, w)));
   const failed = v.updateFailed as UpdateSaid | undefined;
   if (failed && (!only || only === name)) out.push(`  ${say("cli.status.update-failed", { said: updateSaidText(failed, hhmm(failed.at)) })}`);
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.offers ? [`  ${p.offers}`] : []), ...(p.skew ? [`  ${p.skew}`] : []));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
   for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
   for (const n of view.needsYou)
-    if (!only || only === n.mac) out.push(say("cli.status.needs-you", { mac: n.mac, text: n.text, action: n.action ? ` [${commandFor(n.action)}]` : "" }), ...(n.command ? [`  ${say("approval.runs", { command: n.command })}`] : []));
+    if (!only || only === n.mac) out.push(say("cli.status.needs-you", { mac: n.mac, text: n.text, action: n.action ? ` [${commandFor(n.action, w)}]` : "" }), ...(n.command ? [`  ${say("approval.runs", { command: n.command })}`] : []));
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
 }
@@ -467,7 +472,7 @@ async function setup(c: Ctx): Promise<number> {
     for (const s of r.steps as { step: SetupStep; state: string; detail?: string }[]) io.out(indent(`${s.state.padEnd(14)} ${STEP_TITLES[s.step] ?? s.step}${s.detail ? `: ${s.detail}` : ""}`));
     if (r.installed) {
       io.out(say("cli.setup.done"));
-      for (const o of (r.offered as OfferRow[] | undefined) ?? []) io.out(offeredLine({ ...o, name: OFFER_NAMES[o.type], word: OFFER_WORDS[o.state] }));
+      for (const o of (r.offered as OfferRow[] | undefined) ?? []) io.out(offeredLine({ ...o, name: OFFER_NAMES[o.type], word: OFFER_WORDS[o.state] }, whereOf(io)));
       return 0;
     }
     const ask = r.ask as SetupAsk | undefined;
@@ -564,14 +569,14 @@ export const COMMANDS: Command[] = [
       if (!first.ok && first.stopped === true) return c.io.out(c.flags.json ? JSON.stringify({ ok: true, stopped: true, why: whyOf(first) }) : say("cli.status.stopped", { why: whyOf(first) })), 0;
       const v = await c.view();
       if (c.flags.json) return c.io.out(JSON.stringify(v)), 0;
-      for (const l of show(v, c.now(), c.rest[0])) c.io.out(l);
+      for (const l of show(v, c.now(), c.rest[0], whereOf(c.io))) c.io.out(l);
       return 0;
     },
   },
   {
     name: "watch", max: 0, flags: [JSON_FLAG], group: 1, help: () => say("cli.help.watch"),
     async run(c) {
-      await c.io.stream({ op: "watch" }, (v) => c.io.out(c.flags.json ? JSON.stringify(v) : show(v, c.now()).join("\n")));
+      await c.io.stream({ op: "watch" }, (v) => c.io.out(c.flags.json ? JSON.stringify(v) : show(v, c.now(), undefined, whereOf(c.io)).join("\n")));
       return 0;
     },
   },
@@ -581,7 +586,7 @@ export const COMMANDS: Command[] = [
       look: true,
       ask: (on) => ({ op: "checks", ...(on ? { on } : {}) }),
       json: (r) => r,
-      show: (r) => { for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [], r.fileVault === true)) c.io.out(l); },
+      show: (r) => { for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [], r.fileVault === true, whereOf(c.io))) c.io.out(l); },
     }),
   },
   {
