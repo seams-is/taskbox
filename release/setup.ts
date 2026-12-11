@@ -96,7 +96,7 @@ export async function tools(d: Deps): Promise<void> {
   d.out(`  command line tools: ${x.stdout.trim()}`);
   d.out("checking bun is at its pin ...");
   if (d.bunVersion !== d.bunPin)
-    throw new Stop(`this is bun ${d.bunVersion}; taskbox pins ${d.bunPin} (versions.json). Run: curl -fsSL https://bun.sh/install | bash -s bun-v${d.bunPin}, then run this again.`);
+    throw new Stop(`this is bun ${d.bunVersion}; taskbox pins ${d.bunPin} (versions.json). Run it with the pinned bun instead: "$(scripts/fetch.sh bun)/bun-darwin-aarch64/bun" release/setup.ts (fetch.sh downloads it once and checks its SHA-256).`);
   d.out(`  bun ${d.bunVersion}`);
 }
 

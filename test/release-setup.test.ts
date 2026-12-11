@@ -174,7 +174,9 @@ describe("release/setup.ts", () => {
     w = world({ keychain: KEY, answers: [] });
     w.d.bunVersion = "1.3.0";
     expect(await setup(w.d)).toBe(1);
-    expect(w.out()).toContain("bun-v1.4.4");
+    expect(w.out()).toContain("taskbox pins 1.4.4");
+    expect(w.out()).toContain('"$(scripts/fetch.sh bun)/bun-darwin-aarch64/bun" release/setup.ts');
+    expect(w.out()).not.toContain("curl");
     w = world({ keychain: KEY, ids: [`Developer ID Application: Owner (${TEAM})`, "Developer ID Installer: Someone (OTHERTEAM)"] });
     expect(await setup(w.d)).toBe(1);
     expect(w.out()).toContain("no Developer ID Installer identity");
