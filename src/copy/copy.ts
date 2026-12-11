@@ -1,5 +1,6 @@
 // Every user-facing line taskbox says, as plain text with {slots}, one entry per id. say() is how TS prints one;
-// scripts/copy.ts writes the entries marked `app` into app/Sources/Copy.swift, so the app says the same words.
+// scripts/copy.ts writes the entries marked `app` into app/Sources/Copy.swift, so the app says the same words, and
+// root's (root.ts) into the scripts that run as root.
 // Kinds: label (a name or title), progress (what is happening), fix (what happened and the exact thing to do),
 // bug (what happened, and {BUG}: where to report it). {BUG} is filled in by say(); every other slot by the caller.
 // Words here only: whether something was refused is carried by a code (engine.ts CODES), never by matching text.
@@ -7,6 +8,7 @@ import { BUG } from "../engine/report.ts";
 import { APP } from "./app.ts";
 import { CLI } from "./cli.ts";
 import { ENGINE } from "./engine.ts";
+import { ROOT } from "./root.ts";
 import { SHELL } from "./shell.ts";
 
 export type Kind = "label" | "progress" | "fix" | "bug";
@@ -21,6 +23,7 @@ export const COPY = {
   ...APP, // the app's own words (app.ts)
   ...ENGINE, // the engine's words (engine.ts)
   ...SHELL, // the shell's words (shell.ts)
+  ...ROOT, // the words of the scripts that run as root (root.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },

@@ -7,7 +7,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { COPY, type Entry, say, slotsOf } from "../src/copy/copy.ts";
 import { BUG, CODES } from "../src/engine/index.ts";
-import { SWIFT_PATH, swift, swiftName } from "../scripts/copy.ts";
+import { spawnSync } from "node:child_process";
+import { COPY_END, COPY_START, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock } from "../scripts/copy.ts";
 import { open, seal } from "../src/shell/wire.ts";
 import { FakeClock, installed, mac, Net, confirm, settle } from "./shell-kit.ts";
 
@@ -46,12 +47,62 @@ describe("the copy table", () => {
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
   });
 
-  // An id is used when TS names it in quotes (say("id"), or an id chosen first and said after), or the app says it.
-  test("every entry is used: named in TS, or by Copy in the app", () => {
+  // An id is used when TS names it in quotes (say("id"), or an id chosen first and said after), the app says it, or
+  // (root's) its script calls its function outside the generated lines.
+  test("every entry is used: named in TS, by Copy in the app, or by its root script", () => {
     const ts = files(join(REPO, "src"), ".ts").filter((f) => !f.includes("/src/copy/")).map((f) => readFileSync(f, "utf8")).join("\n");
     const sw = files(join(REPO, "app", "Sources"), ".swift").filter((f) => !f.endsWith("Copy.swift")).map((f) => readFileSync(f, "utf8")).join("\n");
-    const unused = entries.filter(([id, e]) => !ts.includes(`"${id}"`) && !(e.app && sw.includes(`Copy.${swiftName(id)}`))).map(([id]) => id);
+    const root = (id: string) => {
+      const script = id.slice(0, id.indexOf(".")) as RootScript;
+      return script in ROOT_SCRIPTS && new RegExp(`\\b${shName(id)}\\b`).test(outsideBlock(readFileSync(ROOT_SCRIPTS[script], "utf8")));
+    };
+    const unused = entries.filter(([id, e]) => !ts.includes(`"${id}"`) && !(e.app && sw.includes(`Copy.${swiftName(id)}`)) && !root(id)).map(([id]) => id);
     expect(unused).toEqual([]);
+  });
+});
+
+// A root script less its generated copy lines.
+const outsideBlock = (src: string): string => src.slice(0, src.indexOf(COPY_START)) + src.slice(src.indexOf(COPY_END) + COPY_END.length);
+
+// What runs as root (the pkg's preinstall and postinstall, Remove's script in Uninstall.swift) says root.ts's words
+// through the functions bun run copy writes into it. Where it prints (echo, say, add), a literal of its own that
+// reads as words is copy left behind, unless a "# not copy: why" is on its line or the line above.
+const SH_SINK = /(?:^|[\s;&|{(])(?:echo|say|add [a-z]+)\s+"((?:[^"\\]|\\.)*)"/g;
+export function shUnmarked(src: string): string[] {
+  const lines = outsideBlock(src).split("\n");
+  const marked = (i: number) => /# not copy: \S/.test(lines[i] ?? "") || /# not copy: \S/.test(lines[i - 1] ?? "");
+  return lines.flatMap((l, i) => {
+    if (/^\s*#/.test(l) || marked(i)) return [];
+    const words = [...l.matchAll(SH_SINK)].map((m) => m[1]!.replace(/\$\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, "\0").replace(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9*@#?]/g, "\0"));
+    return words.filter((w) => WORDY.test(w)).map(() => `${i + 1}: ${l.trim()}`);
+  });
+}
+
+describe("root's words", () => {
+  test("each root script's copy lines are what scripts/copy.ts makes now: run bun run copy", () => {
+    for (const [script, path] of Object.entries(ROOT_SCRIPTS) as [RootScript, string][]) {
+      const src = readFileSync(path, "utf8");
+      expect([script, withBlock(script, src) === src]).toEqual([script, true]);
+      expect(src).toContain(shBlock(script));
+    }
+  });
+
+  test("a function prints its words, each slot filled in order, a slot said twice the same, and shell characters as they are", () => {
+    const sh = (script: RootScript, call: string) => spawnSync("/bin/sh", ["-c", `${shBlock(script)}\n${call}`], { encoding: "utf8" }).stdout;
+    expect(sh("postinstall", 'c_softnet_not_placed "/L/A b/network/softnet" \'$HOME `x`\'')).toBe(say("postinstall.softnet-not-placed", { file: "/L/A b/network/softnet", dir: "$HOME `x`" }));
+    expect(sh("postinstall", 'c_network_not_roots "/d"')).toBe("/d isn't a folder of root's alone, so Softnet wasn't set up: VM jobs wait for it. Delete /d, then open the installer again.");
+    expect(sh("preinstall", 'c_path_line "/Users/a/.zprofile"')).toBe('the PATH line marked "added by taskbox" in /Users/a/.zprofile: it does nothing now, delete it when you like');
+    expect(sh("postinstall", 'c_cant_write "/x"')).toBe(`can't write /x. This is ${ROOT_BUG}.`);
+    expect(ROOT_BUG).toContain("/var/log/install.log");
+  });
+
+  test("the scan sees words where a script prints, and not paths, variables or marked lines", () => {
+    const src = ['say "two words"', 'echo "removed: $(c_x "$a b")"', 'add missed "$f couldn\'t be deleted"', 'say "$DIR/network"', 'echo "taskbox says: $*" # not copy: a tag', "# say \"a comment\""].join("\n");
+    expect(shUnmarked(`${COPY_START}\n${COPY_END}\n${src}`)).toEqual(['2: say "two words"', '4: add missed "$f couldn\'t be deleted"']);
+  });
+
+  test("the root scripts hold no words outside the copy table: move them to src/copy/root.ts", () => {
+    for (const path of Object.values(ROOT_SCRIPTS)) expect([relative(REPO, path), shUnmarked(readFileSync(path, "utf8"))]).toEqual([relative(REPO, path), []]);
   });
 });
 
