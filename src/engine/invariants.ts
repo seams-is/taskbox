@@ -315,7 +315,8 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     check: (m, c) => {
       if (m.storage.state !== "closing" || c.prev.storage.state === "closing") return undefined;
       const e = c.event;
-      const dated = e.type === "tick" && c.prev.storage.until !== undefined && c.now >= c.prev.storage.until;
+      // Its date comes on any turn: each one catches up with the time before its event.
+      const dated = c.prev.storage.until !== undefined && c.now >= c.prev.storage.until;
       return dated || (isCommand(e) && e.by.person === true) ? undefined : say("invariant.closed-unasked");
     },
   },

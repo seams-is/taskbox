@@ -4,7 +4,7 @@
 // bucket's ciphertext folder read and NFS-mounted as a job's VM does; the pruner; the bucket and store removed.
 // On Linux (TASKBOX_RCLONE names a linux rclone): a bucket's folder written through crypt and FUSE-mounted.
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { platform } from "node:os";
 import { join } from "node:path";
 import { create, DAY_MS, type Model } from "../src/engine/index.ts";
@@ -40,7 +40,9 @@ function model(): Model {
     const procs = realProcs(realClock);
     const log: string[] = [];
     const deps = { run: realRun, fetch: (u: string, i: RequestInit) => fetch(u, i), support };
-    const store = new StoreServer({ procs, ...deps, log: (l) => log.push(l), tailnet: () => undefined });
+    // The test temp folder is too deep for a unix socket's 104 bytes: the socket goes in a short one.
+    const sockDir = mkdtempSync("/tmp/tbs-");
+    const store = new StoreServer({ procs, ...deps, sockDir, log: (l) => log.push(l), tailnet: () => undefined });
     const rc = await ensureTool(deps as never, "rclone");
     if (!rc.ok) throw new Error(rc.why);
     expect((await sh([rc.path, "reveal", obscure("pass-alpha")])).out.trim()).toBe("pass-alpha");
@@ -90,6 +92,7 @@ function model(): Model {
         mount.kill();
       }
       // The pruner: with no history kept, the overwritten versions go.
+      await store.readUsage(m); // sync reads it every 5 min
       const usage1 = (await store.sync({ ...m }, () => {}))!;
       expect(usage1.usage.art!.live).toBeGreaterThan(30_000_000);
       await store.prune({ ...m, storage: { ...m.storage, buckets: { art: { ...m.storage.buckets.art!, historyDays: 0 } } } }, Date.now() + DAY_MS);
@@ -99,6 +102,7 @@ function model(): Model {
       expect(store.folderOf("art")).toBeUndefined();
     } finally {
       await store.dropStore();
+      rmSync(sockDir, { recursive: true, force: true });
     }
     expect(existsSync(join(support, "storage"))).toBe(false);
   },

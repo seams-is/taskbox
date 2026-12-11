@@ -25,7 +25,8 @@ function freeze<T>(x: T): T {
   return x;
 }
 
-function walk(seed: number, steps: number, fired: Set<string>): { taken: number; refused: number } {
+// With storage, the walk also turns storage on and off and makes buckets; without, it runs as it did before storage.
+function walk(seed: number, steps: number, fired: Set<string>, storage = false): { taken: number; refused: number } {
   const r = rng(seed);
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
   const ids = ["a", "b", "c", "d", "e"];
@@ -75,14 +76,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "pkg-installed", version: "4.0.0", macos: pick([25, 26, 26]), kept: r() < 0.5 }),
     () => ({ type: "account-read", account: r() < 0.9 ? { ...ACCOUNT, name: pick(["builder", "renamed"]) } : { ...ACCOUNT, uid: 600 } }),
     () => ({ type: "setup-step", step: pick(SETUP_STEPS), state: pick(["doing", "waiting-on-you", "failed", "done", "done", "skipped"] as StepState[]) }),
-    () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3, ask: r() < 0.8, ...(r() < 0.6 ? { storage: true } : {}) } }),
-    // Storage: closed by date or now, kept or not, cancelled, deleted; buckets made, changed and removed.
-    () => ({ type: "storage-close", by: by(), keep: r() < 0.5, ...(r() < 0.5 ? { now: true } : { days: pick([1, 7]) }) }),
-    () => ({ type: pick(["storage-cancel", "storage-delete"] as const), by: by() }),
-    () => ({ type: "storage-closed" }),
-    () => ({ type: pick(["bucket-create", "bucket-create", "bucket-set"] as const), by: by(), bucket: { name: pick(["art", "logs", "x"]), level: pick(["paired", "private"] as const), historyDays: pick([0, 7]), ...(r() < 0.3 ? { expireDays: 30 } : {}) } }),
-    () => ({ type: "bucket-remove", by: by(), name: pick(["art", "logs"]) }),
-    () => ({ type: "bucket-gone", name: pick(["art", "logs"]) }),
+    () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3, ask: r() < 0.8, ...(storage && (m.settings.offers.storage ? r() < 0.85 : r() < 0.7) ? { storage: true } : {}) } }),
     () => (r() < 0.2 ? { type: "cancel-setup", by: by() } : { type: "tick" }),
     () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "tailscale", "macos"] as const)] } }),
     () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), taskbox: r() < 0.5, memoryGB: 8 }] } }),
@@ -146,6 +140,23 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), key: r() < 0.9 ? KEY_B : "other", protocol: pick([1, 1, 2, 4]), status: { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "asking"] as const), from: BOX, kind: "linux" }] } }),
   ];
+  if (storage) events.push(
+    // Storage: closed by date or now, kept or not, cancelled, deleted; buckets made, changed and removed.
+    () => ({ type: "storage-close", by: by(), keep: r() < 0.5, ...(r() < 0.5 ? { now: true } : { days: pick([1, 7]) }) }),
+    () => ({ type: pick(["storage-cancel", "storage-delete"] as const), by: by() }),
+    () => ({ type: "storage-closed" }),
+    () => ({ type: "bucket-create", by: by(), bucket: { name: pick(["art", "logs", "x"]), level: pick(["paired", "private"] as const), historyDays: pick([0, 7]), ...(r() < 0.3 ? { expireDays: 30 } : {}) } }),
+    // Changed or removed mostly by the bucket's owner, as a person there, so it goes through.
+    () => {
+      const b = Object.values(m.storage.buckets);
+      if (!b.length || r() < 0.2) return { type: "bucket-remove", by: by(), name: pick(["art", "logs"]) };
+      const { name, owner } = pick(b);
+      const key = owner === MAC_B ? KEY_B : owner === MAC_C ? KEY_C : undefined;
+      const as = { mac: owner, ...(key ? { key } : {}), at: now, person: true };
+      return r() < 0.5 ? { type: "bucket-remove", by: as, name } : { type: "bucket-set", by: as, bucket: { ...pick(b), historyDays: pick([1, 14]) } };
+    },
+    () => ({ type: "bucket-gone", name: pick(["art", "logs"]) }),
+  );
   for (let i = 0; i < steps; i++) {
     // Now and then the clock leaps days on (a Mac asleep or off for a week or a month): finished work and its
     // folders go (W.files, B.prune), and an id pruned may be used again.
@@ -187,6 +198,7 @@ test.serial("random events never break an invariant", () => {
     expect(taken).toBeGreaterThan(300);
     expect(refused).toBeGreaterThan(0);
   }
+  for (const seed of [3, 99, 512]) walk(seed, 1500, fired, true);
   // The walk reaches deep: most declared rows fire at least once.
   const ids = new Set(ROWS.map((r) => r.id));
   expect(fired.size / ids.size).toBeGreaterThan(0.8);
@@ -209,6 +221,7 @@ test.serial("a row's worked-out state is always one it declares", () => {
   });
   try {
     for (const seed of [1, 7, 42, 2026, 31337]) walk(seed, 1500, new Set());
+    for (const seed of [3, 99, 512]) walk(seed, 1500, new Set(), true);
   } finally {
     worked.forEach((r, i) => ((r as Row).to = real[i]!));
   }

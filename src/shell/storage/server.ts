@@ -34,6 +34,7 @@ export interface ServerDeps {
   tailnet(): string | undefined; // this Mac's tailnet address: other Macs reach the store there
   s3fetch?: Fetcher; // tests
   bin?: string; // tests: versitygw already here
+  sockDir?: string; // tests: a short folder for the admin socket when the temp folder is deep
 }
 
 export interface Minted extends S3Creds {
@@ -85,7 +86,7 @@ export class StoreServer {
   // A unix socket's path must fit in 104 bytes, which a deep support folder can pass: the user's own temp folder
   // (0700) holds it, named for the store it serves.
   private get sock() {
-    return join(tmpdir(), `taskbox-store-${createHash("sha256").update(this.dir).digest("hex").slice(0, 12)}.sock`);
+    return join(this.d.sockDir ?? tmpdir(), `taskbox-store-${createHash("sha256").update(this.dir).digest("hex").slice(0, 12)}.sock`);
   }
   url(address = "127.0.0.1") {
     return `http://${address}:${STORE_PORT}`;
@@ -183,6 +184,7 @@ export class StoreServer {
     c.kill("TERM");
     const done = await Promise.race([c.exited.then(() => true), this.d.procs.sleep(10_000).then(() => false)]);
     if (!done) c.kill("KILL");
+    rmSync(this.sock, { force: true });
   }
 
   private async forgetOldKeys(): Promise<void> {
@@ -243,7 +245,7 @@ export class StoreServer {
   }
 
   // Bytes on disk per bucket: its live objects, the history versitygw keeps beside them, and uploads staged.
-  private async readUsage(m: Model): Promise<void> {
+  async readUsage(m: Model): Promise<void> {
     const du = async (p: string) => {
       if (!existsSync(p)) return 0;
       const r = await this.d.run(["/usr/bin/du", "-sk", p], { limitMs: 120_000, maxBytes: 4_000 });
