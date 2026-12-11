@@ -13,7 +13,7 @@ struct OfferSetup: ViewModifier {
     content.onChange(of: install, initial: true) { _, install in
       guard let install, !Self.offered else { return }
       Self.offered = true
-      if install != "installed" { open() }
+      if !SetupShows.setUp(install) { open() }
     }
   }
 }
