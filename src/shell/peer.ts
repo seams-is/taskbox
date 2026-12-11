@@ -221,11 +221,11 @@ export class Peers {
   // Each paired Mac's status, every 15 s. Silence changes nothing: Reach is computed from the last answer's age.
   async readPeers(): Promise<void> {
     this.a.handovers();
-    await Promise.all(this.paired().filter((p) => !this.reading.has(p)).map((p) => this.readPeer(p)));
+    await Promise.all(this.paired().map((p) => this.reading.get(p) ?? this.readPeer(p)));
   }
 
-  // Why it couldn't be read, if it couldn't. One read of a Mac at a time: the 15 s round skips a Mac whose last
-  // read is still under way (one that doesn't answer takes 20 s), and a read asked for then (it announced a
+  // Why it couldn't be read, if it couldn't. One read of a Mac at a time: the 15 s round waits on a Mac's read
+  // still under way (one that doesn't answer takes 20 s) rather than start another, and a read asked for then (it announced a
   // change, it was just paired) runs once that one ends, however many asked.
   private reading = new Map<string, Promise<string | undefined>>();
   private again = new Map<string, Promise<string | undefined>>();
