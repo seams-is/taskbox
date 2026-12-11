@@ -2,29 +2,18 @@
 // or Touch ID: a key is made and pinned only when there is none, never because the keychain couldn't be read;
 // Remove's --remove deletes it only with the person's yes. And the app's decoder (app/Sources/Models.swift) reads
 // what an rc.5 background process sends, for the upgrade's mixed app and agent.
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { source as src } from "./swift-kit.ts";
+import { buildSwift, source, SWIFTC } from "./swift-kit.ts";
+import { tmp } from "./tmpclean.ts";
 
-const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
-const dir = mkdtempSync(join(tmpdir(), "person-key-swift-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-function build(name: string, files: string[], main: string): string {
-  // Top-level code only runs from a file named main.swift.
-  mkdirSync(join(dir, name));
-  writeFileSync(join(dir, name, "main.swift"), main);
-  const bin = join(dir, `${name}.bin`);
-  const built = Bun.spawnSync(["/usr/bin/xcrun", "swiftc", "-swift-version", "6", "-o", bin, ...files.map(src), join(dir, name, "main.swift")]);
-  expect(built.stderr.toString().split("\n").filter((l) => l.includes("error:"))).toEqual([]);
-  return bin;
+async function build(name: string, files: string[], main: string): Promise<string> {
+  return (await buildSwift({ dir: tmp(`person-key-${name}-`), name, main, sources: files.map(source) })).bin;
 }
 
-describe.skipIf(!swiftc)("the app's person key, against a fake store", () => {
-  test("a read error makes no key and pins nothing; only 'none' makes one; Remove deletes it only with a yes", () => {
-    const bin = build("store", ["PersonKey.swift", "SSHSig.swift", "Copy.swift"], `import CryptoKit
+describe.skipIf(!SWIFTC)("the app's person key, against a fake store", () => {
+  test("a read error makes no key and pins nothing; only 'none' makes one; Remove deletes it only with a yes", async () => {
+    const bin = await build("store", ["PersonKey.swift", "SSHSig.swift", "Copy.swift"], `import CryptoKit
 import Foundation
 
 // What PersonKey.swift needs of the app: where the agent's state is, and that this isn't a release.
@@ -100,9 +89,9 @@ print("forget-none", forget(Fake(key: .none, pin: .none)))
   }, 180_000);
 });
 
-describe.skipIf(!swiftc)("the app's decoder, beside an rc.5 background process", () => {
-  test("reads its watch line whole: the menu shows its rows, and nothing is dropped", () => {
-    const bin = build("decode", ["Models.swift", "Copy.swift"], `import Foundation
+describe.skipIf(!SWIFTC)("the app's decoder, beside an rc.5 background process", () => {
+  test("reads its watch line whole: the menu shows its rows, and nothing is dropped", async () => {
+    const bin = await build("decode", ["Models.swift", "Copy.swift"], `import Foundation
 let line = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 let s = try JSONDecoder().decode(Snapshot.self, from: line)
 print(s.name, s.agent ?? "-", s.view.needsYou.map { "\\($0.mac)|\\($0.item ?? "-")|\\($0.command ?? "-")" }.joined(separator: ","), (s.items ?? []).map(\\.state).joined(separator: ","), s.view.peers.map(\\.name).joined(separator: ","), s.caps == nil, s.restartDue ?? "-")

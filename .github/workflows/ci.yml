@@ -1,5 +1,6 @@
-# taskbox's own CI, on GitHub-hosted runners: the test suite on macOS (plain, then with every test of
-# a file at once), the engine compiled to one binary, and the typecheck on Linux.
+# taskbox's own CI, on GitHub-hosted runners: the test suite on macOS (every file in a process of its own,
+# every test of a file at once), the benchmarks beside it, the engine compiled to one binary, the app's
+# release build, and the typecheck on Linux.
 # A box never runs this repo's jobs. Read-only token, every action pinned by commit SHA, and no secret
 # but the name search's word list (NAME_SEARCH), which only that step reads.
 # Bun comes from .github/actions/bun, by version and SHA-256.
@@ -19,20 +20,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Every timer in src goes through the clock (src/shell/clock.ts), so the fake clock drives them all. The
-  # second run, bun test --concurrent, shows a test that leans on real time or on another test's state. The
-  # benchmarks' timing budgets are checked in a run of their own, where nothing else loads the machine.
+  # Every timer in src goes through the clock (src/shell/clock.ts), so the fake clock drives them all.
+  # --concurrent starts every test of a file at once, which shows a test that leans on real time or on
+  # another test's state; --parallel runs the files in one process each, across the runner's cores. The
+  # Swift probes' builds are kept by the hash of what they're built from (test/swift-kit.ts), so a run
+  # builds only what changed.
   test:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
       - uses: ./.github/actions/bun
       - run: bun install --frozen-lockfile
-      - run: bun test
-      - run: bun test --concurrent
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: node_modules/.cache/taskbox-swift
+          key: swift-${{ runner.os }}-${{ hashFiles('app/Sources/**', 'test/*.ts') }}
+          restore-keys: swift-${{ runner.os }}-
+      - run: bun test --concurrent --parallel
+
+  # The benchmarks' timing budgets, in a run of their own, where nothing else loads the machine.
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bun
+      - run: bun install --frozen-lockfile
       - run: bun test test/bench.test.ts
         env:
           TASKBOX_BENCH: "1"
