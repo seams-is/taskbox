@@ -1,6 +1,6 @@
-// The checks a change needs, in one command: install (frozen), typecheck, the copy and spec checks, and the tests,
-// the checks beside the tests and the test files spread over this Mac's cores, slowest first. Run it through
-// scripts/check.sh, which brings bun at its pin.
+// The checks a change needs, in one command: install (frozen), then typecheck and the copy and spec checks beside
+// the tests, run as CI runs them (bun test --concurrent --parallel). Run it through scripts/check.sh, which brings
+// bun at its pin.
 //   scripts/check.sh                   everything: the whole suite
 //   scripts/check.sh --affected        only the tests the change reaches (vs --base, default origin/main)
 //   scripts/check.sh --no-tests        the checks without tests
@@ -10,8 +10,8 @@
 //                                      changes too, and with --affected the tests are picked here
 // --affected follows imports and the paths a file names, from each changed file to the tests that reach it. A
 // change to config, the lockfile, the test kits or this script runs the whole suite.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 const REPO = resolve(import.meta.dir, "..");
@@ -34,6 +34,7 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 // A change to one of these can change any test's result.
 const WHOLE = new Set(["package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "test/setup.ts", "test/tmpclean.ts", "scripts/check.ts", "scripts/check.sh"]);
+const TIMES = "node_modules/.cache/taskbox-check/timings.json"; // each test file's time in the last run
 const wholeSuite = (f: string) => WHOLE.has(f) || /^test\/[^/]+-kit\.ts$/.test(f);
 
 function git(...a: string[]): string {
@@ -43,8 +44,6 @@ function git(...a: string[]): string {
 }
 const lines = (s: string) => s.split("\n").filter(Boolean);
 const trackedAndNew = () => lines(git("ls-files", "-co", "--exclude-standard")).filter((f) => existsSync(join(REPO, f)));
-// Every test file, without git: a box's copy of the tree has none.
-const allTests = () => readdirSync(join(REPO, "test")).filter((f) => f.endsWith(".test.ts")).map((f) => `test/${f}`).sort();
 
 // The test files the change since base reaches, or "all".
 function affected(base: string): string[] | "all" {
@@ -91,7 +90,9 @@ function affected(base: string): string[] | "all" {
 async function onMac(mac: string, rest: string[]): Promise<number> {
   const stage = mkdtempSync(join(tmpdir(), "taskbox-check-"));
   try {
-    const list = trackedAndNew().join("\0");
+    // The Swift probes' builds and the tests' times go too: a VM starts with neither.
+    const kept = ["node_modules/.cache/taskbox-swift", TIMES].filter((f) => existsSync(join(REPO, f)));
+    const list = [...trackedAndNew(), ...kept].join("\0");
     const pack = Bun.spawn(["/usr/bin/tar", "-cf", "-", "--null", "-T", "-"], { cwd: REPO, stdin: new Blob([list]), stdout: "pipe" });
     const unpack = Bun.spawn(["/usr/bin/tar", "-xf", "-", "-C", stage], { stdin: pack.stdout });
     if ((await pack.exited) !== 0 || (await unpack.exited) !== 0) die("couldn't copy the working tree to send it");
@@ -122,41 +123,20 @@ function report(d: Done, extra = "") {
   if (!d.ok) console.log(`${d.out.trimEnd()}\n`);
 }
 
-// Each file in a bun of its own, as many at once as there are cores, the slowest (by the last run here, else
-// by size) first.
-const TIMES = join(REPO, "node_modules", ".cache", "taskbox-check", "times.json");
-async function tests(files: string[], jobs: number): Promise<{ ok: boolean; pass: number; fail: number }> {
-  let times: Record<string, number> = {};
-  try {
-    times = JSON.parse(readFileSync(TIMES, "utf8"));
-  } catch {}
-  const cost = (f: string) => times[f] ?? statSync(join(REPO, f)).size / 100;
-  const queue = [...files].sort((a, b) => cost(b) - cost(a));
-  const results = new Map<string, Done>();
-  const one = async (f: string, note?: (d: Done) => string) => {
-    const d = await step(f, [BUN, "test", `./${f}`], 15 * 60_000);
-    results.set(f, d);
-    times[f] = Math.round(d.ms);
-    report(d, note?.(d));
-  };
-  const n = jobs < files.length ? jobs : files.length;
-  console.log(`check: ${files.length} test file${files.length === 1 ? "" : "s"}, ${n} at once`);
-  await Promise.all(Array.from({ length: n }, async () => {
-    for (let f = queue.shift(); f; f = queue.shift()) await one(f);
-  }));
-  // A test with a time limit can miss it while every core is busy: a file that failed runs again alone, and
-  // fails the check only if it fails there too.
-  for (const f of files.filter((f) => !results.get(f)!.ok)) await one(f, (d) => (d.ok ? " (passed alone; it failed beside the others, above)" : " (failed alone too)"));
-  mkdirSync(dirname(TIMES), { recursive: true });
-  writeFileSync(TIMES, JSON.stringify(times, null, 1));
-  const count = (re: RegExp) => [...results.values()].reduce((t, d) => t + Number(re.exec(d.out)?.[1] ?? 0), 0);
-  return { ok: [...results.values()].every((d) => d.ok), pass: count(/^\s*(\d+) pass$/m), fail: count(/^\s*(\d+) fail$/m) };
+// The tests as CI runs them: each file in a process of its own across the cores, every test of a file at once,
+// the slowest files first by the last run's times.
+async function tests(files: string[] | "all"): Promise<boolean> {
+  const p = Bun.spawn([BUN, "test", "--concurrent", "--parallel", `--timings=${TIMES}`, "--update-timings", ...(files === "all" ? [] : files.map((f) => `./${f}`))], {
+    cwd: REPO,
+    stdio: ["ignore", "inherit", "inherit"],
+    timeout: 30 * 60_000,
+  });
+  return (await p.exited) === 0;
 }
 
 async function main(): Promise<number> {
   const mac = value("--on");
   const base = value("--base") ?? "origin/main";
-  const jobs = Number(value("--jobs") ?? Math.max(2, availableParallelism()));
   const files = args.filter((a) => !a.startsWith("--"));
   for (const f of files) if (!existsSync(join(REPO, f))) die(`no test file ${f}`);
   const pick = (): string[] | "all" => (files.length ? files : flag("--affected") ? affected(base) : "all");
@@ -178,16 +158,18 @@ async function main(): Promise<number> {
   report(install);
   if (!install.ok) return 1;
   const chosen = flag("--no-tests") ? [] : pick();
-  const list = chosen === "all" ? allTests() : chosen;
-  if (chosen !== "all" && flag("--affected")) console.log(`check: ${list.length} test file${list.length === 1 ? "" : "s"} reached by the change since ${base}`);
+  if (chosen !== "all") console.log(`check: ${chosen.length} test file${chosen.length === 1 ? "" : "s"}${flag("--affected") ? ` reached by the change since ${base}` : ""}`);
+  // The checks' output waits for the tests', so the two don't interleave.
   const checks = Promise.all([
     step("typecheck", [BUN, "node_modules/typescript/bin/tsc", "--noEmit"], 10 * 60_000),
     step("copy --check", [BUN, "scripts/copy.ts", "--check"], 60_000),
     step("spec --check", [BUN, "scripts/spec.ts", "--check"], 60_000),
-  ]).then((ds) => (ds.forEach((d) => report(d)), ds.every((d) => d.ok)));
-  const [checked, t] = await Promise.all([checks, list.length ? tests(list, jobs) : { ok: true, pass: 0, fail: 0 }]);
-  const ok = checked && t.ok;
-  console.log(`check: ${ok ? "passed" : "FAILED"}: ${list.length} test files, ${t.pass} pass, ${t.fail} fail, in ${secs(performance.now() - start)}`);
+  ]);
+  const tested = chosen === "all" || chosen.length ? await tests(chosen) : true;
+  const done = await checks;
+  done.forEach((d) => report(d));
+  const ok = tested && done.every((d) => d.ok);
+  console.log(`check: ${ok ? "passed" : "FAILED"} in ${secs(performance.now() - start)}`);
   return ok ? 0 : 1;
 }
 
