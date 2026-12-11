@@ -8,7 +8,7 @@
 # builds a separate app (is.seams.taskbox.dev, its own agent and folders: src/shell/dev.ts) with no update feed, so a dev
 # build never registers over the installed app, is found in its place, or updates itself to a release.
 # A signed release also needs PROFILE, its Developer ID provisioning profile (below).
-# Usage: [IDENTITY=SHA1 [PROFILE=file]] [KIND=release|dev] [BUN=path] [BUILD=dir] app/build.sh
+# Usage: [IDENTITY=SHA1 [PROFILE=file]] [KIND=release|dev] [BUN=path] [BUILD=dir] [ENGINE=file] app/build.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
@@ -51,13 +51,35 @@ fi
 
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents" "$app/Contents/Frameworks"
-(cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null)
+# ENGINE: one already compiled from this tree for a release (release/build.sh's), used as it is.
+if [ -n "${ENGINE:-}" ] && [ "$kind" = release ]; then cp "$ENGINE" "$app/Contents/Helpers/taskbox"
+else (cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null); fi
 # Sparkle without its XPC services: taskbox isn't sandboxed, and they are only for sandboxed apps.
 /usr/bin/ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
-/usr/bin/xcrun swiftc -O -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 \
-  -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -o "$app/Contents/MacOS/Taskbox" "$here"/Sources/*.swift
+# Copy.swift, the copy table's words for the app, isn't committed: it is made from src/copy here (scripts/copy.ts).
+(cd "$repo" && "$bun" scripts/copy.ts --swift >/dev/null)
+# An unsigned build's Swift binary is kept by the hash of all it is built from (swiftc and the SDK, the flags,
+# Sparkle and each source), so a build with nothing changed there doesn't compile again; unused for a week, it goes.
+# A signed build always compiles.
+swift_flags=(-O -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+compile() { /usr/bin/xcrun swiftc "${swift_flags[@]}" -o "$1" "$here"/Sources/*.swift; }
+if [ -n "${IDENTITY:-}" ]; then
+  compile "$app/Contents/MacOS/Taskbox"
+else
+  builds="${XDG_CACHE_HOME:-$HOME/Library/Caches}/taskbox-build"
+  key=$({ /usr/bin/xcrun swiftc --version 2>&1; /usr/bin/xcrun --show-sdk-version; printf '%s\n' "${swift_flags[@]}"
+    for f in "$here"/Sources/*.swift; do echo "${f##*/} $(/usr/bin/shasum -a 256 < "$f")"; done; } | /usr/bin/shasum -a 256 | cut -c1-64)
+  kept="$builds/app-$key"
+  if [ ! -x "$kept/Taskbox" ]; then
+    rm -rf "$kept.part.$$" && mkdir -p "$kept.part.$$"
+    compile "$kept.part.$$/Taskbox"
+    rm -rf "$kept" && mv "$kept.part.$$" "$kept"
+  fi
+  touch "$kept"
+  find "$builds" -maxdepth 1 -name 'app-*' -mtime +7 -exec rm -rf {} +
+  cp "$kept/Taskbox" "$app/Contents/MacOS/Taskbox"
+fi
 sed -e "s/<string>VERSION</<string>$version</" -e "/CFBundleVersion/s/<string>$version</<string>$bundle_version</" -e "s/<string>is\.seams\.taskbox</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Taskbox</<string>$name</" \
   "$here/Info.plist" > "$app/Contents/Info.plist"
 # A dev build has no feed: Updates.swift starts Sparkle only in an app that names one.

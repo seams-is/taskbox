@@ -100,4 +100,6 @@ MIT ([LICENSE](LICENSE)). Softnet, Tart and Bun have their own ([THIRD_PARTY_NOT
 
 ## Contributing
 
+While working, `scripts/check.sh --affected` runs the typecheck, the copy and spec checks, and only the tests the change reaches since `origin/main`; add `--on MAC` to run them in a macOS VM on a paired Mac. CI runs the whole suite. `bun run copy` and `bun run spec` write the generated words and `docs/state-machine.md`; `app/Sources/Copy.swift` is made at build and test time, never committed.
+
 A comment in `src/` says why, never what: a security invariant, a non-obvious reason, an upstream or OS behaviour, or a format the code parses. No history in comments. A file header is at most 3 lines.
