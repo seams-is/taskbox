@@ -40,7 +40,7 @@ import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 export const RESTART_EXIT = 75;
 const MAC_HELLO_MS = 3_000; // each listed Mac's hello: the sheet refreshes, so a slow one just shows next time
 
-export const SHELL_VERSION = "4.0.0-rc.5";
+export const SHELL_VERSION = "4.0.0-rc.6";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 // quit: stops taskbox here (Agent.quit), after the answer is sent.
