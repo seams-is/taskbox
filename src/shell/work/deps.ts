@@ -19,9 +19,9 @@ export interface WorkDeps {
   onLine?(id: string, line: string): void; // an item's output, live, besides its log file
   cores?: number; // the Mac's CPU cores: a VM gets at most this less two
   freeBytes?(): number | undefined; // free space where Tart keeps its images
-  // Buckets on this Mac (storage/server.ts): each one's ciphertext folder, shared read-only into a job's VM, and
-  // the rclone that mounts it there, for the VM's system.
-  buckets?: { folder(name: string): string | undefined; rclone(os: "macos" | "linux"): Promise<{ dir: string } | { why: string }> };
+  // Buckets on this Mac (storage/server.ts): each one's ciphertext folder, shared read-only into a job's VM when
+  // the Mac that sent the job may read it (or why not), and the rclone that mounts it there, for the VM's system.
+  buckets?: { folder(name: string, from: string): { folder: string } | { why: string }; rclone(os: "macos" | "linux"): Promise<{ dir: string } | { why: string }> };
 }
 
 export const BEAT_MS = 60_000;

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { type Clock, within } from "./clock.ts";
 import {
-  type Account, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
+  type Account, type BucketSpec, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD, UPDATE_STATES, type UpdateSaid, updateSaidText } from "./about.ts";
@@ -26,6 +26,7 @@ import { archiveProblem, chunkOf, Incoming, stagingProblem, sweep } from "./uplo
 import { randomBytes } from "node:crypto";
 import { Buckets } from "./storage/buckets.ts";
 import { type KeyStore, memoryKeys } from "./storage/keys.ts";
+import { fileBook } from "./storage/book.ts";
 import type { StoreServer } from "./storage/server.ts";
 import { type Id, say } from "../copy/copy.ts";
 
@@ -46,6 +47,10 @@ export const OPS = ["about", "vm-list", "vm-stop", "update", "restart", "log-sin
 export type Op = (typeof OPS)[number];
 const DOES = { about: "does.about", "vm-list": "does.vm-list", "vm-stop": "does.vm-stop", update: "does.update", restart: "does.restart", "log-since": "does.log-since", "outputs-got": "does.outputs-got", items: "does.items", "hand-over": "does.hand-over", "bucket-creds": "does.bucket-creds", "bucket-key": "does.bucket-key" } as const satisfies Record<Op, Id>;
 // A finished job's log and outputs are kept FILES_KEPT_MS (a private job's PRIVATE_FILES_KEPT_MS): W.files.
+// Commands whose proof is checked when it comes; the engine needs it only for some changes (it says needs-person).
+const PROOF_WHEN_GIVEN: readonly string[] = ["set-offers", "storage-close", "storage-delete", "bucket-remove", "bucket-set"];
+// What the person may be asked for from this Mac's command line (askPerson).
+const ASKABLE: readonly string[] = ["set-offers", "set-whole-mac", "storage-close", "storage-delete", "bucket-remove", "bucket-set"];
 const filesGone = (it: Item) => say("job.files-gone", { id: it.id, kept: say(it.private ? "files.kept-private" : "files.kept") });
 const sizeOf = (f: string) => {
   try {
@@ -334,19 +339,24 @@ export class Agent {
   // setting, or the whole-Mac account): Taskbox shows it, and asks for Touch ID or the Mac's password there; its answer comes back with
   // answerAsk. In memory only, one at a time, for ASK_PERSON_MS: the CLI waits for it, and a newer ask ends it.
   // wholeMac: setup's whole-Mac account, asked with what it offers as one yes (BOTH in person.ts).
-  private asked?: { id: string; event: CommandBody; wholeMac?: Account; at: number; done: (a: Answer) => void };
-  get asking(): { id: string; event: CommandBody; wholeMac?: Account; at: number } | undefined {
-    return this.asked && { id: this.asked.id, event: this.asked.event, ...(this.asked.wholeMac ? { wholeMac: this.asked.wholeMac } : {}), at: this.asked.at };
+  // on: the Mac a bucket's change goes to (its host), when it isn't this one: the yes names that Mac.
+  private asked?: { id: string; event: CommandBody; wholeMac?: Account; on?: string; at: number; done: (a: Answer) => void };
+  get asking(): { id: string; event: CommandBody; wholeMac?: Account; on?: string; at: number } | undefined {
+    const a = this.asked;
+    return a && { id: a.id, event: a.event, ...(a.wholeMac ? { wholeMac: a.wholeMac } : {}), ...(a.on ? { on: a.on } : {}), at: a.at };
   }
-  askPerson(event: CommandBody, wholeMac?: Account): Promise<Answer> {
-    if (event.type !== "set-offers" && event.type !== "set-whole-mac" && event.type !== "storage-close" && event.type !== "storage-delete") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
+  askPerson(event: CommandBody, wholeMac?: Account, on?: string): Promise<Answer> {
+    if (!ASKABLE.includes(event.type)) return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
     if (wholeMac && event.type !== "set-offers") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
+    // Only a bucket's change goes to another Mac: every other ask is about this one.
+    const there = on && on !== this.model.self.name ? on : undefined;
+    if (there && event.type !== "bucket-remove" && event.type !== "bucket-set") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
     this.asked?.done({ ok: false, why: say("person.ask-replaced") });
     return new Promise((resolve) => {
       const id = randomBytes(8).toString("hex");
       const stop = this.d.clock.after(ASK_PERSON_MS, () => this.asked?.id === id && this.asked.done({ ok: false, why: say("person.no-answer", { mac: this.model.self.name }) }));
       this.asked = {
-        id, event, ...(wholeMac ? { wholeMac } : {}), at: this.now,
+        id, event, ...(wholeMac ? { wholeMac } : {}), ...(there ? { on: there } : {}), at: this.now,
         done: (a) => {
           stop();
           if (this.asked?.id === id) this.asked = undefined;
@@ -357,11 +367,30 @@ export class Agent {
       this.tellWatchers();
     });
   }
-  // Taskbox's answer to the ask: the person's proof, which the change is then made with, or why there is none.
-  answerAsk(id: string, proof?: Proof, why?: string): Answer {
+  // Taskbox's answer to the ask: the person's proof, which the change is then made with, or why there is none. A
+  // bucket's change goes through buckets, which keeps this Mac's own record of it (storage/buckets.ts).
+  answerAsk(id: string, proof?: Proof, why?: string): Answer | Promise<Answer> {
     const a = this.asked;
     if (!a || a.id !== id) return { ok: false, why: say("person.ask-gone") };
-    let r: Answer = proof ? this.local(a.event, proof) : { ok: false as const, why: say("person.declined", { why: why || say("person.no-reason") }) };
+    if (!proof) {
+      const r = { ok: false as const, why: say("person.declined", { why: why || say("person.no-reason") }) };
+      a.done(r);
+      return r;
+    }
+    const host = a.on ?? this.model.self.name;
+    const e = a.event as CommandBody & { name?: string; bucket?: BucketSpec };
+    if (e.type === "bucket-remove" || e.type === "bucket-set") {
+      const run = e.type === "bucket-remove" ? this.buckets.remove(host, String(e.name ?? ""), proof) : this.buckets.set(host, e.bucket!, proof);
+      return run.then(
+        (r) => (a.done(r), r),
+        (x: Error) => {
+          const r = { ok: false as const, why: x.message };
+          a.done(r);
+          return r;
+        },
+      );
+    }
+    let r: Answer = this.local(a.event, proof);
     // The same yes names the whole-Mac account too, when it was asked with the offers.
     if (r.ok && a.wholeMac) r = this.local({ type: "set-whole-mac", account: a.wholeMac }, proof);
     a.done(r);
@@ -458,7 +487,7 @@ export class Agent {
   command(cmd: Command, proof?: unknown, payload?: Payload, token?: string): Answer {
     let c = cmd;
     // A set-offers proof is checked when it comes; the engine needs it only for a change that lowers safety.
-    if (needsPerson(c) || ((c.type === "set-offers" || c.type === "storage-close" || c.type === "storage-delete") && proof !== undefined)) {
+    if (needsPerson(c) || (PROOF_WHEN_GIVEN.includes(c.type) && proof !== undefined)) {
       const why = this.person(c, proof);
       // person: the yes it needs, so the app or the command line asks the person for that one.
       if (why) return { ok: false, why, ...(proof === undefined ? { code: "needs-person" as const, person: c.type as PersonAction } : {}) };
@@ -681,6 +710,8 @@ export class Agent {
         this.failing("storage", say("storage.unread", { why: (e as Error).message }));
       }
     }
+    // Keys this Mac keeps for buckets that are gone go (storage/buckets.ts).
+    await this.buckets.sweep().catch((e: Error) => this.d.log(say("log.bug", { what: say("what.bucket-keys"), why: e.message })));
     const { addresses, names, ...facts } = f;
     if (addresses) this.peers.saw(addresses, names);
     // The tailnet is read by address; the engine wants each paired Mac's name.
@@ -992,6 +1023,8 @@ export class Agent {
       },
       a.d.keys ?? memoryKeys(),
       a.d.storage,
+      fileBook(join(a.d.paths.dir, "buckets.json")),
+      (l) => a.d.log(l),
     ));
   }
   hello = (): Record<string, unknown> => this.peers.hello();

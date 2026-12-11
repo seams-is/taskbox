@@ -167,11 +167,12 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
           else write(await a.askPerson({ type: "set-whole-mac", account: pick }));
           return end();
         }
-        write(await a.askPerson(req.event as CommandBody));
+        // A bucket's change goes to its host (on), which the yes names.
+        write(await a.askPerson(req.event as CommandBody, undefined, typeof req.on === "string" ? req.on : undefined));
         return end();
       }
       case "answer-ask":
-        write(a.answerAsk(String(req.id), proof, typeof req.why === "string" ? req.why : undefined));
+        write(await a.answerAsk(String(req.id), proof, typeof req.why === "string" ? req.why : undefined));
         return end();
       case "macs": {
         // The tailnet's Macs for Add a Mac and taskbox pair; a Mac without the read says why.
@@ -330,6 +331,7 @@ async function bucketOp(a: Agent, host: string, req: Record<string, unknown>): P
   const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
   const name = String(req.name ?? "");
   if (req.do === "make") return { ...(await a.buckets.make(host, req.spec as BucketSpec)) };
+  if (req.do === "set") return { ...(await a.buckets.set(host, req.spec as BucketSpec, proof)) };
   if (req.do === "remove") return { ...(await a.buckets.remove(host, name, proof)) };
   if (req.do === "key") {
     const r = await a.buckets.key(host, name);
@@ -444,7 +446,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const quit = () => {
     if (quitting) return;
     quitting = true;
-    void agent.quit().catch((e) => p.log(say("log.bug", { what: say("what.quitting"), why: (e as Error).message }))).finally(() => {
+    void agent.quit().catch((e) => p.log(say("log.bug", { what: say("what.quitting"), why: (e as Error).message }))).then(() => p.storage?.stop(true)).catch(() => undefined).finally(() => {
       p.log(say("service.quit", { version }));
       stop();
       p.exit?.();
@@ -462,6 +464,8 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const stop = () => {
     unsync();
     agent.stop();
+    // The store's keys last only while this agent runs: it stops with it (and a leftover is ended at start).
+    p.storage?.halt();
     local.stop(true);
     peers.stop();
   };
@@ -554,7 +558,7 @@ export async function runAgent(exe: string): Promise<never> {
   const storeServer = new StoreServer({ procs: realProcs(realClock), run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, log, tailnet: () => base.tailnetAddress() });
   const work = workExecutors({
     buckets: {
-      folder: (name) => storeServer.folderOf(name),
+      folder: (name, from) => (agent ? storeServer.mountable(agent.model, name, from) : { why: say("storage.down", { mac: say("words.this-mac") }) }),
       rclone: async (os) => {
         const t = await ensureTool({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }, os === "macos" ? "rclone" : "rcloneLinux");
         return t.ok ? { dir: dirname(t.path) } : { why: t.why };

@@ -3,7 +3,7 @@
 // unpacked with macOS's own tar (which reads .zip too) into the user's taskbox folder, and run only by full path.
 // The Linux rclone is never run here: it is shared, read-only, into Linux jobs that mount a bucket.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type Fetch, get } from "../fetch.ts";
 import type { Runner } from "../run.ts";
@@ -37,11 +37,36 @@ function found(dir: string, bin: string): string | undefined {
   return undefined;
 }
 
-// The pinned tool, downloaded if it isn't here yet; only the pinned version is kept. Idempotent.
-export async function ensureTool(d: ToolDeps, t: StorageTool): Promise<{ ok: true; path: string } | { ok: false; why: string }> {
+// The program's SHA-256 as unpacked, kept beside it: checked before each use, so a copy changed since is never
+// run (or shared into a VM). Hashed again only when the file's inode, size or times change.
+const hashFile = (bin: string) => `${bin}.sha256`;
+const checked = new Map<string, string>(); // path: the stat it last matched at
+const statKey = (bin: string) => {
+  const st = statSync(bin);
+  return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+};
+export function toolIntact(bin: string): boolean {
+  try {
+    const at = statKey(bin);
+    if (checked.get(bin) === at) return true;
+    const ok = existsSync(hashFile(bin)) && readFileSync(hashFile(bin), "utf8").trim() === sha256(readFileSync(bin));
+    if (ok) checked.set(bin, at);
+    else checked.delete(bin);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// The pinned tool, downloaded if it isn't here yet (or isn't the copy unpacked); only the pinned version is kept.
+// Idempotent.
+export async function ensureTool(d: ToolDeps, t: StorageTool, log: (line: string) => void = () => undefined): Promise<{ ok: true; path: string } | { ok: false; why: string }> {
   const pin = d.pins?.[t] ?? toolPin(t);
   const want = toolPath(d.support, t, pin);
-  if (existsSync(want)) return { ok: true, path: want };
+  if (existsSync(want)) {
+    if (toolIntact(want)) return { ok: true, path: want };
+    log(say("storage.tool-changed", { tool: t, version: pin.version }));
+  }
   const tools = toolsDir(d.support);
   mkdirSync(tools, { recursive: true, mode: 0o700 });
   const g = await get(d.fetch, pin.url, TOOL_MAX, 900_000);
@@ -60,6 +85,7 @@ export async function ensureTool(d: ToolDeps, t: StorageTool): Promise<{ ok: tru
     rmSync(final, { recursive: true, force: true });
     mkdirSync(final, { mode: 0o755 });
     renameSync(bin, join(final, BIN[t]));
+    writeFileSync(hashFile(want), `${sha256(readFileSync(want))}\n`, { mode: 0o600 });
     for (const n of readdirSync(tools)) if (n.startsWith(`${t}-`) && n !== `${t}-${pin.version}`) rmSync(join(tools, n), { recursive: true, force: true });
     return { ok: true, path: want };
   } finally {

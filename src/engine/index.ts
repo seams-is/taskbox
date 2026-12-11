@@ -4,7 +4,7 @@ export * from "./types.ts";
 export * from "./time.ts";
 export { create, step, stored, CODES, isCode, type Code, type Refusal, type Result } from "./engine.ts";
 export { migrate } from "./migrate.ts";
-export { bucketProblem, busyWith, dateText, idle, progressProblem, ROWS, type Row, warmUnwanted } from "./tables.ts";
+export { bucketProblem, busyWith, dateText, idle, keepsLess, progressProblem, ROWS, type Row, warmUnwanted } from "./tables.ts";
 export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, OFFER_NAMES, OFFER_WORDS, capacity, health, offerRows, room, computedTransition, type OfferRow } from "./computed.ts";
 export { REACH_TRANSITIONS, reach } from "./observed.ts";
 export { INVARIANTS, checkInvariants, checkLoaded, checkTables } from "./invariants.ts";

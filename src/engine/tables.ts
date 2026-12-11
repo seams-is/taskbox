@@ -11,7 +11,7 @@ import {
   ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, LOST_MS, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
 import type { BucketSpec, BucketState, Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState, StorageState } from "./types.ts";
-import { ACTIVE, BUCKET_LEVELS, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
+import { ACTIVE, BUCKET_ID, BUCKET_LEVELS, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
 export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "storage" | "bucket" | "box";
@@ -1196,7 +1196,12 @@ const storageRows: Row[] = [
   // Close: wind down (by the date, or days from now), or close now, which takes the person here.
   {
     id: "ST3", dim: "storage", on: ["storage-close"], from: ["on", "winding-down"], to: (c) => (E<"storage-close">(c).now ? "closing" : "winding-down"), reaches: ["closing", "winding-down"],
-    guard: (c) => (E<"storage-close">(c).now ? storagePerson(say("storage.what-close-now"))(c) : closeDays(c)),
+    // Closing now, or deleting the data at the close, takes the person here: either loses data for good.
+    guard: (c) => {
+      const e = E<"storage-close">(c);
+      if (e.now) return storagePerson(say(e.keep ? "storage.what-close-now" : "storage.what-close-now-delete"))(c);
+      return closeDays(c) ?? (e.keep ? undefined : storagePerson(say("storage.what-close-delete"))(c));
+    },
     run: (c) => {
       const e = E<"storage-close">(c);
       if (!e.now) return windDown(c, e.days, e.keep);
@@ -1234,6 +1239,7 @@ const bkt = (c: Ctx) => c.m.storage.buckets[c.key]!;
 const known = (m: Model) => new Set([m.self.name, ...Object.values(m.peers).filter((p) => p.pairing === "paired").map((p) => p.name)]);
 export function bucketProblem(m: Model, b: BucketSpec): string | undefined {
   if (typeof b?.name !== "string" || !BUCKET_NAME.test(b.name) || b.name.includes("--")) return say("bucket.bad-name", { name: String(b?.name) });
+  if (typeof b.id !== "string" || !BUCKET_ID.test(b.id)) return say("bucket.bad-id", { name: b.name });
   if (!BUCKET_LEVELS.includes(b.level)) return say("bucket.bad-level");
   if (!Number.isInteger(b.historyDays) || b.historyDays < 0 || b.historyDays > HISTORY_MAX_DAYS) return say("bucket.bad-history", { max: HISTORY_MAX_DAYS });
   if (b.expireDays !== undefined && (!Number.isInteger(b.expireDays) || b.expireDays < 1 || b.expireDays > EXPIRE_MAX_DAYS)) return say("bucket.bad-expire", { max: EXPIRE_MAX_DAYS });
@@ -1249,12 +1255,18 @@ export function bucketProblem(m: Model, b: BucketSpec): string | undefined {
 }
 const specOf = (b: BucketSpec): BucketSpec => ({
   name: b.name,
+  id: b.id,
   level: b.level,
   historyDays: b.historyDays,
   ...(b.readers?.length ? { readers: [...new Set(b.readers)].sort() } : {}),
   ...(b.writers?.length ? { writers: [...new Set(b.writers)].sort() } : {}),
   ...(b.expireDays !== undefined ? { expireDays: b.expireDays } : {}),
 });
+// Less history, or an expiry added or made shorter: the settings that let the pruner delete more.
+export const keepsLess = (was: BucketSpec, now: BucketSpec): boolean =>
+  now.historyDays < was.historyDays || (now.expireDays !== undefined && (was.expireDays === undefined || now.expireDays < was.expireDays));
+// The owner's person: the command carries their yes, made at the owner Mac (person.ts), checked here.
+const bucketPerson = (what: string) => (c: Ctx): Why | undefined => (isCommand(c.e) && c.e.by.person ? undefined : { why: say("bucket.needs-person", { what, owner: who(c) }), code: "needs-person" });
 const ownerOnly = (c: Ctx) => (who(c) === bkt(c).owner ? undefined : say("bucket.owner-only", { name: c.key, owner: bkt(c).owner, mac: c.m.self.name }));
 const serves = (c: Ctx) => (c.m.storage.state === "on" || c.m.storage.state === "winding-down" ? undefined : say("storage.not-on", { mac: c.m.self.name }));
 const bucketRows: Row[] = [
@@ -1271,10 +1283,15 @@ const bucketRows: Row[] = [
   },
   {
     id: "BK2", dim: "bucket", on: ["bucket-set"], from: ["live"], to: KEEP,
-    guard: (c) => ownerOnly(c) ?? serves(c) ?? bucketProblem(c.m, E<"bucket-set">(c).bucket),
+    // The same bucket (its id never changes); keeping less history, or expiring sooner, takes the owner's person:
+    // the next prune deletes for good what it no longer keeps.
+    guard: (c) => {
+      const b = E<"bucket-set">(c).bucket;
+      return ownerOnly(c) ?? serves(c) ?? bucketProblem(c.m, b) ?? (b.id !== bkt(c).id ? say("bucket.other-id", { name: c.key, mac: c.m.self.name }) : undefined) ?? (keepsLess(bkt(c), b) ? bucketPerson(say("bucket.what-keep-less", { name: c.key }))(c) : undefined);
+    },
     run: (c) => void (c.m.storage.buckets[c.key] = { ...specOf(E<"bucket-set">(c).bucket), state: "live", owner: bkt(c).owner, since: bkt(c).since }),
   },
-  { id: "BK3", dim: "bucket", on: ["bucket-remove"], from: ["live"], to: "removing", guard: (c) => ownerOnly(c) ?? serves(c), run: (c) => void c.out.push({ do: "delete-bucket", name: c.key }) },
+  { id: "BK3", dim: "bucket", on: ["bucket-remove"], from: ["live"], to: "removing", guard: (c) => ownerOnly(c) ?? serves(c) ?? bucketPerson(say("bucket.what-remove", { name: c.key }))(c), run: (c) => void c.out.push({ do: "delete-bucket", name: c.key }) },
   { id: "BK4", dim: "bucket", on: ["bucket-gone"], from: ["removing"], to: "none" },
   // A restart while its data was being deleted: the deletion runs again, from where it stopped.
   { id: "BK5", dim: "bucket", on: ["agent-started"], from: ["removing"], to: KEEP, run: (c) => void c.out.push({ do: "delete-bucket", name: c.key }) },

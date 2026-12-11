@@ -3,6 +3,7 @@
 // region); every call has a time limit. Bucket data never passes here: rclone moves it, through crypt.
 import { createHash, createHmac } from "node:crypto";
 import { type Clock, realClock } from "../clock.ts";
+import { say } from "../../copy/copy.ts";
 
 export interface S3Creds {
   access: string;
@@ -20,6 +21,13 @@ const sha = (b: string | Uint8Array) => createHash("sha256").update(b).digest("h
 const hmac = (k: Buffer | string, s: string) => createHmac("sha256", k).update(s).digest();
 // RFC 3986, as SigV4 wants each path segment and query part.
 const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+// An object's path, each segment encoded (its slashes kept), as it is sent and signed. A name with a "." or ".."
+// segment is refused: a URL resolves those, so the request would name another object, or another bucket.
+export function objectPath(bucket: string, key: string): string {
+  const parts = key.split("/");
+  if (parts.some((p) => p === "." || p === "..")) throw new S3Error(0, "BadName", say("storage.dot-name", { bucket, name: JSON.stringify(key).slice(0, 200) }));
+  return `/${enc(bucket)}/${parts.map(enc).join("/")}`;
+}
 
 // The headers that sign a request (AWS SigV4, single chunk): host, x-amz-date, x-amz-content-sha256, authorization.
 export function sign(o: { method: string; url: URL; body: string; creds: S3Creds; at: Date; headers?: Record<string, string> }): Record<string, string> {
@@ -29,7 +37,8 @@ export function sign(o: { method: string; url: URL; body: string; creds: S3Creds
   const h: Record<string, string> = { ...Object.fromEntries(Object.entries(o.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v.trim()])), host: o.url.host, "x-amz-date": amz, "x-amz-content-sha256": hash };
   const names = Object.keys(h).sort();
   const query = [...o.url.searchParams.entries()].map(([k, v]) => [enc(k), enc(v)]).sort((a, b) => (a[0]! < b[0]! ? -1 : a[0]! > b[0]! ? 1 : a[1]! < b[1]! ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join("&");
-  const path = o.url.pathname.split("/").map((p) => enc(decodeURIComponent(p))).join("/");
+  // The path exactly as sent: every caller encodes it (objectPath), so it is signed as it is, never decoded.
+  const path = o.url.pathname;
   const canonical = [o.method, path, query, names.map((n) => `${n}:${h[n]}\n`).join(""), names.join(";"), hash].join("\n");
   const scope = `${day}/${REGION}/s3/aws4_request`;
   const toSign = ["AWS4-HMAC-SHA256", amz, scope, sha(canonical)].join("\n");
@@ -59,13 +68,13 @@ export interface Version {
   id: string;
   latest: boolean;
   marker: boolean; // a delete marker
-  at: number; // LastModified
+  at: number; // LastModified; NaN when it can't be read
   size: number;
 }
 export interface Upload {
   key: string;
   id: string;
-  at: number;
+  at: number; // NaN when it can't be read
 }
 
 export class S3 {
@@ -76,8 +85,10 @@ export class S3 {
     private limitMs = 60_000,
   ) {}
 
+  // path: already encoded, as objectPath makes it; sent and signed as it is.
   async call(method: string, path: string, query: Record<string, string> = {}, body = "", headers: Record<string, string> = {}): Promise<string> {
     const url = new URL(path, this.t.url);
+    if (url.pathname !== path) throw new S3Error(0, "BadName", say("storage.path-changed", { path: path.slice(0, 200) }));
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
     // Signed with the host; sent without it, as fetch sets the same one itself.
     const { host: _, ...signed } = sign({ method, url, body, creds: this.t.creds, at: new Date(this.clock.now()), headers });
@@ -123,7 +134,7 @@ export class S3 {
     for (;;) {
       const x = await this.call("GET", `/${b}`, { versions: "", "max-keys": "1000", ...(km ? { "key-marker": km } : {}), ...(vm ? { "version-id-marker": vm } : {}) });
       const one = (s: string, marker: boolean): Version => ({
-        key: unxml(tag(s, "Key") ?? ""), id: tag(s, "VersionId") ?? "null", latest: tag(s, "IsLatest") === "true", marker, at: Date.parse(tag(s, "LastModified") ?? "") || 0, size: Number(tag(s, "Size") ?? 0),
+        key: unxml(tag(s, "Key") ?? ""), id: tag(s, "VersionId") ?? "null", latest: tag(s, "IsLatest") === "true", marker, at: Date.parse(tag(s, "LastModified") ?? ""), size: Number(tag(s, "Size") ?? 0),
       });
       yield [...tags(x, "Version").map((s) => one(s, false)), ...tags(x, "DeleteMarker").map((s) => one(s, true))];
       if (tag(x, "IsTruncated") !== "true") return;
@@ -133,17 +144,17 @@ export class S3 {
     }
   }
   async dropVersion(b: string, key: string, id: string): Promise<void> {
-    await this.call("DELETE", `/${b}/${key}`, { versionId: id });
+    await this.call("DELETE", objectPath(b, key), { versionId: id });
   }
   async drop(b: string, key: string): Promise<void> {
-    await this.call("DELETE", `/${b}/${key}`);
+    await this.call("DELETE", objectPath(b, key));
   }
   async uploads(b: string): Promise<Upload[]> {
     const x = await this.call("GET", `/${b}`, { uploads: "" });
-    return tags(x, "Upload").map((s) => ({ key: unxml(tag(s, "Key") ?? ""), id: tag(s, "UploadId") ?? "", at: Date.parse(tag(s, "Initiated") ?? "") || 0 }));
+    return tags(x, "Upload").map((s) => ({ key: unxml(tag(s, "Key") ?? ""), id: tag(s, "UploadId") ?? "", at: Date.parse(tag(s, "Initiated") ?? "") }));
   }
   async abort(b: string, key: string, id: string): Promise<void> {
-    await this.call("DELETE", `/${b}/${key}`, { uploadId: id });
+    await this.call("DELETE", objectPath(b, key), { uploadId: id });
   }
 
   // versitygw's admin API, on its own socket: an account per short-lived key (role user: no buckets of its own).

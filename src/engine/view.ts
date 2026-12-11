@@ -79,7 +79,7 @@ export function storageStatus(m: Model): StorageStatus {
     .map((b) => {
       const u = f?.usage[b.name];
       return {
-        name: b.name, owner: b.owner, level: b.level, state: b.state, historyDays: b.historyDays,
+        name: b.name, id: b.id, owner: b.owner, level: b.level, state: b.state, historyDays: b.historyDays,
         ...(b.readers ? { readers: b.readers } : {}), ...(b.writers ? { writers: b.writers } : {}), ...(b.expireDays !== undefined ? { expireDays: b.expireDays } : {}),
         ...(u ? { live: u.live, history: u.history, staged: u.staged } : {}),
       };

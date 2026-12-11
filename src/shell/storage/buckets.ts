@@ -5,7 +5,8 @@
 import type { BucketSpec, Model, StorageStatus } from "../../engine/index.ts";
 import type { Answer, CommandBody } from "../agent.ts";
 import type { Proof } from "../person.ts";
-import { type KeyStore, newKey } from "./keys.ts";
+import { type KeyStore, newBucketId, newKey } from "./keys.ts";
+import { type Book, memoryBook, type OwnRec } from "./book.ts";
 import { access, type Minted, STORE_PORT, type StoreServer } from "./server.ts";
 import { say } from "../../copy/copy.ts";
 
@@ -28,17 +29,19 @@ export type BucketRow = StorageStatus["buckets"][number];
 export function bucketOn(m: Model, host: string, name: string): BucketRow | undefined {
   if (host === m.self.name) {
     const b = m.storage.buckets[name];
-    return b ? { name: b.name, owner: b.owner, level: b.level, state: b.state, historyDays: b.historyDays, ...(b.readers ? { readers: b.readers } : {}), ...(b.writers ? { writers: b.writers } : {}) } : undefined;
+    return b ? { name: b.name, id: b.id, owner: b.owner, level: b.level, state: b.state, historyDays: b.historyDays, ...(b.readers ? { readers: b.readers } : {}), ...(b.writers ? { writers: b.writers } : {}) } : undefined;
   }
   return m.peers[host]?.read?.status.storage?.buckets.find((b) => b.name === name);
 }
 
-// May mac hold this bucket's key? Its readers do (docs/storage.md §4); nobody else, ever.
-export function holdsKey(m: Model, b: BucketRow, mac: string, host: string): boolean {
-  const paired = mac === m.self.name || m.peers[mac]?.pairing === "paired" || mac === host;
+// May mac hold this bucket's key? Its owner, its writers, and its readers: every paired Mac for a paired bucket,
+// the Macs listed for a private one (docs/storage.md §4); nobody else, ever. m is the asking Mac's own model.
+export function holdsKey(m: Model, b: Pick<BucketRow, "owner" | "level" | "readers" | "writers">, mac: string): boolean {
+  const paired = mac === m.self.name || m.peers[mac]?.pairing === "paired";
   if (!paired) return false;
   return mac === b.owner || (b.writers ?? []).includes(mac) || b.level === "paired" || (b.readers ?? []).includes(mac);
 }
+const recOf = (b: BucketSpec): OwnRec => ({ id: b.id, level: b.level, ...(b.readers?.length ? { readers: b.readers } : {}), ...(b.writers?.length ? { writers: b.writers } : {}) });
 
 export interface Access {
   key: Buffer;
@@ -51,28 +54,76 @@ export class Buckets {
     private a: BucketsAgent,
     private keys: KeyStore,
     private store?: StoreServer,
+    private book: Book = memoryBook(),
+    private log: (line: string) => void = () => undefined,
   ) {}
 
   private get me() {
     return this.a.model.self.name;
   }
+  private send(host: string, body: CommandBody, proof?: Proof): Promise<Answer> | Answer {
+    return host === this.me ? this.a.local(body, proof) : this.a.remote(host, body, proof);
+  }
 
-  // taskbox bucket mb: the key is made and kept here first, so a bucket never exists that nobody can read.
-  async make(host: string, spec: BucketSpec): Promise<Answer> {
+  // taskbox bucket mb: a new id, and the key kept here first, so a bucket never exists that nobody can read; this
+  // Mac's record of who may hold the key is written with it.
+  async make(host: string, asked: Omit<BucketSpec, "id"> & { id?: string }): Promise<Answer> {
+    const spec: BucketSpec = { ...asked, id: newBucketId() };
     const key = newKey();
-    await this.keys.set(host, spec.name, key);
-    const body = { type: "bucket-create", bucket: spec } as CommandBody;
-    const r = host === this.me ? this.a.local(body) : await this.a.remote(host, body);
-    if (!r.ok && !r.unsure) await this.keys.drop(host, spec.name);
+    const was = this.book.own(host, spec.name);
+    await this.keys.set(host, spec.name, spec.id, key);
+    this.book.setOwn(host, spec.name, recOf(spec));
+    const r = await this.send(host, { type: "bucket-create", bucket: spec } as CommandBody);
+    if (!r.ok && !r.unsure) {
+      await this.keys.drop(host, spec.name, spec.id);
+      this.book.setOwn(host, spec.name, was);
+    }
     return r;
   }
 
-  // taskbox bucket rb: the owner's key goes once the host has taken the removal.
-  async remove(host: string, name: string, proof?: Proof): Promise<Answer> {
-    const body = { type: "bucket-remove", name } as CommandBody;
-    const r = host === this.me ? this.a.local(body, proof) : await this.a.remote(host, body, proof);
-    if (r.ok) await this.keys.drop(host, name);
+  // taskbox bucket set: this Mac's record follows what it asks for, at once (a narrower list holds from now); a
+  // refusal puts the record back as it was.
+  async set(host: string, spec: BucketSpec, proof?: Proof): Promise<Answer> {
+    const was = this.book.own(host, spec.name);
+    const b = bucketOn(this.a.model, host, spec.name);
+    const id = was?.id ?? b?.id ?? spec.id;
+    if (!id || (b && b.id !== id)) return { ok: false, why: say("bucket.other-id", { name: spec.name, mac: host }) };
+    const next = { ...spec, id };
+    this.book.setOwn(host, spec.name, recOf(next));
+    const r = await this.send(host, { type: "bucket-set", bucket: next } as CommandBody, proof);
+    if (!r.ok && !r.unsure) this.book.setOwn(host, spec.name, was);
     return r;
+  }
+
+  // taskbox bucket rb: the owner's key and record go once the host has taken the removal.
+  async remove(host: string, name: string, proof?: Proof): Promise<Answer> {
+    const r = await this.send(host, { type: "bucket-remove", name } as CommandBody, proof);
+    if (r.ok) {
+      const id = this.book.own(host, name)?.id ?? bucketOn(this.a.model, host, name)?.id;
+      if (id) await this.keys.drop(host, name, id);
+      this.book.setOwn(host, name, undefined);
+    }
+    return r;
+  }
+
+  // Each turn: a key this Mac keeps as a reader goes once its bucket is gone (its host no longer lists that id,
+  // or isn't paired any more).
+  async sweep(): Promise<void> {
+    const m = this.a.model;
+    for (const h of this.book.held()) {
+      let gone: boolean;
+      if (h.host === this.me) gone = m.storage.buckets[h.name]?.id !== h.id;
+      else {
+        const p = m.peers[h.host];
+        if (!p || p.pairing !== "paired") gone = true;
+        else if (!p.read) continue; // not read yet: nothing known
+        else gone = !(p.read.status.storage?.buckets ?? []).some((b) => b.name === h.name && b.id === h.id);
+      }
+      if (!gone) continue;
+      await this.keys.drop(h.host, h.name, h.id);
+      this.book.hold(h, false);
+      this.log(say("storage.key-gone", { name: h.name, mac: h.host }));
+    }
   }
 
   // Everything rclone needs for one bucket, or why not.
@@ -103,17 +154,18 @@ export class Buckets {
   }
 
   private async keyFor(host: string, b: BucketRow): Promise<{ key: Buffer } | { why: string }> {
-    const kept = await this.keys.get(host, b.name);
+    const kept = await this.keys.get(host, b.name, b.id);
     if (kept) return { key: kept };
     if (b.owner === this.me) return { why: say("storage.key-lost", { name: b.name, mac: host }) };
-    if (!holdsKey(this.a.model, b, this.me, host)) return { why: say("storage.not-yours", { name: b.name, mac: host, who: this.me }) };
-    const r = await this.a.remoteOp(b.owner, "bucket-key", { host, bucket: b.name });
+    if (!holdsKey(this.a.model, b, this.me)) return { why: say("storage.not-yours", { name: b.name, mac: host, who: this.me }) };
+    const r = await this.a.remoteOp(b.owner, "bucket-key", { host, bucket: b.name, id: b.id });
     if (!r.ok) return { why: say("storage.key-unreached", { name: b.name, owner: b.owner, why: r.why }) };
     if (r.body.refused) return { why: String(r.body.refused) };
     const hex = r.body.key;
     if (typeof hex !== "string" || !/^[0-9a-f]{64}$/.test(hex)) return { why: say("storage.odd-answer", { mac: b.owner }) };
     const key = Buffer.from(hex, "hex");
-    await this.keys.set(host, b.name, key);
+    await this.keys.set(host, b.name, b.id, key);
+    this.book.hold({ host, name: b.name, id: b.id }, true);
     return { key };
   }
 
@@ -128,16 +180,17 @@ export class Buckets {
     return typeof c === "string" ? { refused: c } : { access: c.access, secret: c.secret, until: c.until };
   }
 
-  // As a bucket's owner: its key, to a Mac the bucket's level names.
+  // As a bucket's owner: its key, to a Mac this Mac's own record of the bucket names. Never from what the host
+  // or anyone else says the bucket's settings are: no record here, no key.
   async answerKey(from: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const m = this.a.model;
     const host = String(body.host ?? "");
     const name = String(body.bucket ?? "");
-    const b = bucketOn(m, host, name);
-    if (!b || b.owner !== this.me) return { refused: say("storage.no-bucket", { name, mac: host }) };
+    const rec = this.book.own(host, name);
+    if (!rec || (body.id !== undefined && body.id !== rec.id)) return { refused: say("storage.key-unknown", { name, mac: host }) };
     if (this.a.noSecrets(from)) return { refused: say("storage.no-secrets", { mac: from }) };
-    if (!holdsKey(m, b, from, host)) return { refused: say("storage.not-yours", { name, mac: host, who: from }) };
-    const key = await this.keys.get(host, name);
+    if (!holdsKey(m, { ...rec, owner: this.me }, from)) return { refused: say("storage.not-yours", { name, mac: host, who: from }) };
+    const key = await this.keys.get(host, name, rec.id).catch(() => undefined);
     if (!key) return { refused: say("storage.key-lost", { name, mac: host }) };
     return { key: key.toString("hex") };
   }

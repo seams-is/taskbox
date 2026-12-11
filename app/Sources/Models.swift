@@ -173,7 +173,13 @@ struct Asking: Decodable {
   let event: Event
   let wholeMac: Account? // asked with set-offers: the whole-Mac account, on the same yes
   // set-offers names the settings; set-whole-mac the account whole-Mac work would run in.
-  struct Event: Decodable { let type: String; let offers: [String: Bool]?; let caps: [String: Int]?; let account: Account? }
+  let on: String? // a bucket's change: the Mac it goes to, which the yes names (this Mac when nil)
+  struct Event: Decodable {
+    let type: String; let offers: [String: Bool]?; let caps: [String: Int]?; let account: Account?
+    // Storage and buckets: storage-close's how, bucket-remove's name, bucket-set's settings.
+    let now: Bool?; let keep: Bool?; let name: String?; let bucket: Bucket?
+  }
+  struct Bucket: Decodable { let name: String; let id: String; let historyDays: Int; let expireDays: Int? }
   struct Account: Decodable { let name: String }
 }
 

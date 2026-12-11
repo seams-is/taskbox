@@ -319,8 +319,8 @@ struct StorageSection: View {
           if r.mac == me {
             HStack {
               if r.state == "winding-down" { Button(Copy.appStorageKeepOpen) { act(["type": "storage-cancel"]) } }
-              if r.state == "on" || r.state == "winding-down" { Button(Copy.appStorageCloseNow) { act(["type": "storage-close", "now": true, "keep": true], person: ("storage-close", Copy.appPersonStorageClose(mac: me))) } }
-              if r.state == "off-kept" { Button(Copy.appStorageDelete) { act(["type": "storage-delete"], person: ("storage-delete", Copy.appPersonStorageDelete(mac: me))) } }
+              if r.state == "on" || r.state == "winding-down" { Button(Copy.appStorageCloseNow) { act(["type": "storage-close", "now": true, "keep": true], person: ("storage-close", Person.storageCloseId(me, now: true, keep: true), Copy.appPersonStorageClose(mac: me))) } }
+              if r.state == "off-kept" { Button(Copy.appStorageDelete) { act(["type": "storage-delete"], person: ("storage-delete", me, Copy.appPersonStorageDelete(mac: me))) } }
             }.controlSize(.small)
           }
         }
@@ -330,12 +330,12 @@ struct StorageSection: View {
   }
 
   // A storage command here, with the person's yes (Touch ID or the password) when it needs one.
-  private func act(_ event: [String: Any], person: (action: String, reason: String)? = nil) {
+  private func act(_ event: [String: Any], person: (action: String, id: String, reason: String)? = nil) {
     refused = nil
     Task { @MainActor in
       let r: Reply
       if let person {
-        r = await Person.ask(["op": "command", "event": event], me: me, on: me, action: person.action, id: me, reason: person.reason)
+        r = await Person.ask(["op": "command", "event": event], me: me, on: me, action: person.action, id: person.id, reason: person.reason)
       } else {
         r = await Agent.send(event)
       }

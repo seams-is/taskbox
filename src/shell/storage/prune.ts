@@ -10,12 +10,15 @@ export interface Plan {
   versions: { key: string; id: string }[];
   expire: string[]; // live keys to delete (each leaves a delete marker)
   aborts: { key: string; id: string }[];
+  undated: number; // objects left alone: a date of theirs couldn't be read, so their age isn't known
 }
 
 export function prunePlan(all: Version[], uploads: Upload[], o: { historyDays: number; expireDays?: number; now: number }): Plan {
-  const plan: Plan = { versions: [], expire: [], aborts: [] };
+  const plan: Plan = { versions: [], expire: [], aborts: [], undated: 0 };
   const byKey = new Map<string, Version[]>();
   for (const v of all) byKey.set(v.key, [...(byKey.get(v.key) ?? []), v]);
+  // An object with any date unread is never counted old: its versions all stay, and it is logged.
+  for (const [key, vs] of byKey) if (vs.some((v) => !Number.isFinite(v.at))) byKey.delete(key), (plan.undated += 1);
   const keep = o.historyDays * DAY_MS;
   for (const [key, vs] of byKey) {
     // Newest first; a version became old when the one after it was made.
@@ -29,7 +32,8 @@ export function prunePlan(all: Version[], uploads: Upload[], o: { historyDays: n
     const live = vs[0];
     if (o.expireDays !== undefined && live && live.latest && !live.marker && o.now - live.at >= o.expireDays * DAY_MS) plan.expire.push(key);
   }
-  plan.aborts = uploads.filter((u) => o.now - u.at >= STALE_UPLOAD_MS).map((u) => ({ key: u.key, id: u.id }));
+  plan.undated += uploads.filter((u) => !Number.isFinite(u.at)).length;
+  plan.aborts = uploads.filter((u) => Number.isFinite(u.at) && o.now - u.at >= STALE_UPLOAD_MS).map((u) => ({ key: u.key, id: u.id }));
   return plan;
 }
 

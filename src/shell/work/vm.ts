@@ -291,7 +291,7 @@ export class VmExecutor implements Executor {
     try {
       run.f = freshFolder(run.f!.dir);
       run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f!, l, NOTE));
-      const shares = await this.shares(run, o.mounts ?? {});
+      const shares = await this.shares(run, o.mounts ?? {}, it.from);
       if (typeof shares === "string") return this.failed(run, "prestart", shares);
       const why = await this.bootVm(run, o.image!, it.memoryGB, o.cpus);
       if (why) return this.failed(run, "vm", why);
@@ -342,19 +342,22 @@ export class VmExecutor implements Executor {
     }
   }
 
-  // A job's buckets: each one's ciphertext folder and the VM's rclone, shared read-only as the VM boots.
-  private async shares(run: VmRun, mounts: Record<string, string>): Promise<string | undefined> {
+  // A job's buckets: each one's ciphertext folder and the VM's rclone, shared read-only as the VM boots. Only
+  // buckets the Mac that sent the job may read, while they are live and storage serves (StoreServer.mountable).
+  private async shares(run: VmRun, mounts: Record<string, string>, from: string): Promise<string | undefined> {
     const names = Object.keys(mounts);
     if (!names.length) return undefined;
     const b = this.d.buckets;
-    const rc = b ? await b.rclone(run.kind) : { why: say("storage.down", { mac: "" }) };
-    if ("why" in rc) return say("vm.no-rclone", { why: rc.why, name: names[0]! });
-    const dirs = [`tb-rclone:${rc.dir}:ro`];
+    if (!b) return say("vm.no-bucket", { name: names[0]!, mac: say("words.this-mac") });
+    const folders: string[] = [];
     for (const n of names) {
-      const f = b?.folder(n);
-      if (!f) return say("vm.no-bucket", { name: n, mac: say("words.this-mac") });
-      dirs.push(`tb-bucket-${n}:${f}:ro`);
+      const f = b.folder(n, from);
+      if ("why" in f) return f.why;
+      folders.push(`tb-bucket-${n}:${f.folder}:ro`);
     }
+    const rc = await b.rclone(run.kind);
+    if ("why" in rc) return say("vm.no-rclone", { why: rc.why, name: names[0]! });
+    const dirs = [`tb-rclone:${rc.dir}:ro`, ...folders];
     run.dirs = dirs;
     return undefined;
   }

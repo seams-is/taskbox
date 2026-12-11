@@ -82,6 +82,10 @@ enum Person {
 
   // The settings a set-offers yes names, as the agent reads them (offersId in src/shell/person.ts).
   static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private", "storage"]
+  // What a storage-close yes and a bucket-set yes name (storageCloseId and bucketSetId in src/shell/person.ts).
+  static func storageCloseId(_ box: String, now: Bool, keep: Bool) -> String { "\(box);\(now ? "now" : "later");\(keep ? "keep" : "delete")" }
+  static func bucketSetId(_ b: Asking.Bucket) -> String { "\(b.name);\(b.id);\(b.historyDays);\(b.expireDays.map { String($0) } ?? "none")" }
+
   static func offersId(_ offers: [String: Bool], caps: [String: Int]?) -> String {
     let on = offerKeys.filter { offers[$0] == true }.joined(separator: "+")
     let tail = caps.map { ";\($0["macos"] ?? 0),\($0["linux"] ?? 0),\($0["host"] ?? 0)" } ?? ""
@@ -156,7 +160,14 @@ enum PersonAsks {
     } else if a.event.type == "set-whole-mac", let name = a.event.account?.name {
       yes = ("set-whole-mac", name, Copy.appPersonAskedSetup(reason: Copy.appPersonWholeMac(mac: s.name, name: name)))
     } else if a.event.type == "storage-close" {
-      yes = ("storage-close", s.name, Copy.appPersonAskedStorage(reason: Copy.appPersonStorageClose(mac: s.name)))
+      let now = a.event.now ?? false, keep = a.event.keep ?? true
+      yes = ("storage-close", Person.storageCloseId(s.name, now: now, keep: keep),
+             Copy.appPersonAskedStorage(reason: keep ? Copy.appPersonStorageClose(mac: s.name) : Copy.appPersonStorageCloseDelete(mac: s.name)))
+    } else if a.event.type == "bucket-remove", let name = a.event.name {
+      yes = ("bucket-remove", name, Copy.appPersonAskedBucket(reason: Copy.appPersonBucketRemove(name: name, mac: a.on ?? s.name)))
+    } else if a.event.type == "bucket-set", let b = a.event.bucket {
+      let expire = b.expireDays.map { Copy.appPersonExpireDays(days: String($0)) } ?? Copy.appPersonExpireNever
+      yes = ("bucket-set", Person.bucketSetId(b), Copy.appPersonAskedBucket(reason: Copy.appPersonBucketSet(name: b.name, mac: a.on ?? s.name, history: String(b.historyDays), expire: expire)))
     } else if a.event.type == "storage-delete" {
       yes = ("storage-delete", s.name, Copy.appPersonAskedStorage(reason: Copy.appPersonStorageDelete(mac: s.name)))
     } else {
@@ -165,7 +176,7 @@ enum PersonAsks {
     answered.insert(a.id)
     Task { @MainActor in
       NSApp.activate()
-      switch await Person.proof(me: s.name, on: s.name, action: yes.action, id: yes.id, reason: yes.reason) {
+      switch await Person.proof(me: s.name, on: a.on ?? s.name, action: yes.action, id: yes.id, reason: yes.reason) {
       case let .success(p): _ = await Agent.ask(["op": "answer-ask", "id": a.id, "proof": p])
       case let .failure(f): _ = await Agent.ask(["op": "answer-ask", "id": a.id, "why": f.why])
       }

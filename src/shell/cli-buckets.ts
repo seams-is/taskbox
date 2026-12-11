@@ -49,7 +49,8 @@ function hostOf(c: Ctx, v: Record<string, unknown>, name?: string): string | { w
 }
 
 // The flags as a bucket's settings, over what it has now.
-function specOf(c: Ctx, name: string, was?: BucketRow): BucketSpec | string {
+type Asked = Omit<BucketSpec, "id"> & { id?: string }; // mb's id is made where its key is
+function specOf(c: Ctx, name: string, was?: BucketRow): Asked | string {
   const history = days(c.flags.history);
   const expire = days(c.flags.expire);
   if (typeof history === "string") return history;
@@ -59,7 +60,7 @@ function specOf(c: Ctx, name: string, was?: BucketRow): BucketSpec | string {
   const level = priv ? "private" : (was?.level ?? "paired");
   const readers = priv ?? (level === "private" ? was?.readers : undefined);
   return {
-    name, level, historyDays: history ?? was?.historyDays ?? 7,
+    name, ...(was ? { id: was.id } : {}), level, historyDays: history ?? was?.historyDays ?? 7,
     ...(readers?.length ? { readers } : {}), ...(writers?.length ? { writers } : {}),
     ...((expire ?? was?.expireDays) !== undefined ? { expireDays: (expire ?? was?.expireDays)! } : {}),
   };
@@ -110,8 +111,9 @@ async function make(c: Ctx, set: boolean): Promise<number> {
   const spec = specOf(c, name, was);
   if (typeof spec === "string") return c.fail(spec);
   const on = host === v.name ? undefined : host;
-  if (set) return c.answer(await c.send({ type: "bucket-set", bucket: spec }, on), say("cli.bucket.set", { name, mac: host }));
-  const r = await c.io.call({ op: "bucket", do: "make", spec, ...(on ? { on } : {}) });
+  const r = await c.io.call({ op: "bucket", do: set ? "set" : "make", spec, ...(on ? { on } : {}) });
+  // Keeping less takes the person at this Mac, the bucket's owner: asked once, in Taskbox.
+  if (set) return c.answer(await withPerson(c, r, { type: "bucket-set", bucket: spec }, String(v.name), on ? { on } : {}), say("cli.bucket.set", { name, mac: host }));
   return c.answer(r, say("cli.bucket.made", { name, mac: host }));
 }
 
@@ -126,7 +128,8 @@ export const BUCKET_COMMANDS: Command[] = [
       const o = await opened(c, name);
       if (typeof o === "number") return o;
       const r = await c.io.call({ op: "bucket", do: "remove", name, ...(o.on ? { on: o.on } : {}) });
-      return c.answer(r, say("cli.bucket.removed", { name }));
+      const me = String((await c.view()).name);
+      return c.answer(await withPerson(c, r, { type: "bucket-remove", name }, me, o.on ? { on: o.on } : {}), say("cli.bucket.removed", { name }));
     },
   },
   {

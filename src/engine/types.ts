@@ -274,7 +274,7 @@ export interface StorageStatus {
   until?: number;
   up?: boolean;
   why?: string;
-  buckets: { name: string; owner: string; level: BucketLevel; readers?: string[]; writers?: string[]; state: BucketState; historyDays: number; expireDays?: number; live?: number; history?: number; staged?: number }[];
+  buckets: { name: string; id: string; owner: string; level: BucketLevel; readers?: string[]; writers?: string[]; state: BucketState; historyDays: number; expireDays?: number; live?: number; history?: number; staged?: number }[];
 }
 
 export interface Peer {
@@ -364,8 +364,12 @@ export interface Facts {
 // HISTORY_MAX_DAYS). Expire: objects older than this many days are deleted. The host keeps no key.
 export const BUCKET_LEVELS = ["paired", "private"] as const;
 export type BucketLevel = (typeof BUCKET_LEVELS)[number];
+export const BUCKET_ID = /^[0-9a-f]{32}$/;
 export interface BucketSpec {
   name: string;
+  // Random, made by the owner at mb: the bucket's identity, so a name removed and made again is a new bucket
+  // whose key no Mac already holds. Never changes.
+  id: string;
   level: BucketLevel;
   readers?: string[]; // private: the Macs besides the owner that may read
   writers?: string[]; // besides the owner
