@@ -20,8 +20,37 @@ export const PLACEHOLDER = "SPARKLE_PUBLIC_KEY";
 const SECURITY = "/usr/bin/security";
 const XCODE_SELECT = "/usr/bin/xcode-select";
 const WARN_DAYS = 90;
-// What generate_keys -p says when the login Keychain holds no Sparkle key, as against a denied or cancelled prompt.
-const NO_KEY = /no existing (signing )?key|not find|couldn't find|-25300|errSecItemNotFound/i;
+
+// generate_keys (Sparkle 2.10.1, generate_keys/main.swift) prints each failure on stdout as "ERROR: " and a message,
+// coloured on a terminal, and exits 1. Only NO_KEY means there is no key; every other message is mapped to what
+// happened and what to do here. ITEM is the Keychain item's name in Keychain Access.
+export const NO_KEY = "No existing signing key found!";
+const ITEM = '"Private key for signing Sparkle updates" (Keychain Access, login keychain, Passwords)';
+const plain = (r: Run) => `${r.stdout}\n${r.stderr}`.replace(/\u001b\[[0-9;]*m/g, "");
+export const hasNoKey = (r: Run) => r.code !== 0 && plain(r).includes(NO_KEY);
+export function keysProblem(r: Run, doing: string): string {
+  const t = plain(r);
+  const has = (m: string) => t.includes(m);
+  const n = /error: (-?\d+)/.exec(t)?.[1];
+  if (has("User canceled the authorization request.")) return `the Keychain prompt was cancelled while ${doing}. Run this again and click Allow when macOS asks.`;
+  if (has("Access denied. Can't check existing keys in the keychain.") || has("System denied access to the Keychain."))
+    return `macOS denied access to the login Keychain while ${doing}. In Keychain Access, lock the login keychain, unlock it again, then run this again.`;
+  if (has("The operating system has blocked access to the Keychain."))
+    return `macOS blocked the Keychain while ${doing}: it allows it only in a session on the Mac itself. Run this in the Terminal app on the Mac, not over SSH.`;
+  if (has("Item found, but is corrupt or has been overwritten!") || has("Stored private key must be 32 or 96 bytes"))
+    return `the Sparkle key in your login Keychain is damaged. If you have its offline backup: delete ${ITEM}, then run this again and restore it (r). If you don't, report it before changing anything.`;
+  if (has("You already have a conflicting key in your Keychain which was not found during lookup."))
+    return `your login Keychain already has a Sparkle key item that couldn't be read. Look at ${ITEM}; if it is broken and you have the backup, delete it and run this again to restore (r).`;
+  if (has("Unable to access an existing item in the Keychain due to an unknown error:") || has("could not be saved to the Keychain due to an unknown error:"))
+    return `the Keychain returned error ${n ?? "(unknown)"} while ${doing}. Look it up at https://osstatus.com/search/results?search=${n ?? ""}, then run this again; if it keeps happening, report it.`;
+  if (has("private-key-file already exists:")) return `there is already a file there, and generate_keys never overwrites one. Run this again and pick another path.`;
+  if (has("Failed to write exported file:")) return `the backup file couldn't be written. Check the drive is plugged in and writable, then run this again: the key is in your login Keychain, and it asks to back it up.`;
+  if (has("Failed to read private-key-file:") || has("Failed to decode base64 encoded key data from:") || has("Imported key must be 32 or 96 bytes"))
+    return `that file isn't a Sparkle key backup (one written by generate_keys -x). Find the right file, then run this again.`;
+  if (has("Unable to initialize random seed.")) return `macOS couldn't give generate_keys random bytes for a new key. Restart the Mac, then run this again.`;
+  const line = t.trim().split("\n").pop()?.slice(0, 200) || `exit ${r.code}`;
+  return `generate_keys stopped while ${doing}, with a message this doesn't know: ${line}. Nothing else was changed. This is a bug in release/setup.ts: report it with the lines above.`;
+}
 
 export interface Deps {
   gh(args: string[]): Promise<Run>; // null-safe: code 127 when gh isn't installed
@@ -72,13 +101,13 @@ export async function sparkleKey(d: Deps): Promise<string> {
   d.out("looking for the Sparkle key in your login Keychain (allow it if macOS asks) ...");
   const p = await d.generateKeys(["-p"]);
   let key = p.code === 0 ? keyIn(p.stdout) : undefined;
+  if (p.code === 0 && !key) throw new Stop(`generate_keys didn't show a key this can read (${lastLine(p)}). This is a bug in release/setup.ts: report it with the lines above.`);
   if (key) {
     d.out(`  found it: public key ${key}`);
     if (!pinnedKey(d.plist) && (await answer(d, "Is this key backed up offline already (y), or back it up now (anything else)? ")).toLowerCase() !== "y") await backup(d);
     return key;
   }
-  if (!NO_KEY.test(`${p.stdout}\n${p.stderr}`))
-    throw new Stop(`generate_keys couldn't read your login Keychain (${lastLine(p)}). If macOS asked for access and it was cancelled or denied, run this again and allow it.`);
+  if (!hasNoKey(p)) throw new Stop(keysProblem(p, "reading the Sparkle key"));
   d.out("  there is no Sparkle key in your login Keychain.");
   const pick = (await answer(d, "Restore it from your offline backup file (r), make a new one (n), or stop (anything else)? ")).toLowerCase();
   if (pick === "r") {
@@ -86,15 +115,16 @@ export async function sparkleKey(d: Deps): Promise<string> {
     if (!d.exists(f)) throw new Stop(`there is no file at ${f}. Check the path, then run this again.`);
     d.out("restoring the Sparkle key into your login Keychain ...");
     const r = await d.generateKeys(["-f", f]);
-    if (r.code !== 0) throw new Stop(`generate_keys couldn't restore the key (${lastLine(r)}). Check it is the file generate_keys -x wrote, then run this again.`);
+    if (r.code !== 0) throw new Stop(keysProblem(r, "restoring the Sparkle key"));
   } else if (pick === "n") {
     if (pinnedKey(d.plist)) d.out("  NOTE: app/Info.plist already pins a key. If you still have its backup, stop and restore that instead.");
     d.out("making a new Sparkle key in your login Keychain ...");
     const r = await d.generateKeys([]);
-    if (r.code !== 0) throw new Stop(`generate_keys couldn't make a key (${lastLine(r)}). Run this again.`);
+    if (r.code !== 0) throw new Stop(keysProblem(r, "making the Sparkle key"));
   } else throw new Stop("stopped: no Sparkle key was restored or made.");
   const q = await d.generateKeys(["-p"]);
-  key = q.code === 0 ? keyIn(q.stdout) : undefined;
+  if (q.code !== 0) throw new Stop(keysProblem(q, "reading the Sparkle key back"));
+  key = keyIn(q.stdout);
   if (!key) throw new Stop(`generate_keys didn't show the key it stored (${lastLine(q)}). This is a bug in release/setup.ts: report it with the lines above.`);
   d.out(`  public key ${key}`);
   if (pick === "n") await backup(d);
@@ -110,7 +140,11 @@ async function backup(d: Deps): Promise<void> {
     }
     d.out(`writing the backup to ${f} ...`);
     const r = await d.generateKeys(["-x", f]);
-    if (r.code !== 0) throw new Stop(`generate_keys couldn't write the backup (${lastLine(r)}). The key is in your login Keychain: run this again to back it up.`);
+    if (r.code !== 0 && plain(r).includes("private-key-file already exists:")) {
+      d.out(`  there is already a file at ${f}; generate_keys won't overwrite it. Pick another path.`);
+      continue;
+    }
+    if (r.code !== 0) throw new Stop(keysProblem(r, "backing up the Sparkle key"));
     d.out(`  backed up. Move ${f} offline now (a USB drive in a drawer), and delete any other copy: with it, anyone can ship an update to every Mac.`);
     return;
   }
@@ -178,25 +212,35 @@ async function openPinPR(d: Deps, key: string): Promise<void> {
 // 3. The Developer ID identities for the team, with private keys, and when they expire. Read-only.
 export async function identities(d: Deps): Promise<void> {
   d.out(`checking your login Keychain for the Developer ID identities of team ${TEAM} ...`);
+  // man security: find-identity -v lists only valid identities (certificate + private key; expired ones left out),
+  // under the X.509 basic policy when no -p is given. Each line is `  N) <SHA-1, 40 hex> "<certificate name>"`.
+  // Developer ID names are "Developer ID Application: NAME (TEAMID)" and "Developer ID Installer: NAME (TEAMID)"
+  // (developer.apple.com, Developer ID).
   const r = await d.tool(SECURITY, ["find-identity", "-v"]);
   if (r.code !== 0) throw new Stop(`security couldn't list your identities (${lastLine(r)}). Run this again; if it still fails, report it.`);
-  const names = [...new Set([...r.stdout.matchAll(/"([^"]+)"/g)].map((m) => m[1]!))];
+  const ids = [...r.stdout.matchAll(/^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(.+)"\s*$/gm)].map((m) => ({ sha1: m[1]!.toUpperCase(), name: m[2]! }));
   const missing: string[] = [];
   for (const kind of ["Developer ID Application", "Developer ID Installer"]) {
-    const found = names.filter((n) => n.startsWith(`${kind}:`) && n.endsWith(`(${TEAM})`));
+    const found = ids.filter((i) => i.name.startsWith(`${kind}: `) && i.name.endsWith(` (${TEAM})`));
     if (found.length === 0) {
       missing.push(kind);
       d.out(`  missing: ${kind} for team ${TEAM}`);
       continue;
     }
-    for (const n of found) {
-      const c = await d.tool(SECURITY, ["find-certificate", "-c", n, "-p"]);
+    for (const { sha1, name: n } of found) {
+      // man security: find-certificate -a finds every match (-c matches on name), -p prints each as PEM. The one
+      // for this identity is the one whose SHA-1 fingerprint is find-identity's hash; its expiry is read with
+      // node:crypto's X.509 parser, not from text.
+      const c = await d.tool(SECURITY, ["find-certificate", "-a", "-c", n, "-p"]);
       let until: Date | undefined;
-      try {
-        until = c.code === 0 ? new Date(new X509Certificate(c.stdout).validTo) : undefined;
-      } catch {}
+      for (const pem of c.code === 0 ? (c.stdout.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? []) : []) {
+        try {
+          const x = new X509Certificate(pem);
+          if (x.fingerprint.replace(/:/g, "").toUpperCase() === sha1) until = new Date(x.validTo);
+        } catch {}
+      }
       if (!until) {
-        d.out(`  ${n}: found (its expiry couldn't be read)`);
+        d.out(`  ${n}: found (its expiry couldn't be read; check it in Keychain Access)`);
         continue;
       }
       const days = Math.floor((until.getTime() - d.now.getTime()) / 86_400_000);
@@ -206,7 +250,7 @@ export async function identities(d: Deps): Promise<void> {
   }
   if (missing.length)
     throw new Stop(
-      `your login Keychain has no ${missing.join(" or ")} identity for team ${TEAM}. In Xcode, Settings, Accounts, Manage Certificates, add it (+). Then run this again.`,
+      `your login Keychain has no ${missing.join(" or ")} identity for team ${TEAM} (or it has expired, or its private key isn't on this Mac). In Xcode, Settings, Accounts, Manage Certificates, add it (+). Then run this again.`,
     );
   d.out("  for the release run: in Keychain Access, My Certificates, select both identities, File, Export Items, as one .p12 with a password. setup-github.sh asks for it next.");
 }

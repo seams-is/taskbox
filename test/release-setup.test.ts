@@ -1,5 +1,6 @@
 // release/setup.ts with fakes for gh, security, xcode-select and Sparkle's generate_keys: never the real Keychain.
 import { describe, expect, test } from "bun:test";
+import { X509Certificate } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Deps, setup } from "../release/setup.ts";
@@ -12,8 +13,11 @@ const OTHER = Buffer.alloc(32, 9).toString("base64");
 const plist = (k: string) => `<dict>\n  <key>SUPublicEDKey</key><string>${k}</string>\n</dict>`;
 // A self-signed certificate's PEM, valid until 2036; the "soon" case moves the clock instead.
 const PEM = readFileSync(join(import.meta.dir, "fixtures", "setup-cert.pem"), "utf8");
+// An older certificate of the same name, as after a renewal: find-certificate -a lists it too, and it isn't used.
+const OLD_PEM = readFileSync(join(import.meta.dir, "fixtures", "setup-cert-old.pem"), "utf8");
+const SHA1 = new X509Certificate(PEM).fingerprint.replace(/:/g, "");
 
-function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?: string[]; gh?: (a: string[]) => { code: number; stdout?: string; stderr?: string }; now?: Date; files?: string[]; denied?: boolean } = {}) {
+function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?: string[]; gh?: (a: string[]) => { code: number; stdout?: string; stderr?: string }; now?: Date; files?: string[]; fail?: Record<string, string> } = {}) {
   let keychain = o.keychain;
   const calls: string[][] = [];
   const lines: string[] = [];
@@ -30,14 +34,15 @@ function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?:
     tool: async (p, a) => {
       calls.push([p, ...a]);
       if (p === "/usr/bin/xcode-select") return { code: 0, stdout: "/Library/Developer/CommandLineTools\n", stderr: "" };
-      if (a[0] === "find-identity") return { code: 0, stdout: ids.map((n, i) => `  ${i + 1}) ABCDEF "${n}"`).join("\n") + `\n     ${ids.length} valid identities found\n`, stderr: "" };
-      if (a[0] === "find-certificate") return { code: 0, stdout: PEM, stderr: "" };
+      if (a[0] === "find-identity") return { code: 0, stdout: ids.map((n, i) => `  ${i + 1}) ${SHA1} "${n}"`).join("\n") + `\n     ${ids.length} valid identities found\n`, stderr: "" };
+      if (a[0] === "find-certificate") return { code: 0, stdout: OLD_PEM + PEM, stderr: "" };
       return { code: 9, stdout: "", stderr: "unexpected" };
     },
     generateKeys: async (a) => {
       calls.push(["generate_keys", ...a]);
-      if (a[0] === "-p" && o.denied) return { code: 1, stdout: "", stderr: "ERROR! User canceled the operation. (-128)" };
-      if (a[0] === "-p") return keychain ? { code: 0, stdout: `${keychain}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "ERROR! There's no existing key" };
+      const mode = a[0] ?? "new";
+      if (o.fail?.[mode] !== undefined) return { code: 1, stdout: o.fail[mode]!, stderr: "" };
+      if (a[0] === "-p") return keychain ? { code: 0, stdout: `${keychain}\n`, stderr: "" } : { code: 1, stdout: "ERROR: No existing signing key found!\n", stderr: "" };
       if (a[0] === "-f") keychain = OTHER;
       if (a.length === 0) keychain = KEY;
       if (a[0] === "-x") files.add(a[1]!);
@@ -56,11 +61,44 @@ function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?:
 }
 
 describe("release/setup.ts", () => {
-  test("a cancelled Keychain prompt stops, and never offers to make a new key", async () => {
-    const w = world({ denied: true, answers: ["n"] });
-    expect(await setup(w.d)).toBe(1);
-    expect(w.out()).toContain("cancelled or denied, run this again and allow it");
-    expect(w.calls).not.toContainEqual(["generate_keys"]);
+  // generate_keys's own failure output, verbatim from Sparkle 2.10.1's generate_keys/main.swift: each one is
+  // mapped to what happened and what to do, and none of them is taken for "no key" (no new key is ever offered).
+  const E = "ERROR: ";
+  const cases: [string, string, Record<string, string>, string[], string][] = [
+    ["a cancelled Keychain prompt", "-p", { "-p": `\u001b[1;91mERROR:\u001b[0m User canceled the authorization request.\n\nTo retry, run this tool again.\n` }, [], "click Allow when macOS asks"],
+    ["Keychain access denied", "-p", { "-p": `${E}Access denied. Can't check existing keys in the keychain.\n\nGo to Keychain Access.app, lock the login keychain, then unlock it again.\n` }, [], "lock the login keychain, unlock it again"],
+    ["the Keychain blocked (SSH)", "-p", { "-p": `${E}The operating system has blocked access to the Keychain.\n\nYou may be trying to run this command from a script over SSH, which is not supported.\n` }, [], "not over SSH"],
+    ["a corrupt key item", "-p", { "-p": `${E}Item found, but is corrupt or has been overwritten!\n\nPlease delete the existing item from the keychain and try again.\n` }, [], "Sparkle key in your login Keychain is damaged"],
+    ["a stored key of the wrong length", "-p", { "-p": `${E}Stored private key must be 32 or 96 bytes (for the older format) decoded. Instead it is 12 bytes decoded.\n` }, [], "is damaged"],
+    ["an unknown Keychain error", "-p", { "-p": `Unable to access an existing item in the Keychain due to an unknown error: -67671.\n\nYou can look up this error at <https://osstatus.com/search/results?search=-67671>\n` }, [], "returned error -67671"],
+    ["a duplicate on create", "new", { new: `Generating a new signing key. This may take a moment, depending on your machine.\n${E}You already have a conflicting key in your Keychain which was not found during lookup.\n` }, ["n"], "couldn't be read"],
+    ["denied on create", "new", { new: `${E}System denied access to the Keychain. Unable to save the new key.\nGo to Keychain Access.app, lock the login keychain, then unlock it again.\n` }, ["n"], "lock the login keychain"],
+    ["no random seed", "new", { new: `${E}Unable to initialize random seed. Try restarting your computer.\n` }, ["n"], "Restart the Mac"],
+    ["an unknown error on save", "new", { new: `${E}The key could not be saved to the Keychain due to an unknown error: -34018.\n\nYou can look up this error at <https://osstatus.com/search/results?search=-34018>\n` }, ["n"], "returned error -34018"],
+    ["a backup file that isn't one", "-f", { "-f": `${E}Failed to decode base64 encoded key data from: hello\n` }, ["r", "/b/key"], "isn't a Sparkle key backup"],
+    ["an unreadable backup file", "-f", { "-f": `${E}Failed to read private-key-file: The file couldn't be opened.\n` }, ["r", "/b/key"], "isn't a Sparkle key backup"],
+    ["a backup key of the wrong length", "-f", { "-f": `${E}Imported key must be 32 or 96 bytes (for the older format) decoded. Instead it is 5 bytes decoded.\n` }, ["r", "/b/key"], "isn't a Sparkle key backup"],
+    ["a duplicate on restore", "-f", { "-f": `Importing signing key..\n\n${E}You already have a conflicting key in your Keychain which was not found during lookup.\n` }, ["r", "/b/key"], "couldn't be read"],
+    ["a backup that can't be written", "-x", { "-x": `${E}Failed to write exported file: You don't have permission.\n` }, ["n", "/Volumes/USB/key"], "Check the drive is plugged in"],
+    ["output this doesn't know", "-p", { "-p": `${E}Something new\n` }, [], "report it"],
+  ];
+  for (const [name, mode, fail, answers, says] of cases)
+    test(`generate_keys: ${name} (${mode}) stops with what to do`, async () => {
+      const w = world({ fail, answers, files: ["/b/key"], plist: plist("SPARKLE_PUBLIC_KEY") });
+      expect(await setup(w.d)).toBe(1);
+      expect(w.out()).toContain(says);
+      if (mode === "-p") expect(w.calls).not.toContainEqual(["generate_keys"]);
+      expect(w.github()).toBe(0);
+    });
+
+  test("generate_keys -x onto a file that appeared meanwhile: asks for another path", async () => {
+    let once = true;
+    const w = world({ plist: plist("SPARKLE_PUBLIC_KEY"), answers: ["n", "/Volumes/USB/a", "/Volumes/USB/b", "no", "no"] });
+    const gk = w.d.generateKeys;
+    w.d.generateKeys = async (a) => (a[0] === "-x" && once ? ((once = false), { code: 1, stdout: `ERROR: private-key-file already exists: ${a[1]}\n`, stderr: "" }) : gk(a));
+    expect(await setup(w.d)).toBe(0);
+    expect(w.out()).toContain("Pick another path");
+    expect(w.calls).toContainEqual(["generate_keys", "-x", "/Volumes/USB/b"]);
   });
 
   test("an interrupted run, re-run: the made key is found, unpinned, and backed up if not already", async () => {
@@ -76,6 +114,7 @@ describe("release/setup.ts", () => {
     expect(w.out()).toContain("app/Info.plist pins it");
     expect(w.out()).toContain(`Developer ID Installer: Owner (${TEAM}): expires`);
     expect(w.github()).toBe(1);
+    expect(w.out()).not.toContain("WARNING"); // the renewed certificate, not the old one next to it
     expect(w.calls.filter((c) => c[0] === "generate_keys")).toEqual([["generate_keys", "-p"]]);
   });
 
