@@ -2,7 +2,7 @@
 // clone in temp folders). Never the real GitHub, the real repo, a Keychain or a key: the feed is signed with a test key.
 import { describe, expect, test } from "bun:test";
 import { sign } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appcast } from "../release/appcast.ts";
 import type { Run } from "../release/publish.ts";
