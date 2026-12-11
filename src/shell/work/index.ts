@@ -26,11 +26,12 @@ export interface WorkConfig {
   noSecrets(): boolean;
   hub?: RunnerHub; // GitHub, when this box offers GitHub jobs
   onLine?(id: string, line: string): void;
+  buckets?: WorkDeps["buckets"]; // this Mac's buckets, for jobs that mount one
 }
 
 export function workExecutors(c: WorkConfig): { vm: VmExecutor; host: HostExecutor; guard: Guard } {
   const tart = new Tart(c.procs, c.tart);
   const guard = new Guard({ procs: c.procs, tart, uid: c.uid });
-  const d: WorkDeps = { procs: c.procs, guard, tart, state: c.state, noSecrets: c.noSecrets, ...(c.onLine ? { onLine: c.onLine } : {}), cores: availableParallelism(), freeBytes: () => freeBytes(c.tart.tartHome ?? c.tart.home) };
+  const d: WorkDeps = { procs: c.procs, guard, tart, state: c.state, noSecrets: c.noSecrets, ...(c.onLine ? { onLine: c.onLine } : {}), ...(c.buckets ? { buckets: c.buckets } : {}), cores: availableParallelism(), freeBytes: () => freeBytes(c.tart.tartHome ?? c.tart.home) };
   return { vm: new VmExecutor(d, c.hub), host: new HostExecutor(d), guard };
 }

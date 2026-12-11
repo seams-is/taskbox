@@ -75,6 +75,10 @@ if (argv[0] === "agent" && argv[1] === "run") {
       pack: (dir) => pack(realRun, resolve("."), dir),
       upload: (req, file) => send(paths.socket, req, file).catch(notRunning),
       unpack: (archive, dir, force) => unpackInto(realRun, archive, dir, force),
+      spawn: async (argv, env) => {
+        const p = Bun.spawn(argv, { env: { ...env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: homedir() }, stdio: ["inherit", "inherit", "inherit"] });
+        return await p.exited;
+      },
       start,
     },
     () => realClock.now(),

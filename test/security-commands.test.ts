@@ -79,6 +79,8 @@ const FACTS: { [T in Fact["type"]]: Extract<Fact, { type: T }> } = {
   "peer-told": { type: "peer-told", peer: "mac-a", id: "job-a1", text: "done" },
   "handover-due": { type: "handover-due", peer: "mac-a", lost: true },
   "handover-taken": { type: "handover-taken", peer: "mac-a" },
+  "storage-closed": { type: "storage-closed" },
+  "bucket-gone": { type: "bucket-gone", name: "art" },
 };
 
 // The box's whole state, stored and observed, for "nothing changed".
@@ -103,7 +105,7 @@ describe("a paired Mac sends only commands", () => {
   test("a command done only at the box itself is refused from a paired Mac, and says where to do it", async () => {
     const { b, c } = await three();
     const here = (Object.keys(SENDERS) as Command["type"][]).filter((t) => SENDERS[t] === "here");
-    expect(here.sort()).toEqual(["approve", "cancel-pairing", "cancel-setup", "confirm-code", "connect-github", "deny", "forget", "pair", "quit", "remove", "set-offers", "set-up-again", "set-whole-mac"]);
+    expect(here.sort()).toEqual(["approve", "cancel-pairing", "cancel-setup", "confirm-code", "connect-github", "deny", "forget", "pair", "quit", "remove", "set-offers", "set-up-again", "set-whole-mac", "storage-cancel", "storage-close", "storage-delete"]);
     for (const type of here) {
       const before = state(b);
       const r = await c.agent.remote("the-box", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);

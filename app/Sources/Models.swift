@@ -60,7 +60,30 @@ struct ViewData: Decodable {
   let needsYou: [NeedsYou]
   let alarms: [Alarm]
   let banner: String?
-  enum CodingKeys: String, CodingKey { case me = "self", offered, peers, needsYou, alarms, banner }
+  let storage: [StorageRow]? // each Mac's storage this one can use, this Mac's first (none before 4.0.0-rc.7)
+  enum CodingKeys: String, CodingKey { case me = "self", offered, peers, needsYou, alarms, banner, storage }
+}
+
+// A Mac's storage and its buckets, as taskbox storage shows them (StorageStatus in src/engine/types.ts).
+struct StorageRow: Decodable, Identifiable {
+  let mac: String
+  let state: String // on, winding-down, closing, off-kept
+  let until: Double? // winding down: when it closes; kept: when the data goes
+  let up: Bool?
+  let why: String?
+  let buckets: [BucketRow]
+  var id: String { mac }
+}
+
+struct BucketRow: Decodable, Identifiable {
+  let name: String
+  let owner: String
+  let level: String
+  let readers: [String]?
+  let live: Double?
+  let history: Double?
+  let historyDays: Int
+  var id: String { name }
 }
 
 struct ItemRow: Decodable, Identifiable {
@@ -150,7 +173,13 @@ struct Asking: Decodable {
   let event: Event
   let wholeMac: Account? // asked with set-offers: the whole-Mac account, on the same yes
   // set-offers names the settings; set-whole-mac the account whole-Mac work would run in.
-  struct Event: Decodable { let type: String; let offers: [String: Bool]?; let caps: [String: Int]?; let account: Account? }
+  let on: String? // a bucket's change: the Mac it goes to, which the yes names (this Mac when nil)
+  struct Event: Decodable {
+    let type: String; let offers: [String: Bool]?; let caps: [String: Int]?; let account: Account?
+    // Storage and buckets: storage-close's how, bucket-remove's name, bucket-set's settings.
+    let now: Bool?; let keep: Bool?; let name: String?; let bucket: Bucket?
+  }
+  struct Bucket: Decodable { let name: String; let id: String; let historyDays: Int; let expireDays: Int? }
   struct Account: Decodable { let name: String }
 }
 

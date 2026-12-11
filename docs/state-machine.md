@@ -273,6 +273,51 @@ stateDiagram-v2
 | P8 | hand-over | paired | paired |
 | P9 | handover-due, handover-taken | paired | paired |
 
+## Storage
+
+```mermaid
+stateDiagram-v2
+  state "off-kept" as off_kept
+  state "winding-down" as winding_down
+  closing --> off: ST6
+  closing --> off_kept: ST6
+  off --> on: ST1
+  off_kept --> off: ST7, ST8
+  off_kept --> on: ST1
+  on --> closing: ST3
+  on --> winding_down: ST2, ST3
+  winding_down --> closing: ST3, ST5
+  winding_down --> on: ST4
+```
+
+| Row | On | From | To |
+| --- | --- | --- | --- |
+| ST1 | cascade | off, off-kept | on |
+| ST2 | cascade | on | winding-down |
+| ST3 | storage-close | on, winding-down | closing or winding-down |
+| ST4 | storage-cancel, cascade | winding-down | on |
+| ST5 | tick | winding-down | closing |
+| ST6 | storage-closed | closing | off-kept or off |
+| ST7 | tick | off-kept | off |
+| ST8 | storage-delete | off-kept | off |
+
+## Buckets
+
+```mermaid
+stateDiagram-v2
+  [*] --> live: BK1
+  live --> removing: BK3
+  removing --> [*]: BK4
+```
+
+| Row | On | From | To |
+| --- | --- | --- | --- |
+| BK1 | bucket-create | none | live |
+| BK2 | bucket-set | live | (same) |
+| BK3 | bucket-remove | live | removing |
+| BK4 | bucket-gone | removing | none |
+| BK5 | agent-started | removing | (same) |
+
 ## The Mac's settings and facts
 
 | Row | On | From | To |
@@ -346,3 +391,6 @@ stateDiagram-v2
 - 22: Whole-Mac work is never in taskbox's own account
 - 23: GitHub is connected only when a person here asks
 - 24: A paired Mac's approval key moves only by its own signed handover
+- 25: Buckets are made only while storage is on
+- 26: Storage closes only on its date or a person's yes
+- 27: Data leaves disk only by its own flow

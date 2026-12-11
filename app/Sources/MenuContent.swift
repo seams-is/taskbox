@@ -29,6 +29,10 @@ struct MenuContent: View {
       if let note {
         Text(note).font(.caption).foregroundStyle(noteIsSteps ? Color.primary : Color.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
       }
+      if let s = feed.snapshot, let rows = s.view.storage, !rows.isEmpty {
+        Divider()
+        StorageSection(me: s.name, rows: rows)
+      }
       if let s = feed.snapshot, s.install == "installed", let offers = s.offers {
         Divider()
         SettingsSection(offers: offers, caps: s.caps)
@@ -205,6 +209,7 @@ struct SettingsSection: View {
     ("noSecrets", Copy.settingNoSecrets, Copy.appSettingsNoSecretsHelp),
     ask,
     ("private", Copy.settingPrivate, Copy.appSettingsPrivateHelp),
+    ("storage", Copy.settingStorage, Copy.appSettingsStorageHelp),
   ]
   // The same words as the CLI's (cli.ask-help) and setup's.
   static let ask = (key: "ask", title: Copy.settingAsk, help: Copy.cliAskHelp)
@@ -275,6 +280,66 @@ struct SettingsSection: View {
       let r = await Person.setOffers(next)
       asked[key] = nil
       if !r.ok { refused[key] = r.why ?? Copy.appRefusedNoReason }
+    }
+  }
+}
+
+// Storage (docs/storage.md), as taskbox storage shows it: each Mac's buckets, and for this Mac's own a wind-down's
+// date, with Keep open, Close now (Touch ID) and, once closed, Delete kept data (Touch ID).
+struct StorageSection: View {
+  let me: String
+  let rows: [StorageRow]
+  @State private var refused: String?
+
+  private static func size(_ n: Double?) -> String {
+    guard let n else { return "-" }
+    return ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .decimal)
+  }
+  private static func date(_ at: Double?) -> String {
+    guard let at else { return "" }
+    return String(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: at / 1000)).prefix(10))
+  }
+
+  var body: some View {
+    DisclosureGroup(Copy.settingStorage) {
+      ForEach(rows) { r in
+        VStack(alignment: .leading, spacing: 2) {
+          Text(r.state == "winding-down" ? Copy.cliStorageWindingDown(mac: r.mac, date: Self.date(r.until))
+               : r.state == "off-kept" ? Copy.cliStorageKept(mac: r.mac, date: Self.date(r.until))
+               : Copy.cliStorageState(mac: r.mac, state: r.state)).font(.subheadline)
+          if r.up == false, let why = r.why { Text(why).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+          ForEach(r.buckets) { b in
+            HStack {
+              Text(b.name)
+              Text(b.owner).foregroundStyle(.secondary)
+              Spacer()
+              Text("\(Self.size(b.live)) \(Copy.cliBucketHistory(size: Self.size(b.history), days: String(b.historyDays)))").font(.caption).foregroundStyle(.secondary)
+            }.font(.caption)
+          }
+          if r.mac == me {
+            HStack {
+              if r.state == "winding-down" { Button(Copy.appStorageKeepOpen) { act(["type": "storage-cancel"]) } }
+              if r.state == "on" || r.state == "winding-down" { Button(Copy.appStorageCloseNow) { act(["type": "storage-close", "now": true, "keep": true], person: ("storage-close", Person.storageCloseId(me, now: true, keep: true), Copy.appPersonStorageClose(mac: me))) } }
+              if r.state == "off-kept" { Button(Copy.appStorageDelete) { act(["type": "storage-delete"], person: ("storage-delete", me, Copy.appPersonStorageDelete(mac: me))) } }
+            }.controlSize(.small)
+          }
+        }
+      }
+      if let refused { Text(refused).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+    }
+  }
+
+  // A storage command here, with the person's yes (Touch ID or the password) when it needs one.
+  private func act(_ event: [String: Any], person: (action: String, id: String, reason: String)? = nil) {
+    refused = nil
+    Task { @MainActor in
+      let r: Reply
+      if let person {
+        r = await Person.ask(["op": "command", "event": event], me: me, on: me, action: person.action, id: person.id, reason: person.reason)
+      } else {
+        r = await Agent.send(event)
+      }
+      if !r.ok { refused = r.why ?? Copy.appRefusedNoReason }
     }
   }
 }

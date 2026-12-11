@@ -28,10 +28,11 @@ export const offeredKinds = (o: Offers): WorkKind[] => [...(o.vm || o.github ? (
 // What a change of this Mac's settings lowers, each as a setting and which way: an offer turned on, No secrets, Ask
 // first or Private turned off, a cap raised. Only a person at this Mac may lower one (B.offers); raising safety
 // (turning an offer off, lowering a cap) needs no one, so a Mac can always be made safer, by anything here.
-export type Lowered = { what: OfferType | "noSecrets" | "ask" | "private"; to: "on" | "off" } | { what: "cap"; kind: WorkKind; to: number };
+export type Lowered = { what: OfferType | "storage" | "noSecrets" | "ask" | "private"; to: "on" | "off" } | { what: "cap"; kind: WorkKind; to: number };
 export function lowered(s: Settings, offers: Offers, caps?: Record<WorkKind, number>): Lowered[] {
   const out: Lowered[] = [];
   for (const t of OFFER_TYPES) if (offers[t] && !s.offers[t]) out.push({ what: t, to: "on" });
+  if (offers.storage && !s.offers.storage) out.push({ what: "storage", to: "on" });
   for (const k of ["noSecrets", "ask", "private"] as const) if (s.offers[k] && !offers[k]) out.push({ what: k, to: "off" });
   if (caps) for (const kind of WORK_KINDS) if (caps[kind] > s.caps[kind]) out.push({ what: "cap", kind, to: caps[kind] });
   return out;
@@ -46,6 +47,8 @@ const settingName = (l: Lowered): string => {
       return say("setting.host");
     case "github":
       return say("setting.github");
+    case "storage":
+      return say("setting.storage");
     case "noSecrets":
       return say("setting.no-secrets");
     case "ask":

@@ -10,6 +10,7 @@ import { CLI } from "./cli.ts";
 import { ENGINE } from "./engine.ts";
 import { ROOT } from "./root.ts";
 import { SHELL } from "./shell.ts";
+import { STORAGE } from "./storage.ts";
 
 export type Kind = "label" | "progress" | "fix" | "bug";
 export interface Entry {
@@ -24,6 +25,7 @@ export const COPY = {
   ...ENGINE, // the engine's words (engine.ts)
   ...SHELL, // the shell's words (shell.ts)
   ...ROOT, // the words of the scripts that run as root (root.ts)
+  ...STORAGE, // storage's words (storage.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },
@@ -91,7 +93,7 @@ export const COPY = {
   "setting.raise": { kind: "label", text: "raising {what} to {n}" },
   "setting.needs-person": { kind: "fix", text: "{changes} needs a person at {mac}: do it in Taskbox's menu there, with Touch ID or the Mac's password." },
   // The command line asks Taskbox for the person's yes to a change that lowers a safety setting.
-  "person.ask-only-offers": { kind: "bug", text: "only a change of what this Mac offers, or of its whole-Mac account, is asked of its person this way. This is {BUG}." },
+  "person.ask-only-offers": { kind: "bug", text: "only a change of what this Mac offers, of its whole-Mac account, or closing its storage, is asked of its person this way. This is {BUG}." },
   "person.ask-replaced": { kind: "fix", text: "another change was asked for after this one, so this one wasn't made: run it again if you still want it" },
   "person.no-answer": { kind: "fix", text: "nobody answered in Taskbox on {mac} within 2 minutes, so nothing changed: run it again and confirm in Taskbox, or change it in Taskbox's menu on {mac}" },
   "person.ask-gone": { kind: "fix", text: "that change isn't waiting any more (it was answered, replaced or timed out): run it again" },

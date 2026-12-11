@@ -87,7 +87,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
   const confirm = async (peer: string, code: string) =>
     ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
-  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, err, restarts, cli, confirm, stop };
+  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, err, restarts, cli, confirm, stop, app };
 }
 
 // Fake time moves a second at a time while real HTTP runs between the two.

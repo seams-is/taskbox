@@ -20,6 +20,8 @@ import { plain } from "./plain.ts";
 import { type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines } from "./diagnose.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
+import { BUCKET_COMMANDS } from "./cli-buckets.ts";
+import { withPerson } from "./cli-person.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -41,6 +43,8 @@ export interface Io {
   upload?(req: Record<string, unknown>, file: string): Promise<Record<string, unknown>>;
   // Outputs (an archive of out/) into a folder here; or why not.
   unpack?(archive: string, dir: string, force?: boolean): Promise<string | undefined>;
+  // A program run here with this terminal as its own, and only the variables given: rclone, for buckets.
+  spawn?(argv: string[], env: Record<string, string>): Promise<number>;
 }
 
 
@@ -54,7 +58,7 @@ type Flags = Record<string, string | true>;
 type Send = (event: Record<string, unknown>, on?: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 // What a command takes. A flag with an arg takes a value (--since 1h); required ones show before the arguments.
-interface Flag {
+export interface Flag {
   name: string;
   arg?: string;
   required?: true;
@@ -62,7 +66,7 @@ interface Flag {
 }
 
 // The state a handler works with: what was typed, and the questions every command asks of the background process.
-interface Ctx {
+export interface Ctx {
   io: Io;
   now: () => number;
   rest: string[]; // the words after the command's name
@@ -78,7 +82,7 @@ interface Ctx {
   send: Send;
 }
 
-interface Command {
+export interface Command {
   name: string; // "status", or two words for a sub-command: "job list"
   args?: string; // the words it takes, as help shows them: "[MAC]"
   max?: number; // how many words it takes after its name; more are refused. Unset: the handler says
@@ -131,7 +135,7 @@ function helpRows(c: { usage: string; help: string }): string[] {
   const pad = " ".repeat(HELP_COL);
   if (c.usage.length + 2 < HELP_COL) return [`  ${c.usage.padEnd(HELP_COL - 3)} ${words[0]}`, ...words.slice(1).map((l) => pad + l)];
   // A usage too long for a line goes on to the next, set in.
-  return [...wrap(c.usage, 96).map((l, i) => (i ? `      ${l}` : `  ${l}`)), ...words.map((l) => pad + l)];
+  return [...wrap(c.usage, 94).map((l, i) => (i ? `      ${l}` : `  ${l}`)), ...words.map((l) => pad + l)];
 }
 
 function usageText(): string {
@@ -166,7 +170,7 @@ export function parse(argv: string[]): Args {
 }
 
 // The words a LIST takes, in the order taskbox offer says them back.
-const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", ask: "ask", private: "private" } as const;
+const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", ask: "ask", private: "private", storage: "storage" } as const;
 export function offersOf(list: string): Offers | string {
   const o: Offers = { vm: false, host: false, github: false, noSecrets: false, ask: false };
   if (list === "none") return o;
@@ -502,11 +506,6 @@ async function setup(c: Ctx): Promise<number> {
 
 // A change only this Mac's person may make (it lowers a safety setting): Taskbox asks them for Touch ID or the
 // Mac's password, and the CLI waits for their answer. Any process can run the CLI, so it never stands for them.
-async function withPerson(c: Ctx, r: Record<string, unknown>, event: Record<string, unknown>, mac: string, also: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  if (r.ok || r.code !== "needs-person") return r;
-  c.io.out(say("person.asking", { mac }));
-  return c.io.call({ op: "ask-person", event, ...also });
-}
 
 async function offer(c: Ctx): Promise<number> {
   const { v, on, ws } = await c.macOf(c.rest);
@@ -657,7 +656,7 @@ export const COMMANDS: Command[] = [
     flags: [
       { name: "kind", arg: "linux|macos|host", required: true },
       { name: "on", arg: "MAC" }, { name: "memory", arg: "GB" }, { name: "out", arg: "DIR" }, { name: "force" }, { name: "source", arg: "DIR" },
-      { name: "image", arg: "IMAGE" }, { name: "no-secrets" }, { name: "detach" }, { name: "id", arg: "ID" }, { name: "private" },
+      { name: "image", arg: "IMAGE" }, { name: "no-secrets" }, { name: "detach" }, { name: "id", arg: "ID" }, { name: "private" }, { name: "bucket", arg: "NAME,…" },
       { name: "whole-mac", hidden: true }, { name: "workspace", hidden: true },
     ],
     more: [{ usage: "taskbox run --whole-mac --on MAC", // not copy: the command's syntax
@@ -697,6 +696,8 @@ export const COMMANDS: Command[] = [
   { name: "close", args: "ID", max: 1, group: 3, help: () => say("cli.help.close"), run: closeOrExtend },
   // not copy: the command's syntax
   { name: "extend", args: "ID TIME", max: 2, group: 3, help: () => say("cli.help.extend"), run: closeOrExtend },
+  // Buckets and this Mac's storage (cli-buckets.ts).
+  ...BUCKET_COMMANDS,
 
   {
     name: "pair", args: "[MAC]", max: 1, group: 4, help: () => say("cli.help.pair"),
@@ -942,6 +943,17 @@ async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promis
   const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(8).toString("hex")}`;
   const on = typeof flags.on === "string" ? flags.on : undefined;
   const where = on ?? say("cli.this-mac");
+  // Buckets on the Mac it runs on, mounted read-only in its VM: each with its key, sent as a secret.
+  const mounts: Record<string, string> = {};
+  if (typeof flags.bucket === "string") {
+    if (kind === "host") return fail(say("order.mount-vm"));
+    if (flags["no-secrets"]) return fail(say("cli.run.bucket-no-secrets"));
+    for (const name of flags.bucket.split(",").map((x) => x.trim()).filter(Boolean)) {
+      const k = await io.call({ op: "bucket", do: "key", name, ...(on ? { on } : {}) });
+      if (!k.ok || typeof k.key !== "string") return fail(whyOf(k));
+      mounts[name] = k.key;
+    }
+  }
 
   let source: { size: number; sha256: string; commit?: string } | undefined;
   if (typeof flags.source === "string" || !workspace) {
@@ -960,7 +972,7 @@ async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promis
     }
   }
   const item: ItemSpec = { id, kind, memoryGB, shape: workspace ? "workspace" : "job", ...(whole ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}), ...(priv ? { private: true } : {}) };
-  const payload = { command, ...(image ? { image } : {}), ...(source ? { source } : {}), ...(workspace ? {} : { outputs: [OUT_DIR] }) };
+  const payload = { command, ...(image ? { image } : {}), ...(source ? { source } : {}), ...(workspace ? {} : { outputs: [OUT_DIR] }), ...(Object.keys(mounts).length ? { mounts } : {}) };
   const r = await send({ type: "submit", item }, on, { payload });
   if (!r.ok) return fail(whyOf(r));
   const state = ((r.status as StatusAnswer | undefined)?.items ?? []).find((i) => i.id === id)?.state;

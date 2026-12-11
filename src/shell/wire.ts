@@ -9,12 +9,13 @@ import { type DeviceKey, verify } from "./keys.ts";
 
 export const PEER_PORT = 47_821;
 export const BODY_MAX = 256 * 1024;
-const NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
+export const MAC_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
+const NAME = MAC_NAME;
 const ID = /^[0-9a-f]{32}$/;
 // upload: a job's code streams beside it (net.ts /v1/upload); outputs: its outputs come back beside the reply.
 // about, vm-list, vm-stop, update, restart: diagnostics and updates; outputs-got: a private job's outputs arrived, so they
 // go; items: its older jobs, a page at a time (agent.ts OPS). A Mac older than them refuses them as unknown.
-const KINDS = ["status", "command", "announce", "tell", "pair-ask", "pair-reveal", "reply", "read-log", "upload", "outputs", "about", "vm-list", "vm-stop", "update", "restart", "outputs-got", "items"] as const;
+const KINDS = ["status", "command", "announce", "tell", "pair-ask", "pair-reveal", "reply", "read-log", "upload", "outputs", "about", "vm-list", "vm-stop", "update", "restart", "outputs-got", "items", "bucket-creds", "bucket-key"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export interface Message {
