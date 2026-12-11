@@ -3,13 +3,14 @@
 // with the new item unsigned. No Sparkle key is in CI; it is only in the owner's login Keychain. This checks the
 // draft's app and pkg with Apple's own tools, shows the tag's commit and every PR merged since the last release,
 // and once the owner types the version, signs the zip and the whole feed with Sparkle's sign_update (at its pin in
-// versions.json), checks both against the key the app pins (app/Info.plist SUPublicEDKey), uploads the feed and
-// publishes the draft. A Mac takes only a feed signed by that key (SURequireSignedFeed), so a GitHub token alone
-// can't ship an update.
+// versions.json), checks both against the key the app pins (app/Info.plist SUPublicEDKey), uploads the feed,
+// publishes the draft and puts the feed up on the release channel (channel.ts). A Mac takes only a feed signed by
+// that key (SURequireSignedFeed), so a GitHub token alone can't ship an update.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundleVersion, feedProblem, feedSignedBy, fill, parseSignature, pinnedKey, signedBy } from "./appcast.ts";
+import { bundleVersion, feedProblem, feedSignedBy, fill, parseSignature, pinnedKey, REPO, signedBy } from "./appcast.ts";
+import { byHand, CHANNEL, channelKeyProblem, putFeed } from "./channel.ts";
 import { RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
 
 export type Run = { code: number; stdout: string; stderr: string };
@@ -17,6 +18,7 @@ export interface Deps {
   gh(args: string[]): Promise<Run>;
   tool(path: string, args: string[]): Promise<Run>; // Apple's own tools, by full path
   signUpdate(args: string[]): Promise<Run>; // Sparkle's sign_update at its pin: the key from the login Keychain
+  bun(args: string[]): Promise<Run>; // bun itself, running the release channel's feed.ts
   edKey: string | undefined; // app/Info.plist SUPublicEDKey in this clone
   work: string;
   out(line: string): void;
@@ -64,6 +66,9 @@ export async function check(d: Deps, version: string): Promise<Draft> {
   }
   const key = d.edKey;
   if (!key) throw new Stop("app/Info.plist in this clone pins no Sparkle key (SUPublicEDKey). Pull main, then run this again.");
+  d.out(`reading the key ${CHANNEL} pins for taskbox`);
+  const channel = await channelKeyProblem(d, key);
+  if (channel) throw new Stop(`${channel}. Nothing was signed or published.`);
   const tag = `v${version}`;
   const zipName = `Taskbox-${tag}.zip`;
   const pkgName = `Taskbox-${tag}.pkg`;
@@ -167,7 +172,11 @@ export async function publish(d: Deps, version: string): Promise<number> {
     await sign(d, draft);
     d.out(`publishing ${draft.tag}`);
     await ghOut(d, ["release", "edit", draft.tag, ...publishFlags(version)], "the draft couldn't be published");
-    d.out(`published ${draft.tag}: GitHub Pages now serves its feed, and Macs take it at their next check, within the hour`);
+    // Only now: the feed's zip is public once the release is.
+    d.out(`putting its feed up on ${CHANNEL}`);
+    const put = await putFeed(d, draft.feed);
+    if ("problem" in put) throw new Stop(`${draft.tag} is published and GitHub Pages serves its feed, but ${CHANNEL} didn't take it: ${put.problem}. Put it up by hand: ${byHand(draft.tag, REPO)}`);
+    d.out(`published ${draft.tag}: GitHub Pages serves its feed now, and releases.seams.is once ${put.url} merges (its CI checks the signature, then deploys). Macs take it at their next check, within the hour`);
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
@@ -226,6 +235,7 @@ if (import.meta.main) {
         gh: (a) => spawn(["gh", ...a]),
         tool: (p, a) => spawn([p, ...a]),
         signUpdate: async (a) => spawn([(tool ??= await signUpdatePath(root, (l) => console.log(l))), ...a]),
+        bun: (a) => spawn([process.execPath, ...a]),
         edKey: pinnedKey(readFileSync(join(root, "app", "Info.plist"), "utf8")),
         work,
         out: (l) => console.log(l),

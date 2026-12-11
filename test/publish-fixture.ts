@@ -1,5 +1,5 @@
 // A fake world for release/publish.ts (and the rc.6 bridge, which runs it): a fake GitHub holding the release run's
-// draft, fake Apple tools, and a fake sign_update that signs with a test key made here (as sign_update does, the
+// draft and the release channel's keys.json, the channel's feed.ts faked, fake Apple tools, and a fake sign_update that signs with a test key made here (as sign_update does, the
 // feed's signature appended as Sparkle's own block). No Keychain, no real key and no real tool is touched.
 import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -26,6 +26,8 @@ export interface World {
   typed?: string;
   feed?: string; // the draft's appcast.xml, when not the one the release run writes
   extraAssets?: string[];
+  channelKey?: "none" | "other"; // what seams-is/releases' keys.json pins for taskbox, when not the pinned key
+  channelDown?: boolean; // the channel can't be cloned
 }
 
 const ok = (stdout = ""): Run => ({ code: 0, stdout, stderr: "" });
@@ -44,6 +46,7 @@ export function publishWorld(o: World = {}) {
   };
   const calls: string[][] = [];
   const said: string[] = [];
+  const channel: string[] = []; // the feeds the channel's feed.ts was given, as they were then
   const uploaded: Record<string, string> = {};
   const head = "c".repeat(40);
   const prs = [
@@ -74,6 +77,11 @@ export function publishWorld(o: World = {}) {
     if (a[0] === "api" && a.includes("--paginate")) return ok(`${compare}\n`);
     if (a[0] === "api" && a[1]!.includes("/compare/")) return ok(`${"b".repeat(40)}\n`);
     if (a[0] === "pr" && a[1] === "list") return ok(JSON.stringify(prs));
+    if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/keys.json") {
+      const keys = { taskbox: o.channelKey === "none" ? "" : o.channelKey === "other" ? testKey().pub : pinned.pub };
+      return ok(`${Buffer.from(JSON.stringify(keys)).toString("base64")}\n`);
+    }
+    if (a[0] === "repo" && a[1] === "clone" && a[2] === "seams-is/releases") return o.channelDown ? no("Could not resolve to a Repository") : (mkdirSync(a[3]!, { recursive: true }), ok());
     return no(`the fake gh doesn't know ${a.join(" ")}`);
   };
 
@@ -111,6 +119,16 @@ export function publishWorld(o: World = {}) {
     return ok(`sparkle:edSignature="${sign(null, bytes, signer.privateKey).toString("base64")}" length="${statSync(file).size}"\n`);
   };
 
-  const d: Deps = { gh, tool, signUpdate, edKey: pinned.pub, work: tmp("taskbox-publish-test-"), out: (l) => said.push(l), ask: async () => o.typed ?? version };
-  return { d, calls, said, uploaded, version, tag, pinned, head };
+  // The channel's feed.ts: checks the signature as it does, and opens a PR.
+  const bun = async (a: string[]): Promise<Run> => {
+    calls.push(["bun", ...a]);
+    if (!a[0]!.endsWith("/releases/feed.ts") || a[1] !== "publish" || a[2] !== "taskbox") return no(`the fake bun doesn't know ${a.join(" ")}`);
+    const bytes = readFileSync(a[3]!);
+    if (!feedSignedBy(bytes, pinned.pub)) return no(`${a[3]} isn't signed by taskbox's key in keys.json`);
+    channel.push(bytes.toString("utf8"));
+    return ok("https://github.com/seams-is/releases/pull/7\n");
+  };
+
+  const d: Deps = { gh, tool, signUpdate, bun, edKey: pinned.pub, work: tmp("taskbox-publish-test-"), out: (l) => said.push(l), ask: async () => o.typed ?? version };
+  return { d, calls, said, uploaded, channel, version, tag, pinned, head };
 }

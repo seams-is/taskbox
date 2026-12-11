@@ -1,10 +1,11 @@
 // One source of truth per fact, read from the tree itself: every pinned download and image in versions.json and
-// nowhere else, the repo named once (app/Info.plist SUFeedURL), docs that name only commands that exist, and every
+// nowhere else, the repo named once (release/appcast.ts REPO), docs that name only commands that exist, and every
 // script failing loudly and cleaning up.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FEED, REPO } from "../release/appcast.ts";
+import { CHANNEL, NAMESPACE, PAGES_FEED } from "../release/channel.ts";
 import { repin } from "../scripts/pin-images.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -50,11 +51,14 @@ describe("pins", () => {
 });
 
 describe("the repo is named once", () => {
-  test("app/Info.plist's feed names it, and every other mention is that repo", () => {
-    expect(FEED).toBe(`https://${REPO.split("/")[0]}.github.io/${REPO.split("/")[1]}/appcast.xml`);
+  test("release/appcast.ts names it, setup-github.sh the same, and every other mention is it, the release channel, or Pages' old feed", () => {
+    expect(read("release/setup-github.sh")).toContain(`\nREPO=${REPO}\n`);
+    expect(FEED).toBe(`https://releases.seams.is/${NAMESPACE}/appcast.xml`);
+    expect(PAGES_FEED).toBe(`https://${REPO.split("/")[0]}.github.io/${REPO.split("/")[1]}/appcast.xml`);
     const owner = REPO.split("/")[0]!;
+    const ok = [REPO, CHANNEL, PAGES_FEED.replace("https://", "")];
     const stray: string[] = [];
-    for (const f of code) for (const m of read(f).matchAll(new RegExp(`${owner}[^\\s"'\`<)]*`, "g"))) if (!m[0].startsWith(REPO) && !m[0].startsWith(`${owner}.github.io/${REPO.split("/")[1]}/`)) stray.push(`${f}: ${m[0]}`);
+    for (const f of code) for (const m of read(f).matchAll(new RegExp(`${owner}[^\\s"'\`<)]*`, "g"))) if (!ok.some((p) => m[0].startsWith(p))) stray.push(`${f}: ${m[0]}`);
     expect(stray).toEqual([]);
   });
 });

@@ -15,10 +15,8 @@
 # GitHub Pages is published by pages.yml (the appcast), from v* tags; main takes changes only by PR, with CI
 # passing, and is never force-pushed or deleted.
 set -euo pipefail
-# The repo, from the feed every Mac reads (app/Info.plist SUFeedURL: https://OWNER.github.io/REPO/appcast.xml).
-FEED=$(/usr/bin/plutil -extract SUFeedURL raw -o - "$(dirname "$0")/../app/Info.plist")
-REPO=$(printf '%s' "$FEED" | /usr/bin/sed -n -E 's#^https://([A-Za-z0-9-]+)\.github\.io/([A-Za-z0-9._-]+)/appcast\.xml$#\1/\2#p')
-[ -n "$REPO" ] || { echo "app/Info.plist's SUFeedURL ($FEED) isn't https://OWNER.github.io/REPO/appcast.xml, which this reads the repo from." >&2; exit 1; }
+# The repo: release/appcast.ts REPO (test/sources.test.ts keeps them the same).
+REPO=seams-is/taskbox
 # What the release run needs, and the checks main takes changes only with: the one list of each.
 SECRETS="DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER DEVELOPER_ID_PROFILE"
 REQUIRED_CHECKS="app compiled test typecheck"
@@ -162,7 +160,8 @@ tag_only() {
 }
 tag_only release
 echo "set the release environment: v* tags only, no approval step"
-# GitHub Pages, published by pages.yml when a release is published: the appcast at $FEED.
+# GitHub Pages, published by pages.yml when a release is published: the appcast for Macs on a release from before
+# the release channel (release/channel.ts PAGES_FEED).
 step "setting GitHub Pages: published by a workflow"
 if err=$(gh api "repos/$REPO/pages" 2>&1 > /dev/null); then
   echo "GitHub Pages is on already"

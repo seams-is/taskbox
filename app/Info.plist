@@ -11,12 +11,12 @@
   <key>CFBundleVersion</key><string>VERSION</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
-  <!-- Sparkle (Updates.swift): the feed GitHub Pages serves, and the EdDSA public key whose private half is only in
-       the owner's login Keychain (release/publish.ts); never in CI. The feed must be signed by that key, and with an
-       interval of 0 an unsigned feed is never taken, however long it has failed. Checked hourly, downloaded and
-       installed with no prompt; the archive's signature is checked before it is unpacked. A dev build has no
-       SUFeedURL (app/build.sh), so it never updates itself. -->
-  <key>SUFeedURL</key><string>https://seams-is.github.io/taskbox/appcast.xml</string>
+  <!-- Sparkle (Updates.swift): the feed releases.seams.is serves (release/channel.ts), and the EdDSA public key
+       whose private half is only in the owner's login Keychain (release/publish.ts); never in CI. The feed must be
+       signed by that key, and with an interval of 0 an unsigned feed is never taken, however long it has failed.
+       Checked hourly, downloaded and installed with no prompt; the archive's signature is checked before it is
+       unpacked. A dev build has no SUFeedURL (app/build.sh), so it never updates itself. -->
+  <key>SUFeedURL</key><string>https://releases.seams.is/taskbox/appcast.xml</string>
   <key>SUPublicEDKey</key><string>SPARKLE_PUBLIC_KEY</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><true/>

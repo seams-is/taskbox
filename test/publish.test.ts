@@ -1,16 +1,18 @@
 // Publishing a release from the owner's Mac (release/publish.ts), against a fake GitHub, fake Apple tools and a fake
 // sign_update with a test key: it checks the draft first, signs only once the version is typed, signs nothing a Mac
-// wouldn't take, and publishes only a feed signed by the key the app pins.
+// wouldn't take, publishes only a feed signed by the key the app pins, and puts that feed up on the release channel.
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { feedSignedBy, itemsOf } from "../release/appcast.ts";
 import { publish } from "../release/publish.ts";
 import { publishWorld, type World } from "./publish-fixture.ts";
 
 const published = (calls: string[][]) => calls.some((c) => c[1] === "release" && c[2] === "edit");
 const signed = (calls: string[][]) => calls.some((c) => c[0] === "sign_update");
+const edit = (calls: string[][]) => calls.findIndex((c) => c[1] === "release" && c[2] === "edit");
 
 describe("publish", () => {
-  test("checks the draft, shows its changes, signs the zip and the feed, uploads the feed and publishes a candidate as a pre-release", async () => {
+  test("checks the draft, shows its changes, signs the zip and the feed, uploads the feed, publishes a candidate as a pre-release, then puts the feed up on the channel", async () => {
     const w = publishWorld();
     expect(await publish(w.d, w.version)).toBe(0);
     const tools = w.calls.filter((c) => c[0]!.startsWith("/usr/")).map((c) => `${c[0]} ${c[1]}`);
@@ -25,14 +27,20 @@ describe("publish", () => {
     expect(feed).not.toContain('sparkle:edSignature=""');
     expect([...itemsOf(feed).keys()]).toEqual(["4.0.0.7"]);
     expect(w.calls.some((c) => c[0] === "sign_update" && c[1] === "--verify")).toBe(true);
-    expect(w.calls.at(-1)).toEqual(["gh", "release", "edit", w.tag, "--draft=false", "--prerelease=true"]);
+    expect(w.calls[edit(w.calls)]).toEqual(["gh", "release", "edit", w.tag, "--draft=false", "--prerelease=true"]);
+    // The channel gets the very feed uploaded, from a fresh clone, only once the release (and so its zip) is public.
+    expect(w.channel).toEqual([feed]);
+    const clone = w.calls.findIndex((c) => c[1] === "repo" && c[2] === "clone");
+    expect(clone).toBeGreaterThan(edit(w.calls));
+    expect(w.calls.at(-1)).toEqual(["bun", join(w.calls[clone]![4]!, "feed.ts"), "publish", "taskbox", join(w.d.work, "draft", "appcast.xml")]);
     expect(w.said.at(-1)).toContain(`published ${w.tag}`);
+    expect(w.said.at(-1)).toContain("releases.seams.is once https://github.com/seams-is/releases/pull/7 merges");
   });
 
   test("a release is published as a release, not a pre-release", async () => {
     const w = publishWorld({ version: "4.0.0" });
     expect(await publish(w.d, "4.0.0")).toBe(0);
-    expect(w.calls.at(-1)).toEqual(["gh", "release", "edit", "v4.0.0", "--draft=false", "--prerelease=false"]);
+    expect(w.calls[edit(w.calls)]).toEqual(["gh", "release", "edit", "v4.0.0", "--draft=false", "--prerelease=false"]);
   });
 
   test("signs and publishes nothing for a draft that fails a check, or when the version isn't typed", async () => {
@@ -80,6 +88,24 @@ describe("publish", () => {
       expect(Object.keys(w.uploaded)).toEqual([]);
       expect(published(w.calls)).toBe(false);
     }
+  });
+
+  test("a channel that doesn't pin the app's key stops it before anything is downloaded or signed", async () => {
+    for (const [channelKey, why] of [["none", "pins no key for taskbox"], ["other", "pins another key for taskbox"]] as const) {
+      const w = publishWorld({ channelKey });
+      expect(await publish(w.d, w.version)).toBe(1);
+      expect(w.said.at(-1)).toContain(why);
+      expect(w.calls.map((c) => c.slice(1, 3))).toEqual([["api", "repos/seams-is/releases/contents/keys.json"]]);
+    }
+  });
+
+  test("a channel that can't take the feed leaves the release published, and says how to put it up by hand", async () => {
+    const w = publishWorld({ channelDown: true });
+    expect(await publish(w.d, w.version)).toBe(1);
+    expect(published(w.calls)).toBe(true);
+    expect(w.said.at(-1)).toContain("is published and GitHub Pages serves its feed, but seams-is/releases didn't take it");
+    expect(w.said.at(-1)).toContain(`gh release download ${w.tag} --repo seams-is/taskbox --pattern appcast.xml`);
+    expect(w.said.at(-1)).toContain("bun feed.ts publish taskbox");
   });
 
   test("a clone whose app/Info.plist pins no key stops before anything is downloaded", async () => {

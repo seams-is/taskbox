@@ -1,20 +1,15 @@
-// The Sparkle feed (appcast.xml) the release run publishes to GitHub Pages: the new release's item added to the
-// items already published, newest first, the last KEEP kept. A candidate's item is on Sparkle's beta channel,
+// The Sparkle feed (appcast.xml) the release run writes and release/publish.ts signs: the new release's item added
+// to the items already published, newest first, the last KEEP kept. A candidate's item is on Sparkle's beta channel,
 // which only a candidate allows (app/Sources/Updates.swift); a release's is on the default channel.
 // bun release/appcast.ts VERSION ZIP "SIGN_UPDATE_OUTPUT" [PUBLISHED_APPCAST] > appcast.xml
 import { createPublicKey, verify } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
-// The feed every Mac reads (app/Info.plist SUFeedURL) is the one place the repo is named: GitHub Pages serves it at
-// https://OWNER.github.io/NAME/appcast.xml, and the releases it offers are OWNER/NAME's.
-export function repoOf(feed: string): string {
-  const m = /^https:\/\/([A-Za-z0-9-]+)\.github\.io\/([A-Za-z0-9._-]+)\/appcast\.xml$/.exec(feed);
-  if (!m) throw new Error(`app/Info.plist's SUFeedURL (${feed || "none"}) isn't https://OWNER.github.io/REPO/appcast.xml, which the release tools read the repo from`);
-  return `${m[1]}/${m[2]}`;
-}
+// The repo whose releases the feed offers: named here once.
+export const REPO = "seams-is/taskbox";
+// The feed every Mac reads (app/Info.plist SUFeedURL): releases.seams.is, served from seams-is/releases (channel.ts).
 export const FEED = /<key>SUFeedURL<\/key>\s*<string>([^<]*)<\/string>/.exec(readFileSync(join(import.meta.dir, "..", "app", "Info.plist"), "utf8"))?.[1] ?? "";
-export const REPO = repoOf(FEED);
 export const KEEP = 10;
 const VERSION = /^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(?:-rc\.([1-9][0-9]{0,3}))?$/;
 
