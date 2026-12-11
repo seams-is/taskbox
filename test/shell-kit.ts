@@ -9,7 +9,7 @@ import { Agent, type AgentDeps, type Host, type Transport } from "../src/shell/a
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
 import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
-import { offersId, PERSON_NS, type Proof, proofText } from "../src/shell/person.ts";
+import { BOTH, bothId, offersId, PERSON_NS, type ProofAction, type Proof, proofText } from "../src/shell/person.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import type { Envelope, Message } from "../src/shell/wire.ts";
 import type { Reply } from "../src/shell/peer.ts";
@@ -258,9 +258,14 @@ export const OFFERS = { vm: true, host: true, github: false, noSecrets: false, a
 
 // The person's yes at a's Mac to these settings, as the app signs it after Touch ID (none: a Mac with no person key).
 export function offersYes(a: Agent, offers: Offers, caps?: Record<WorkKind, number>): Proof | undefined {
+  return personYes(a, "set-offers", offersId(offers, caps));
+}
+
+// The person's yes at a's Mac to one action on it, as the app signs it after Touch ID (none: no person key).
+export function personYes(a: Agent, action: ProofAction, id: string): Proof | undefined {
   const k = a.d.person && persons.get(a.d.person);
   if (!k) return undefined;
-  const p = { mac: a.model.self.name, on: a.model.self.name, action: "set-offers" as const, id: offersId(offers, caps), at: a.now };
+  const p = { mac: a.model.self.name, on: a.model.self.name, action, id, at: a.now };
   return { ...p, sig: k.signNow(proofText(p)) };
 }
 
@@ -270,10 +275,14 @@ export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () 
   let stopped = false;
   const answered = new Set<string>();
   void request(socket, { op: "watch" }, (v) => {
-    const k = v.asking as { id: string; event: { offers: Offers; caps?: Record<WorkKind, number> } } | undefined;
+    const k = v.asking as { id: string; event: { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string } }; wholeMac?: { name: string } } | undefined;
     if (k && !answered.has(k.id)) {
       answered.add(k.id);
-      void proof(person, { mac, on: mac, action: "set-offers", id: offersId(k.event.offers, k.event.caps), at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
+      const yes: { action: ProofAction; id: string } =
+        k.event.type === "set-whole-mac" ? { action: "set-whole-mac", id: k.event.account!.name }
+        : k.wholeMac ? { action: BOTH, id: bothId(k.event.offers, k.wholeMac.name, k.event.caps) }
+        : { action: "set-offers", id: offersId(k.event.offers, k.event.caps) };
+      void proof(person, { mac, on: mac, ...yes, at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
     }
     return !stopped;
   }).catch(() => undefined);
@@ -291,7 +300,7 @@ export function installed(a: Agent, offers = OFFERS): void {
   ok(a.fact({ type: "pkg-installed", version: "4.0.0", macos: 26 }));
   ok(a.local({ type: "set-offers", offers }, offersYes(a, offers)));
   ok(a.fact({ type: "account-read", account: ACCOUNT }));
-  if (offers.host) ok(a.local({ type: "set-whole-mac", account: WHOLE_MAC }));
+  if (offers.host) ok(a.local({ type: "set-whole-mac", account: WHOLE_MAC }, personYes(a, "set-whole-mac", WHOLE_MAC.name)));
   for (const s of ["offers", "account", "whole-mac", "checks", "tailscale", "agent", "pair"] as const) ok(a.fact({ type: "setup-step", step: s, state: s === "whole-mac" && !offers.host ? "skipped" : "done" }));
   for (const need of ["tools", "github"] as const) ok(a.fact({ type: "requirement", need, state: "done" }));
 }
