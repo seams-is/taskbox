@@ -16,6 +16,7 @@ import { bundleVersion, FEED, feedSignedBy, itemsOf, pinnedKey, REPO } from "./a
 import { byHand, CHANNEL, channelKeyProblem, putFeed } from "./channel.ts";
 import { type Run, spawn, Stop, tempWork } from "./publish.ts";
 import { ghOut, versionAt } from "./tag.ts";
+import { guardClone } from "./clone.ts";
 
 export interface Deps {
   gh(args: string[]): Promise<Run>;
@@ -207,6 +208,7 @@ if (import.meta.main) {
     console.log("usage: bun release/rollback.ts VERSION [--dry-run]   (pull a bad release, put the feed back, and open the roll-forward PR)");
     process.exit(2);
   }
+  await guardClone(dryRun);
   const root = join(import.meta.dir, "..");
   const plist = join(root, "app", "Info.plist");
   const work = tempWork("taskbox-rollback-");

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { bundleVersion, feedProblem, feedSignedBy, fill, parseSignature, pinnedKey, REPO, signedBy } from "./appcast.ts";
 import { byHand, CHANNEL, channelKeyProblem, putFeed } from "./channel.ts";
 import { RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
+import { guardClone } from "./clone.ts";
 
 export type Run = { code: number; stdout: string; stderr: string };
 export interface Deps {
@@ -226,6 +227,7 @@ if (import.meta.main) {
     console.log("usage: bun release/publish.ts VERSION   (check the release run's draft, sign it with your Sparkle key, and publish it)");
     process.exit(2);
   }
+  await guardClone(false);
   const root = join(import.meta.dir, "..");
   const work = tempWork("taskbox-publish-");
   let tool: string | undefined;

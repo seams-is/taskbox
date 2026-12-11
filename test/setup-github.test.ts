@@ -58,7 +58,9 @@ function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: {
   const bin = join(root, "bin");
   for (const d of [bin, join(fake, "secrets"), join(fake, "bodies")]) mkdirSync(d, { recursive: true });
   writeFileSync(join(bin, "gh"), FAKE_GH);
-  chmodSync(join(bin, "gh"), 0o755);
+  // The fake bun stands in for release/clone.ts: it logs its arguments and passes unless CLONE_NOT_READY.
+  writeFileSync(join(bin, "bun"), `#!/bin/bash\necho "bun $*" >> "$FAKE/calls.log"\n[ -z "\${CLONE_NOT_READY:-}" ] || { echo "  FAILED this clone is on branch x, not main (fake)"; exit 1; }\n`);
+  for (const t of ["gh", "bun"]) chmodSync(join(bin, t), 0o755);
   const f = { p12: join(root, "id.p12"), p8: join(root, "AuthKey_X.p8"), prof: join(root, "app.provisionprofile") };
   const contents: Record<string, string | null> = { p12: P12_BYTES, p8: P8_TEXT, prof: PROFILE_BYTES, ...o.files };
   for (const k of ["p12", "p8", "prof"] as const) if (contents[k] !== null) writeFileSync(f[k], contents[k]!);
@@ -66,7 +68,7 @@ function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: {
   const r = spawnSync("/bin/bash", [SCRIPT, ...(o.args ?? [])], {
     input: answers.join("\n") + "\n",
     encoding: "utf8",
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FAKE: fake, ...o.env },
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FAKE: fake, TASKBOX_CLONE_CHECKED: "1", ...o.env },
     timeout: 30_000,
   });
   const secrets = Object.fromEntries(readdirSync(join(fake, "secrets")).map((n) => [n, readFileSync(join(fake, "secrets", n), "utf8")]));
@@ -122,6 +124,19 @@ describe("release/setup-github.sh", () => {
     expect(one.r.status).toBe(0);
     expect(one.out).not.toContain("keeping them");
     expect(Object.keys(one.secrets).length).toBe(6);
+  });
+
+  test("run alone, it checks the clone first (release/clone.ts), and stops before anything if that fails", () => {
+    const ok = run({ env: { TASKBOX_CLONE_CHECKED: "" } });
+    expect(ok.r.status).toBe(0);
+    expect(ok.calls.split("\n")[0]).toMatch(/^bun \S+\/release\/clone\.ts$/);
+    expect(run({ args: ["--check"], env: { TASKBOX_CLONE_CHECKED: "" } }).calls.split("\n")[0]).toMatch(/^bun \S+\/release\/clone\.ts --check$/);
+    const stopped = run({ env: { TASKBOX_CLONE_CHECKED: "", CLONE_NOT_READY: "1" } });
+    expect(stopped.r.status).toBe(1);
+    expect(stopped.out).toContain("not main (fake)");
+    expect(stopped.out).not.toContain("STOPPED");
+    expect(stopped.calls).not.toContain("gh ");
+    expect(stopped.secrets).toEqual({});
   });
 
   test("gh not logged in says so and what to do, before asking for anything", () => {

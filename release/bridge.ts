@@ -14,6 +14,7 @@ import { REVOKES } from "../src/release/revokes.ts";
 import { pinnedKey, REPO } from "./appcast.ts";
 import { byHand, CHANNEL, putFeed } from "./channel.ts";
 import { check, type Deps as PublishDeps, publishFlags, type Run, sign, signUpdatePath, Stop, tempWork } from "./publish.ts";
+import { guardClone } from "./clone.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
 export type { Run };
@@ -92,6 +93,7 @@ if (import.meta.main) {
     console.log("usage: bun release/bridge.ts VERSION   (v4.0.0-rc.6 only: sign its statement for Macs on rc.5 and its Sparkle feed, and publish it)");
     process.exit(2);
   }
+  await guardClone(false);
   const spawn = async (cmd: string[], env?: Record<string, string>): Promise<Run> => {
     const p = Bun.spawn(cmd, { stdin: "inherit", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
     const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);

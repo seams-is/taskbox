@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pinnedKey, REPO } from "./appcast.ts";
 import { type Run, spawn, sparkleTool, Stop } from "./publish.ts";
+import { guardClone } from "./clone.ts";
 import { TEAM } from "../src/shell/update/app.ts";
 
 export { REPO };
@@ -347,11 +348,12 @@ if (import.meta.main) {
     console.log("usage: bun release/setup.ts [--check]   (set up this Mac to release taskbox; --check only checks, and changes nothing)");
     process.exit(2);
   }
+  await guardClone(args[0] === "--check");
   process.exitCode = await (args[0] === "--check" ? check : setup)({
     gh: async (a) => (Bun.which("gh") ? spawn(["gh", ...a]) : { code: 127, stdout: "", stderr: "gh: not found" }),
     tool: (p, a) => spawn([p, ...a]),
     generateKeys: async (a) => inherit([(gk ??= await sparkleTool(root, "generate_keys", (l) => console.log(l))), ...a]),
-    setupGithub: (a = []) => Bun.spawn(["/bin/bash", join(root, "release", "setup-github.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"] }).exited,
+    setupGithub: (a = []) => Bun.spawn(["/bin/bash", join(root, "release", "setup-github.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, TASKBOX_CLONE_CHECKED: "1" } }).exited,
     root,
     bunVersion: Bun.version,
     bunPin: versions.bun.version,
