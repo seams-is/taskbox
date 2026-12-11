@@ -2,9 +2,12 @@
 // blocking, so under bun test --concurrent the file's other tests keep their time while swiftc works.
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeSwift } from "../scripts/copy.ts";
 
 export const SWIFTC = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
 export const SOURCES = join(import.meta.dir, "..", "app", "Sources");
+// Copy.swift isn't committed: it is made from src/copy before any test compiles the app's sources.
+writeSwift();
 export const source = (name: string) => join(SOURCES, name);
 // Every app source but the app's entry point and its updater: what a harness with its own @main builds with.
 export const appSources = () => readdirSync(SOURCES).filter((f) => f.endsWith(".swift") && f !== "App.swift" && f !== "Updates.swift").map(source);

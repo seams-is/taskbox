@@ -55,6 +55,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/La
 # Sparkle without its XPC services: taskbox isn't sandboxed, and they are only for sandboxed apps.
 /usr/bin/ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
+# Copy.swift, the copy table's words for the app, isn't committed: it is made from src/copy here (scripts/copy.ts).
+(cd "$repo" && "$bun" scripts/copy.ts --swift >/dev/null)
 /usr/bin/xcrun swiftc -O -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 \
   -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   -o "$app/Contents/MacOS/Taskbox" "$here"/Sources/*.swift

@@ -6,11 +6,11 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { source as src } from "./swift-kit.ts";
 
 const swiftc = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
 const dir = mkdtempSync(join(tmpdir(), "person-key-swift-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const src = (f: string) => join(import.meta.dir, "..", "app", "Sources", f);
 
 function build(name: string, files: string[], main: string): string {
   // Top-level code only runs from a file named main.swift.
