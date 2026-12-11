@@ -179,18 +179,21 @@ export async function publish(d: Deps, version: string): Promise<number> {
 
 // What the owner's Terminal runs: gh, Apple's tools, and Sparkle's sign_update fetched at its pin (sha256 checked)
 // into the same cache app/build.sh keeps.
-const spawn = async (cmd: string[]): Promise<Run> => {
+export const spawn = async (cmd: string[]): Promise<Run> => {
   const p = Bun.spawn(cmd, { stdin: "inherit", stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, stdout, stderr };
 };
 
-export async function signUpdatePath(root: string, out: (l: string) => void, run: (cmd: string[]) => Promise<Run> = spawn): Promise<string> {
+// A tool from Sparkle's bin (sign_update or generate_keys), fetched at its pin in versions.json (sha256 checked)
+// into the cache app/build.sh keeps. A cache from an older fetch that lacks the tool is fetched again.
+export const SPARKLE_TOOLS = ["sign_update", "generate_keys"] as const;
+export async function sparkleTool(root: string, name: (typeof SPARKLE_TOOLS)[number], out: (l: string) => void, run: (cmd: string[]) => Promise<Run> = spawn): Promise<string> {
   const pin = (JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { sparkle: { version: string; url: string; sha256: string } }).sparkle;
   const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), "Library", "Caches"), "taskbox-build", `sparkle-${pin.sha256}`);
-  const tool = join(dir, "bin", "sign_update");
+  const tool = join(dir, "bin", name);
   if (existsSync(tool) && existsSync(join(dir, "Sparkle.framework"))) return tool;
-  out(`downloading Sparkle ${pin.version} (its sign_update) from ${pin.url}`);
+  out(`downloading Sparkle ${pin.version} (its ${name}) from ${pin.url}`);
   const part = `${dir}.part`;
   rmSync(part, { recursive: true, force: true });
   mkdirSync(part, { recursive: true });
@@ -199,15 +202,16 @@ export async function signUpdatePath(root: string, out: (l: string) => void, run
   if (c.code !== 0) throw new Stop(`Sparkle couldn't be downloaded: ${lastLine(c)}. Check the network, then run this again.`);
   if (createHash("sha256").update(readFileSync(tar)).digest("hex") !== pin.sha256) {
     rmSync(part, { recursive: true, force: true });
-    throw new Stop("the Sparkle download doesn't match its pin in versions.json. Nothing was signed.");
+    throw new Stop("the Sparkle download doesn't match its sha256 pin in versions.json, so it wasn't used. Check versions.json is as on main (git pull), then run this again; if it still differs, report it.");
   }
-  const x = await run(["/usr/bin/tar", "-xf", tar, "-C", part, "Sparkle.framework", "bin/sign_update", "LICENSE"]);
+  const x = await run(["/usr/bin/tar", "-xf", tar, "-C", part, "Sparkle.framework", ...SPARKLE_TOOLS.map((t) => `bin/${t}`), "LICENSE"]);
   if (x.code !== 0) throw new Stop(`Sparkle couldn't be unpacked: ${lastLine(x)}`);
   rmSync(tar);
   rmSync(dir, { recursive: true, force: true });
   renameSync(part, dir);
   return tool;
 }
+export const signUpdatePath = (root: string, out: (l: string) => void, run?: (cmd: string[]) => Promise<Run>) => sparkleTool(root, "sign_update", out, run);
 
 if (import.meta.main) {
   const version = process.argv[2];
