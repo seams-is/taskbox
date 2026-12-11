@@ -1,5 +1,6 @@
 // Every user-facing line taskbox says, as plain text with {slots}, one entry per id. say() is how TS prints one;
-// scripts/copy.ts writes the entries marked `app` into app/Sources/Copy.swift, so the app says the same words.
+// scripts/copy.ts writes the entries marked `app` into app/Sources/Copy.swift, so the app says the same words, and
+// root's (root.ts) into the scripts that run as root.
 // Kinds: label (a name or title), progress (what is happening), fix (what happened and the exact thing to do),
 // bug (what happened, and {BUG}: where to report it). {BUG} is filled in by say(); every other slot by the caller.
 // Words here only: whether something was refused is carried by a code (engine.ts CODES), never by matching text.
@@ -7,6 +8,7 @@ import { BUG } from "../engine/report.ts";
 import { APP } from "./app.ts";
 import { CLI } from "./cli.ts";
 import { ENGINE } from "./engine.ts";
+import { ROOT } from "./root.ts";
 import { SHELL } from "./shell.ts";
 
 export type Kind = "label" | "progress" | "fix" | "bug";
@@ -21,6 +23,7 @@ export const COPY = {
   ...APP, // the app's own words (app.ts)
   ...ENGINE, // the engine's words (engine.ts)
   ...SHELL, // the shell's words (shell.ts)
+  ...ROOT, // the words of the scripts that run as root (root.ts)
   // Between Macs: a message or request one Mac can't take from another.
   "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },
@@ -140,7 +143,6 @@ export const COPY = {
   "remove.data-step": { kind: "progress", text: "deleting taskbox's VMs and images: {n} of {of} ({size})" },
   "remove.data-unread": { kind: "fix", text: "Tart's list couldn't be read, so nothing in ~/.tart was deleted: taskbox's VMs there are named tb-…; delete the ones you don't need in Finder" },
   "remove.data-tart-failed": { kind: "label", text: "Tart didn't delete it" },
-  "remove.data-shared": { kind: "label", text: "an image of {repo} you pulled by its tag may be this one" },
   "remove.github-app": { kind: "fix", text: "Your GitHub App {slug} on GitHub: delete it at {url} if no other Mac uses it", app: true },
   // The app's setup: the whole-Mac account form.
   "app.whole-mac-ask": { kind: "label", text: "Whole-Mac work (Blender, Unreal, any app) runs in a separate account on this Mac, never yours. Choose it, or add a user for it.", app: true },

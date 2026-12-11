@@ -33,7 +33,9 @@ enum Agent {
     let size = socklen_t(MemoryLayout<sockaddr_un>.size)
     let r = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, size) } }
     guard r == 0 else {
-      let why = String(cString: strerror(errno))
+      // Nothing at the socket, or nothing listening on it: the background process isn't running (it may be
+      // restarting), which the person can act on; macOS's own words for it ("No such file or directory") aren't.
+      let why = errno == ENOENT || errno == ECONNREFUSED ? Copy.appFeedNotRunning : String(cString: strerror(errno))
       close(fd)
       throw Failure(why: why)
     }
@@ -82,7 +84,9 @@ enum Agent {
           return false
         }
       } catch let e as Failure {
-        return Reply(why: Copy.appAgentNotAnswering(why: e.why, path: logPath))
+        var r = Reply(why: Copy.appAgentNotAnswering(why: e.why, path: logPath))
+        r.unreachable = true
+        return r
       } catch {
         return Reply(why: error.localizedDescription)
       }

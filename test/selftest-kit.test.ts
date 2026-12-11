@@ -1,5 +1,5 @@
 // The VM self-test's kit (release/selftest-kit.ts) and its scripts. The kit's release must pass the same
-// checks a box makes at install: the signature against the signers file the release carries, the tarball's
+// checks a Mac makes at install: the signature against the signers file the release carries, the tarball's
 // hash and the tree. The scripts are checked for syntax and for the parts that run without a VM.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -72,20 +72,20 @@ describe("the kit", () => {
 });
 
 describe("the scripts", () => {
-  for (const f of ["selftest.sh", "selftest-box.sh", "selftest-guest.sh", "selftest-net.sh", "selftest-net-guest.sh"]) {
+  for (const f of ["selftest.sh", "selftest-mac.sh", "selftest-guest.sh", "selftest-net.sh", "selftest-net-guest.sh"]) {
     test(`${f} parses`, () => {
       expect(spawnSync("/bin/sh", ["-n", join(REPO, "release", f)]).status).toBe(0);
     });
   }
 
-  test("the box's lease: a self-test VM's start time comes from its name, and an old one is past its lease", () => {
-    const r = sh("selftest-box.sh", "--lease-test", "taskbox-selftest-1000-77-fresh", "20000");
+  test("the Mac's lease: a self-test VM's start time comes from its name, and an old one is past its lease", () => {
+    const r = sh("selftest-mac.sh", "--lease-test", "taskbox-selftest-1000-77-fresh", "20000");
     expect(r.stdout.trim()).toBe("past");
-    expect(sh("selftest-box.sh", "--lease-test", "taskbox-selftest-1000-77-fresh", "2000").stdout.trim()).toBe("held");
-    expect(sh("selftest-box.sh", "--lease-test", "some-job-vm", "2000").stdout.trim()).toBe("not ours");
+    expect(sh("selftest-mac.sh", "--lease-test", "taskbox-selftest-1000-77-fresh", "2000").stdout.trim()).toBe("held");
+    expect(sh("selftest-mac.sh", "--lease-test", "some-job-vm", "2000").stdout.trim()).toBe("not ours");
   });
 
-  test("the entry point refuses anything but a release version, before it reads settings or reaches the box", () => {
+  test("the entry point refuses anything but a release version, before it reads settings or reaches the Mac", () => {
     const r = sh("selftest.sh", "not-a-version");
     expect(r.status).toBe(2);
     expect(r.stdout + r.stderr).toContain("release/selftest.sh VERSION");
@@ -132,10 +132,10 @@ test("the first app release upgrades from a stand-in one major below it, which t
   expect(standIn("5.2.0")).toBe("4.999.0");
 });
 
-// selftest-box.sh against a fake Tart and taskbox: the slot, the VMs and the cleanup, with no box.
-describe("the box's side", () => {
-  function box(o: { state?: string; guest?: "passed" | "failed"; limit?: number }) {
-    const root = tmp("taskbox-box-");
+// selftest-mac.sh against a fake Tart and taskbox: the slot, the VMs and the cleanup, with no Mac.
+describe("the Mac's side", () => {
+  function Mac(o: { state?: string; guest?: "passed" | "failed"; limit?: number }) {
+    const root = tmp("taskbox-Mac-");
     const bin = join(root, "bin");
     const kit = join(root, "kit");
     const calls = join(root, "calls");
@@ -144,7 +144,7 @@ describe("the box's side", () => {
     for (const f of ["versions", "selftest-guest.sh"]) writeFileSync(join(kit, f), "x\n");
     mkdirSync(join(kit, "lastgood"));
     mkdirSync(join(kit, "app"));
-    writeFileSync(join(kit, "selftest-box.sh"), readFileSync(join(REPO, "release/selftest-box.sh")));
+    writeFileSync(join(kit, "selftest-mac.sh"), readFileSync(join(REPO, "release/selftest-mac.sh")));
     const fake = (name: string, body: string) => {
       writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${calls}"\n${body}\n`);
       chmodSync(join(bin, name), 0o755);
@@ -155,12 +155,12 @@ describe("the box's side", () => {
   run) exec /bin/sleep 30 ;;
 esac`);
     fake("taskbox", `case "$1" in status) echo '{"view":{"self":{"word":"${o.state ?? "Ready"}"}}}' ;; esac`);
-    const r = spawnSync("/bin/sh", [join(kit, "selftest-box.sh"), "ghcr.io/x/y@sha256:" + "0".repeat(64), join(bin, "tart")], { cwd: kit, encoding: "utf8", env: { HOME: root, LIMIT_S: String(o.limit ?? 60) }, timeout: 30_000 });
+    const r = spawnSync("/bin/sh", [join(kit, "selftest-mac.sh"), "ghcr.io/x/y@sha256:" + "0".repeat(64), join(bin, "tart")], { cwd: kit, encoding: "utf8", env: { HOME: root, LIMIT_S: String(o.limit ?? 60) }, timeout: 30_000 });
     return { r, calls: existsSync(calls) ? readFileSync(calls, "utf8") : "", kitGone: !existsSync(kit) };
   }
 
-  test.serial("it pauses the box, runs both VMs, deletes them, resumes the box and removes the kit", () => {
-    const b = box({});
+  test.serial("it pauses the Mac, runs both VMs, deletes them, resumes the Mac and removes the kit", () => {
+    const b = Mac({});
     expect(b.r.status).toBe(0);
     expect(b.calls).toContain("taskbox pause");
     expect(b.calls.match(/^tart clone /gm)?.length).toBe(3);
@@ -170,16 +170,16 @@ esac`);
   }, 40_000);
 
   test.serial("a failed scenario fails the run, and the VMs and the pause are still undone", () => {
-    const b = box({ guest: "failed" });
+    const b = Mac({ guest: "failed" });
     expect(b.r.status).toBe(1);
     expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(3);
     expect(b.calls).toContain("taskbox resume");
   }, 40_000);
 
-  test.serial("a box someone else paused is waited for, never used or resumed", () => {
-    const b = box({ state: "Paused", limit: 2 });
+  test.serial("a Mac someone else paused is waited for, never used or resumed", () => {
+    const b = Mac({ state: "Paused", limit: 2 });
     expect(b.r.status).not.toBe(0);
-    expect(b.r.stdout).toContain("waiting: the box is paused");
+    expect(b.r.stdout).toContain("waiting: the Mac is paused");
     expect(b.calls).not.toContain("tart clone");
     expect(b.calls).not.toContain("taskbox pause");
     expect(b.calls).not.toContain("taskbox resume");

@@ -13,7 +13,7 @@ import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, closeLog, type Folder, folderIn, freshFolder, NOTE } from "./folder.ts";
 import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
-import { IMAGES, orderOf, sourceIn, sourceText } from "./order.ts";
+import { oldImage, orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
 import { progressText, type PullProgress, Pulls } from "./pull.ts";
 import { Steps } from "./progress.ts";
@@ -126,13 +126,6 @@ export interface VmRun {
   reading?: Promise<void>; // a read of that log, one at a time
   lastRead?: Promise<void>; // the read after the job's result, which cleanup waits for
 }
-
-// An image of one of taskbox's own repositories that this release doesn't pin: a :latest pulled by an older
-// release, or a digest a newer versions.json replaced.
-const PINNED = new Set(Object.values(IMAGES).map((i) => i.image));
-const repoOf = (name: string) => name.replace(/@sha256:[0-9a-f]+$/, "").replace(/:[^/:]+$/, "");
-const OWN_REPOS = new Set(Object.values(IMAGES).flatMap((i) => [repoOf(i.image), repoOf(i.tag)]));
-export const oldImage = (name: string) => OWN_REPOS.has(repoOf(name)) && !PINNED.has(name);
 
 export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
 

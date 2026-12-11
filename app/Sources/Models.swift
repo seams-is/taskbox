@@ -172,6 +172,9 @@ struct Reply: Decodable {
   var ours: [TartData]?
   var notOurs: [TartData]?
   var unread: String?
+  // Set by the app, never sent: the background process didn't answer (Agent.ask), so the next answer it gives
+  // stands in for this one.
+  var unreachable: Bool?
 
   struct Ask: Decodable {
     let account: String?
