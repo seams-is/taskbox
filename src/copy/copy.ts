@@ -88,7 +88,7 @@ export const COPY = {
   "setting.raise": { kind: "label", text: "raising {what} to {n}" },
   "setting.needs-person": { kind: "fix", text: "{changes} needs a person at {mac}: do it in Taskbox's menu there, with Touch ID or the Mac's password." },
   // The command line asks Taskbox for the person's yes to a change that lowers a safety setting.
-  "person.ask-only-offers": { kind: "bug", text: "only a change of what this Mac offers is asked of its person this way. This is {BUG}." },
+  "person.ask-only-offers": { kind: "bug", text: "only a change of what this Mac offers, or of its whole-Mac account, is asked of its person this way. This is {BUG}." },
   "person.ask-replaced": { kind: "fix", text: "another change was asked for after this one, so this one wasn't made: run it again if you still want it" },
   "person.no-answer": { kind: "fix", text: "nobody answered in Taskbox on {mac} within 2 minutes, so nothing changed: run it again and confirm in Taskbox, or change it in Taskbox's menu on {mac}" },
   "person.ask-gone": { kind: "fix", text: "that change isn't waiting any more (it was answered, replaced or timed out): run it again" },
@@ -119,6 +119,7 @@ export const COPY = {
   "whole.own-account": { kind: "fix", text: "{name} is the account taskbox runs as, and whole-Mac work needs a separate one: choose another account, or add a user in System Settings > Users & Groups" },
   "whole.unknown": { kind: "fix", text: "{name} isn't an account on this Mac that whole-Mac work can use: choose one from the list, or add a user in System Settings > Users & Groups" },
   "whole.cant-list": { kind: "fix", text: "taskbox couldn't read this Mac's accounts ({why}): open setup again; if it happens again, restart the Mac" },
+  "whole.person": { kind: "fix", text: "choosing the whole-Mac account needs a person at {mac}: choose it in Taskbox's setup there, with Touch ID or the Mac's password" },
   "whole.in-use": { kind: "fix", text: "whole-Mac work is waiting or running here: end it first (taskbox job list), then change the account" },
   "whole.none": { kind: "fix", text: "{mac} has no account for whole-Mac work yet: on {mac}, choose one in Taskbox's setup, or run taskbox setup --whole-mac-account ACCOUNT there" },
   "whole.no-command": { kind: "fix", text: "whole-Mac work runs nothing in taskbox's own account: leave out the command, then reach the Mac with Screen Sharing or ssh as its whole-Mac account and run it there" },
@@ -165,6 +166,8 @@ export const COPY = {
   "app.person-offers": { kind: "label", text: "set {mac} to offer: {offers}", app: true },
   "app.offers-none": { kind: "label", text: "nothing", app: true },
   "app.person-asked": { kind: "label", text: "taskbox offer, on this Mac's command line, asks to {reason}", app: true },
+  "app.person-asked-setup": { kind: "label", text: "taskbox setup, on this Mac's command line, asks to {reason}", app: true },
+  "app.person-whole-mac": { kind: "label", text: "run whole-Mac work on {mac} in {name}'s account", app: true },
   "app.host-jobs": { kind: "label", text: "Host jobs at once", app: true },
   "app.host-jobs-help": { kind: "label", text: "how many host jobs run here together, each in its own folder; more needs Touch ID or the password", app: true },
 } as const satisfies Record<string, Entry>;

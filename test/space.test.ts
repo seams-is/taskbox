@@ -12,7 +12,7 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
 import { freshShell, save } from "../src/shell/store.ts";
 import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, installed, MAC_B } from "./engine-kit.ts";
-import { ACCOUNT, FakeClock, mac, offersYes } from "./shell-kit.ts";
+import { ACCOUNT, FakeClock, mac, offersYes, personYes } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 const rows = (m: Model) => Object.fromEntries(offerRows(m).map((r) => [r.type, r.state]));
@@ -137,10 +137,16 @@ async function box(dir?: string) {
   return { a, h, b, call };
 }
 
+// What it offers, then the whole-Mac account: each with the person's own yes.
+async function setUp(x: Awaited<ReturnType<typeof box>>): Promise<Record<string, unknown>> {
+  await x.call({ op: "setup", offers: ALL_OFFERS, account: true, proof: offersYes(x.a.agent, ALL_OFFERS) });
+  return x.call({ op: "setup", wholeMac: "studio", proof: personYes(x.a.agent, "set-whole-mac", "studio") });
+}
+
 describe("setup on a Mac short on space", () => {
   test("setup finishes: low space no longer fails the checks step", async () => {
     const x = await box();
-    const r = await x.call({ op: "setup", offers: ALL_OFFERS, account: true, wholeMac: "studio", proof: offersYes(x.a.agent, ALL_OFFERS) });
+    const r = await setUp(x);
     expect(r.ok).toBe(true);
     expect(x.a.agent.model.install.setup.checks.state).toBe("done");
     expect(x.a.agent.model.install.state).toBe("installed");
@@ -149,7 +155,7 @@ describe("setup on a Mac short on space", () => {
   test("a setup check that starts passing moves setup on by itself, on the agent's turn", async () => {
     const x = await box();
     x.h.failed = ["something the Mac itself needs: Fix it"];
-    await x.call({ op: "setup", offers: ALL_OFFERS, account: true, wholeMac: "studio", proof: offersYes(x.a.agent, ALL_OFFERS) });
+    await setUp(x);
     expect(x.a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "something the Mac itself needs: Fix it" });
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
     expect(x.a.agent.model.install.state).toBe("setting-up");

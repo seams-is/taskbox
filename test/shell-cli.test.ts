@@ -11,7 +11,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { say } from "../src/copy/copy.ts";
 import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
-import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, settle, WHOLE_MAC } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, personYes, settle, WHOLE_MAC } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 class FakeSetupHost implements SetupHost {
@@ -76,10 +76,13 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
       let got: Record<string, unknown> = {};
       const p = run(req, (v) => ((got = v), false));
       // Taskbox.app answers an ask with the person's yes (app: false, nobody there to give it).
+      // The whole-Mac account is looked up first (an await), so the ask may come a moment later.
+      for (let i = 0; req.op === "ask-person" && !a.asking && i < 50; i++) await new Promise((r) => setImmediate(r));
       const k = req.op === "ask-person" && o.app !== false ? a.asking : undefined;
       if (k) {
-        const e = k.event as { offers: Offers; caps?: Record<WorkKind, number> };
-        await run({ op: "answer-ask", id: k.id, proof: offersYes(a, e.offers, e.caps) }, () => false);
+        const e = k.event as { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string } };
+        const yes = e.type === "set-whole-mac" ? personYes(a, "set-whole-mac", e.account!.name) : offersYes(a, e.offers, e.caps);
+        await run({ op: "answer-ask", id: k.id, proof: yes }, () => false);
       }
       await p;
       asked.push(req.op as string);

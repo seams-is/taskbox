@@ -172,7 +172,8 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     check: (m, c) => {
       for (const s of openServices(m)) {
         if (s.state !== "closing" && c.now >= s.until) return say("invariant.past-time", { id: s.id, state: s.state });
-        if (s.until - c.now > SERVICE_MAX_MS) return say("invariant.over-24h", { id: s.id });
+        // Judged when its time is set or moved, never after: a clock set back later mustn't refuse every step.
+        if (s.until !== c.prev.services[s.id]?.until && s.until - c.now > SERVICE_MAX_MS) return say("invariant.over-24h", { id: s.id });
       }
       return undefined;
     },
@@ -273,7 +274,8 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
       const g = m.settings.needs.github;
       const on = CONNECTING.includes(g.state);
       if (on !== (g.attempt !== undefined && g.until !== undefined)) return on ? say("invariant.connect-unleased", { state: g.state }) : say("invariant.connect-stray", { state: g.state });
-      if (on && !c.loading && g.until! > c.now + CONNECT_MS) return say("invariant.connect-long");
+      // Judged when the lease is set or moved, as for a service's time (15): never because the clock went back.
+      if (on && !c.loading && g.until !== c.prev.settings.needs.github.until && g.until! > c.now + CONNECT_MS) return say("invariant.connect-long");
       const e = c.event;
       const asked = e.type === "connect-github" && isCommand(e) && e.by.mac === m.self.name;
       if (c.effects.some((x) => x.do === "connect-github") && !asked) return say("invariant.connect-unasked");

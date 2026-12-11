@@ -553,6 +553,10 @@ enum Copy {
   static let appOffersNone = "nothing"
   // app.person-asked (label)
   static func appPersonAsked(reason: String) -> String { "taskbox offer, on this Mac's command line, asks to \(reason)" }
+  // app.person-asked-setup (label)
+  static func appPersonAskedSetup(reason: String) -> String { "taskbox setup, on this Mac's command line, asks to \(reason)" }
+  // app.person-whole-mac (label)
+  static func appPersonWholeMac(mac: String, name: String) -> String { "run whole-Mac work on \(mac) in \(name)'s account" }
   // app.host-jobs (label)
   static let appHostJobs = "Host jobs at once"
   // app.host-jobs-help (label)

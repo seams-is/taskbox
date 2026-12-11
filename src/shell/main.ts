@@ -437,6 +437,13 @@ async function setup(c: Ctx): Promise<number> {
     const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...pick, ...(tailscale ? { tailscale } : {}) });
     if (tailscale === "install") tailscale = undefined;
     if (whole === "add") whole = undefined;
+    // The whole-Mac account is the person's to choose: they say yes in Taskbox, then setup goes on.
+    if (!r.ok && r.code === "needs-person" && r.person === "set-whole-mac" && whole) {
+      const yes = await withPerson(c, r, { type: "set-whole-mac", account: { name: whole } }, say("cli.this-mac"));
+      if (!yes.ok) return c.fail(whyOf(yes));
+      whole = undefined; // chosen: the next pass goes on from there
+      continue;
+    }
     // What it offers lowers safety from nothing offered: the person says yes in Taskbox, then setup goes on.
     if (!r.ok && r.code === "needs-person" && offers) {
       const yes = await withPerson(c, r, { type: "set-offers", offers }, say("cli.this-mac"));

@@ -6,7 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { confirm, FakeClock, installed, mac, Net, offersYes, proof, settle, type Mac } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, offersYes, personYes, proof, settle, type Mac } from "./shell-kit.ts";
+import { installed as engineInstalled, WHOLE_MAC as WHOLE } from "./engine-kit.ts";
 import { ask, listen } from "../src/shell/socket.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { ASK_PERSON_MS } from "../src/shell/agent.ts";
@@ -80,6 +81,31 @@ describe("lowering a safety setting needs the person here", () => {
     // A fresh yes to exactly this change makes it.
     expect(a.agent.local({ type: "set-offers", offers: want, caps }, offersYes(a.agent, want, caps))).toMatchObject({ ok: true });
     expect(a.agent.model.settings).toMatchObject({ offers: want, caps });
+  });
+
+  test("L5: the whole-Mac account needs the person here, and the yes names the account", async () => {
+    const { a } = await box();
+    const studio = { uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" };
+    await onSocket(a, async (sock) => {
+      // Over the socket with no yes, or a caller's word: refused, and the answer says which yes it needs.
+      expect(await ask(sock, { op: "command", event: { type: "set-whole-mac", account: studio } })).toMatchObject({ ok: false, code: "needs-person", person: "set-whole-mac" });
+      expect(await ask(sock, { op: "command", person: true, event: { type: "set-whole-mac", by: { mac: "box", at: a.agent.now, person: true }, account: studio } })).toMatchObject({ ok: false, code: "needs-person" });
+    });
+    // A yes to another account, or to another action, isn't a yes to this one.
+    expect(a.agent.local({ type: "set-whole-mac", account: studio }, personYes(a.agent, "set-whole-mac", "other"))).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(a.agent.local({ type: "set-whole-mac", account: studio }, offersYes(a.agent, SAFE))).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(a.agent.local({ type: "set-whole-mac" }, personYes(a.agent, "set-whole-mac", "studio"))).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(a.agent.model.settings.wholeMac).toBeUndefined();
+    // The person's yes to exactly this account sets it; clearing it takes a yes to none.
+    expect(a.agent.local({ type: "set-whole-mac", account: studio }, personYes(a.agent, "set-whole-mac", "studio"))).toMatchObject({ ok: true });
+    expect(a.agent.model.settings.wholeMac).toEqual(studio);
+    expect(a.agent.local({ type: "set-whole-mac" }, personYes(a.agent, "set-whole-mac", "none"))).toMatchObject({ ok: true });
+  });
+
+  test("L5: the engine itself takes the whole-Mac account only with the person's yes", () => {
+    const b = engineInstalled();
+    b.no({ type: "set-whole-mac", by: b.me(false), account: WHOLE }, /choosing the whole-Mac account needs a person at/);
+    expect(b.m.settings.wholeMac).toEqual(WHOLE);
   });
 
   test("a paired Mac can't change this Mac's settings, even with its own person's yes", async () => {

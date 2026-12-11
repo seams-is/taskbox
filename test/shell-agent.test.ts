@@ -1,7 +1,7 @@
 // The background process: it owns the model, saves each change before acting on it, runs effects through
 // executors and takes their facts back, and recovers after a crash, power cut or reboot as the spec says.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeClock, FakeExecutor, installed, mac, settle, yes } from "./shell-kit.ts";
 import { DAMAGED_KEPT_MS, prevOf } from "../src/shell/store.ts";
@@ -233,6 +233,74 @@ describe("the agent", () => {
     await a.agent.turn();
     expect(a.agent.model.items.j1).toBeUndefined();
     expect(JSON.parse(readFileSync(a.agent.d.paths.state, "utf8")).model.items).toEqual({});
+  });
+
+  test("L1: a folder whose deletion was lost when the process died goes at the next start; live work's stays", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    a.agent.local(job("old"), undefined, { command: ["make"] });
+    a.agent.local(job("live"), undefined, { command: ["make"] });
+    await settle();
+    a.exec.ctx!.report({ type: "item-finished", id: "old", result: "exit 0" });
+    await settle();
+    clock.t += FILES_KEPT_MS + 1;
+    a.exec.ctx!.report({ type: "item-beat", id: "live", until: clock.t + 60_000 });
+    await a.agent.turn();
+    await settle();
+    expect(a.agent.model.items.old).toMatchObject({ filesGone: true });
+    // The process died after the save, before the deletion ran; and a folder whose record was pruned is left too.
+    const items = a.agent.d.paths.items;
+    for (const id of ["old", "pruned"]) mkdirSync(join(items, id), { recursive: true }), writeFileSync(join(items, id, "log"), "secret\n");
+    expect(existsSync(join(items, "live"))).toBe(true);
+    const b = mac("box", { clock, dir: a.dir, key: a.key, exec: a.exec, host: a.host });
+    await b.agent.start({ loop: false });
+    expect(readdirSync(items).sort()).toEqual(["live"]);
+    expect(b.logs.join("\n")).toContain("deleted 2 job folders whose jobs are gone or whose files were due to go: old, pruned");
+  });
+
+  test("L7: a slow turn isn't a sleep: an observer that hangs is left behind, and no woke is sent", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start();
+    installed(a.agent);
+    let asked = 0;
+    Object.assign(a.exec, { observe: () => (asked++, new Promise(() => {})) }); // tart list, hung for good
+    await clock.advance(5 * 60_000);
+    expect(a.agent.model.facts.slept).toBeUndefined();
+    expect(a.logs.join("\n")).not.toContain("slept");
+    // Asked once, and logged once, though every turn waits on it.
+    expect(asked).toBe(1);
+    expect(a.logs.filter((l) => l.includes("no answer within 20 s"))).toHaveLength(1);
+    // The turns still tick: the engine's heartbeat is fresh.
+    expect(a.agent.model.facts.beat!.until).toBeGreaterThan(clock.now());
+    // A real sleep is still one.
+    clock.sleepFor(3600_000);
+    await clock.advance(TURN_MS);
+    expect(a.agent.model.facts.slept).toEqual([{ at: clock.now(), ms: 3600_000 }]);
+  });
+
+  test("an observer that keeps failing the same way is logged once, then again only when why changes", async () => {
+    const clock = new FakeClock();
+    const a = mac("box", { clock });
+    await a.agent.start();
+    installed(a.agent);
+    let why = "ENOENT: tart isn't installed";
+    Object.assign(a.exec, { observe: async () => Promise.reject(new Error(why)) });
+    await clock.advance(5 * 60_000);
+    const lines = () => a.logs.filter((l) => l.startsWith("fake couldn't list what runs"));
+    expect(lines()).toEqual(["fake couldn't list what runs: ENOENT: tart isn't installed"]);
+    why = "tart crashed";
+    await clock.advance(60_000);
+    expect(lines()).toHaveLength(2);
+    // It answers again, then fails the first way: that is news again.
+    Object.assign(a.exec, { observe: async () => ({}) });
+    await clock.advance(TURN_MS);
+    why = "ENOENT: tart isn't installed";
+    Object.assign(a.exec, { observe: async () => Promise.reject(new Error(why)) });
+    await clock.advance(60_000);
+    expect(lines()).toHaveLength(3);
   });
 
   test("an agent driven by hand (no turns) never takes a gap for a sleep", async () => {

@@ -50,11 +50,14 @@ struct SetupView: View {
   private func pass(_ answers: [String: Any] = [:]) async {
     busy = true
     reply = await Agent.ask(answers.merging(["op": "setup"]) { a, _ in a })
-    // A yes only the person here gives: Touch ID or the password, then the same pass again. With offers chosen, it is
-    // for them (what this Mac offers lowers safety from nothing offered); otherwise setting up again for a new account.
+    // A yes only the person here gives: Touch ID or the password, then the same pass again. For the whole-Mac account
+    // it names the account; with offers chosen, it is for them (what this Mac offers lowers safety from nothing
+    // offered); otherwise setting up again for a new account.
     if let r = reply, !r.ok, r.code == "needs-person", let me = feed.snapshot?.name {
       let req = answers.merging(["op": "setup"]) { a, _ in a }
-      if let offers = answers["offers"] as? [String: Bool] {
+      if r.person == "set-whole-mac", let name = answers["wholeMac"] as? String {
+        reply = await Person.ask(req, me: me, on: me, action: "set-whole-mac", id: name, reason: Copy.appPersonWholeMac(mac: me, name: name))
+      } else if let offers = answers["offers"] as? [String: Bool] {
         reply = await Person.ask(req, me: me, on: me, action: "set-offers", id: Person.offersId(offers, caps: nil), reason: Person.offersReason(me: me, offers: offers, caps: nil))
       } else {
         reply = await Person.ask(req, me: me, on: me, action: "set-up-again", id: me)

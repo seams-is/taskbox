@@ -3,18 +3,19 @@
 // it here. Every Mac has a person key, so there is no other way to say yes. The caller's
 // word that a person was there counts for nothing: approve, deny, confirm-code, set-up-again and remove each
 // need this proof, from the Mac the request comes from, about this box, this action and this item, made just now.
-// set-offers takes one too, and the engine needs it only for a change that lowers a safety setting (B.offers): its
-// id is the settings asked for (offersId), so a yes to one change is never a yes to another.
+// set-whole-mac needs it too: it names the account whole-Mac work runs in, a safety setting like any other (its id
+// is the account's name). set-offers takes one too, and the engine needs it only for a change that lowers a safety
+// setting (B.offers): its id is the settings asked for (offersId), so a yes to one change is never a yes to another.
 import type { Command, Offers, WorkKind } from "../engine/index.ts";
 import { SKEW_MS } from "../engine/index.ts";
 import { signsInProcess } from "./sshsig.ts";
 import { say } from "../copy/copy.ts";
 
 export const PERSON_NS = "taskbox-person";
-export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-offers"] as const;
+export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers"] as const;
 export type PersonAction = (typeof PERSON_ACTIONS)[number];
 // The actions that always need the proof; set-offers needs it only to lower a setting, which the engine judges.
-const ALWAYS = ["approve", "deny", "confirm-code", "set-up-again", "remove"] as const;
+const ALWAYS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac"] as const;
 
 // The settings a set-offers proof says yes to: what is on, and the caps when it sets them. The app makes the same
 // (Person.offersId in app/Sources/Actions.swift).
@@ -50,6 +51,9 @@ export function proofId(c: Command, box: string): string | undefined {
     // Remove everything deletes the person's VM images too: its yes names that, so a yes to keeping them never deletes them.
     case "remove":
       return c.everything ? `${box};everything` : box;
+    // The account by name, as the person picked it; none: whole-Mac work set to no account.
+    case "set-whole-mac":
+      return c.account?.name ?? "none";
     case "set-offers":
       return offersId(c.offers, c.caps);
     default:
@@ -57,7 +61,7 @@ export function proofId(c: Command, box: string): string | undefined {
   }
 }
 
-const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-offers": "person.verb-set-offers" } as const satisfies Record<PersonAction, string>;
+const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-whole-mac": "person.verb-set-whole-mac", "set-offers": "person.verb-set-offers" } as const satisfies Record<PersonAction, string>;
 
 // Why proof doesn't show a person at mac said yes to command c on box, or undefined when it does.
 export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: string; key: string | undefined; now: number }): string | undefined {

@@ -20,7 +20,7 @@ import type { DataDeps } from "./remove-data.ts";
 import { Tart } from "./work/tart.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
-import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps } from "./setup.ts";
+import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import type { AppTrust } from "./update/app.ts";
@@ -128,9 +128,18 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(a.confirm(String(req.peer), String(req.code), proof));
         return end();
       // The command line asks Taskbox for the person's yes, and waits for it; Taskbox answers with answer-ask.
-      case "ask-person":
+      // The whole-Mac account comes by its name, as the person typed it: the account it is on this Mac, or why not.
+      case "ask-person": {
+        const ev = req.event as CommandBody | undefined;
+        if (ev?.type === "set-whole-mac" && ev.account) {
+          const pick = await wholeMacAccount(a, h, String(ev.account.name));
+          if ("why" in pick) write({ ok: false, why: pick.why });
+          else write(await a.askPerson({ type: "set-whole-mac", account: pick }));
+          return end();
+        }
         write(await a.askPerson(req.event as CommandBody));
         return end();
+      }
       case "answer-ask":
         write(a.answerAsk(String(req.id), proof, typeof req.why === "string" ? req.why : undefined));
         return end();

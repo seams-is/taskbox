@@ -7,7 +7,7 @@
 import { say } from "../copy/copy.ts";
 import { type Account, type Code, type Need, type NeedState, type Offers, type OfferRow, offerRows, SETUP_STEPS, type SetupStep, type StepState } from "../engine/index.ts";
 import type { Agent } from "./agent.ts";
-import type { Proof } from "./person.ts";
+import type { PersonAction, Proof } from "./person.ts";
 import type { SetupHost } from "./host.ts";
 import type { Binding } from "./setup/binding.ts";
 
@@ -34,12 +34,12 @@ export interface SetupAsk {
   wholeMac?: { accounts: string[] };
   tailscale?: boolean;
 }
-export type SetupResult = { ok: true; steps: StepView[]; offered: OfferRow[]; installed: boolean; ask?: SetupAsk } | { ok: false; why: string; code?: Code };
+export type SetupResult = { ok: true; steps: StepView[]; offered: OfferRow[]; installed: boolean; ask?: SetupAsk } | { ok: false; why: string; code?: Code; person?: PersonAction };
 
 // refuse: the pass ends with detail as its answer (nothing the person can say here changes it).
-type Judged = { state: StepState; detail?: string; ask?: SetupAsk; refuse?: true } | { ok: false; why: string; code?: Code };
+type Judged = { state: StepState; detail?: string; ask?: SetupAsk; refuse?: true } | { ok: false; why: string; code?: Code; person?: PersonAction };
 type Judge = (x: { a: Agent; h: SetupHost; b: Binding; ans: SetupAnswers; proof?: Proof }) => Promise<Judged>;
-const refused = (r: { ok: boolean; why?: string; code?: Code }): Judged | undefined => (r.ok ? undefined : { ok: false, why: r.why ?? "", ...(r.code ? { code: r.code } : {}) });
+const refused = (r: { ok: boolean; why?: string; code?: Code; person?: PersonAction }): Judged | undefined => (r.ok ? undefined : { ok: false, why: r.why ?? "", ...(r.code ? { code: r.code } : {}), ...(r.person ? { person: r.person } : {}) });
 
 // The accounts whole-Mac work may use: this Mac's own people, never the account taskbox runs as.
 async function others(a: Agent, h: SetupHost): Promise<Account[] | { why: string }> {
@@ -49,18 +49,28 @@ async function others(a: Agent, h: SetupHost): Promise<Account[] | { why: string
   return list.filter((x) => x.uid !== a.model.self.uid && x.uid !== own?.uid && x.guid !== own?.guid);
 }
 
+// The account whole-Mac work may use, by the name the person picked from the list setup gave, or why not.
+export async function wholeMacAccount(a: Agent, h: SetupHost, name: string): Promise<Account | { why: string }> {
+  const own = a.model.install.account;
+  if (name === own?.name || name === a.model.self.name) return { why: say("whole.own-account", { name }) };
+  const list = await others(a, h);
+  if ("why" in list) return list;
+  return list.find((x) => x.name === name) ?? { why: say("whole.unknown", { name }) };
+}
+
 // The person's pick, or Add a user: the account is set (B.wholeMac), or System Settings opens for a new one.
-// Read-only: taskbox lists the accounts and never makes, changes or logs in to one.
-async function chooseWholeMac(a: Agent, h: SetupHost, ans: SetupAnswers): Promise<{ ok: false; why: string; code?: Code } | { ok: true; added?: true } | undefined> {
+// Read-only: taskbox lists the accounts and never makes, changes or logs in to one. The pick is a safety setting,
+// so it comes with the person's yes (person.ts); without one the answer is needs-person, and the app or the
+// command line asks for it.
+async function chooseWholeMac(a: Agent, h: SetupHost, ans: SetupAnswers, proof?: Proof): Promise<{ ok: false; why: string; code?: Code; person?: PersonAction } | { ok: true; added?: true } | undefined> {
   if (ans.addUser) return await h.openUsers(), { ok: true, added: true };
   if (ans.wholeMac === undefined) return undefined;
-  const own = a.model.install.account;
-  if (ans.wholeMac === own?.name || ans.wholeMac === a.model.self.name) return { ok: false, why: say("whole.own-account", { name: ans.wholeMac }) };
-  const list = await others(a, h);
-  if ("why" in list) return { ok: false, why: list.why };
-  const pick = list.find((x) => x.name === ans.wholeMac);
-  if (!pick) return { ok: false, why: say("whole.unknown", { name: ans.wholeMac }) };
-  const r = a.local({ type: "set-whole-mac", account: pick });
+  const pick = await wholeMacAccount(a, h, ans.wholeMac);
+  if ("why" in pick) return { ok: false, why: pick.why };
+  // The account it is already: nothing changes, so there is nothing to say yes to.
+  const was = a.model.settings.wholeMac;
+  if (was && was.uid === pick.uid && was.guid === pick.guid && was.name === pick.name) return { ok: true };
+  const r = a.local({ type: "set-whole-mac", account: pick }, proof?.action === "set-whole-mac" ? proof : undefined);
   return r.ok ? { ok: true } : r;
 }
 
@@ -92,9 +102,9 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
     return no ?? { state: "done", detail: say("setup.runs-as", { name: me.name }) };
   },
   // Whole-Mac work runs in a separate account the person picks here, or adds in System Settings: never theirs.
-  async "whole-mac"({ a, h, ans }) {
+  async "whole-mac"({ a, h, ans, proof }) {
     if (!a.model.settings.offers.host) return { state: "skipped", detail: say("whole.not-needed") };
-    const chose = await chooseWholeMac(a, h, ans);
+    const chose = await chooseWholeMac(a, h, ans, proof);
     if (chose && !chose.ok) return chose;
     const w = a.model.settings.wholeMac;
     if (w) return { state: "done", detail: say("whole.chosen", { name: w.name }) };
@@ -145,7 +155,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   const done = (ask?: SetupAsk): SetupResult => ({ ok: true, steps: steps(a), offered: offerRows(a.model), installed: m().install.state === "installed", ...(ask ? { ask } : {}) });
   if (m().install.state !== "setting-up") {
     // Set up already: the whole-Mac account can still be chosen (taskbox setup --whole-mac-account, an older Mac).
-    const chose = await chooseWholeMac(a, h, ans);
+    const chose = await chooseWholeMac(a, h, ans, proof);
     return chose && !chose.ok ? chose : done();
   }
 

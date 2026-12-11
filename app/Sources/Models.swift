@@ -147,7 +147,9 @@ struct Snapshot: Decodable {
 struct Asking: Decodable {
   let id: String
   let event: Event
-  struct Event: Decodable { let type: String; let offers: [String: Bool]; let caps: [String: Int]? }
+  // set-offers names the settings; set-whole-mac the account whole-Mac work would run in.
+  struct Event: Decodable { let type: String; let offers: [String: Bool]?; let caps: [String: Int]?; let account: Account? }
+  struct Account: Decodable { let name: String }
 }
 
 // Any other answer: a command's, setup's, hello's or pairing's.
@@ -159,6 +161,7 @@ struct Reply: Decodable {
   var ask: Ask?
   var peer: String?
   var code: String?
+  var person: String? // needs-person: the yes it needs (set-whole-mac, set-up-again, ...), when the agent says
   var hello: Hello?
   var macs: [TailnetMac]? // the tailnet's Macs, for Add a Mac (src/shell/macs.ts)
   // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).

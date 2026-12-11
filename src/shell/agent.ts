@@ -2,9 +2,9 @@
 // cut or reboot through the agent-started rows of docs/state-machine.md), feeds the engine time, observed facts and events, saves
 // each change atomically before anything acts on it, and hands the effects to the executors, the network or
 // the install's own handlers. Nothing else changes the model: the CLI and peers send events here.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Clock } from "./clock.ts";
+import { type Clock, within } from "./clock.ts";
 import {
   type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
@@ -18,7 +18,7 @@ import type { DeviceKey } from "./keys.ts";
 import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { type Envelope, type Message, seal } from "./wire.ts";
 import { host, Peers, type Reply, type Sent, type Whois } from "./peer.ts";
-import { needsPerson, type Proof, proofProblem } from "./person.ts";
+import { needsPerson, type PersonAction, type Proof, proofProblem } from "./person.ts";
 import { type Handover, HANDOVER_FILES, handoverProblem } from "./handover.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
 import { folderIn, plainLog } from "./work/folder.ts";
@@ -30,6 +30,8 @@ export const TURN_MS = 5_000; // facts and a tick: the clock moves leases, timeo
 // No step for this long while the turns run means the Mac slept (or its clock jumped): the engine is told, so
 // nothing times out for it (W.woke). A turn is at most TURN_MS late while the Mac is awake.
 export const WOKE_MS = 3 * TURN_MS;
+// The most a turn waits for one observer (this Mac's facts, an executor's list of what runs, such as tart list).
+export const OBSERVE_MS = 20_000;
 export const BEAT_MS = 60_000; // the agent's own heartbeat reaches this far; a stalled loop reads Failing after it plus grace
 export const READ_TIMEOUT_MS = 20_000; // a peer read gives up after this (peers.ts)
 export const QUIT_WAIT_MS = 30_000; // Quit waits this long for cancelled work to clean up
@@ -131,7 +133,7 @@ export const NOTICES_KEPT = 20;
 export const ASK_PERSON_MS = 120_000;
 
 // address: where this Mac reached the peer (remote only), for connect hints that mustn't resolve a bare name.
-export type Answer = { ok: true; fired: string[]; status?: ReturnType<typeof status>; address?: string } | { ok: false; why: string; code?: Code; unsure?: boolean };
+export type Answer = { ok: true; fired: string[]; status?: ReturnType<typeof status>; address?: string } | { ok: false; why: string; code?: Code; unsure?: boolean; person?: PersonAction };
 
 export class Agent {
   model!: Model;
@@ -149,8 +151,13 @@ export class Agent {
   started = { at: 0, why: "" };
   // A restart asked for while work runs: who asked. It happens at the first turn with none.
   private restartFor?: string;
-  // When the engine last took a step, while the turns run: a gap past WOKE_MS is a sleep. 0: not watching.
+  // When the engine last took a step or a turn's timer fired, while the turns run: a gap past WOKE_MS is a sleep
+  // (macOS's timers wait out a sleep). A slow turn isn't one: its timers go on firing. 0: not watching.
   private stepped = 0;
+  // Each observer still being waited for, by name: it is asked again only once it has answered.
+  private looking = new Map<string, Promise<unknown>>();
+  // Each observer's last failure, by name: logged once each time it changes, not every turn.
+  private failedWhy = new Map<string, string>();
 
   constructor(readonly d: AgentDeps) {}
 
@@ -182,14 +189,35 @@ export class Agent {
     // Before rc.6 the person key was pinned here, in a file this account could write: never used again.
     delete (this.shell as { person?: string }).person;
     this.persist(this.model);
+    // Not after a damaged state file: its kept copy may still name them.
+    if (!damaged) this.sweepFolders();
     await this.observe();
     const alive = (await Promise.all(this.d.executors.map((x) => x.alive(this.ctx).catch(() => [] as string[])))).flat();
     this.apply({ type: "agent-started", version: this.d.version, alive });
     if (o.loop !== false) {
       this.stepped = this.now;
-      this.stops.push(this.d.clock.every(TURN_MS, () => void this.turn()));
+      // Each timer is a sign of being awake, even while a slow turn runs on: only a gap between them is a sleep.
+      this.stops.push(this.d.clock.every(TURN_MS, () => (this.wake(), void this.turn())));
       this.stops.push(this.d.clock.every(READ_EVERY_MS, () => void this.readPeers()));
     }
+  }
+
+  // A folder's deletion is an effect, run after the change that asks for it is saved (W.files, B.prune): a process
+  // that died between the two left the folder behind, its record gone or marked filesGone, and nothing would ask
+  // again. So at each start, every folder in items/ with no record, or whose record says its files are gone, goes.
+  private sweepFolders(): void {
+    let names: string[] = [];
+    try {
+      names = readdirSync(this.d.paths.items);
+    } catch {
+      return; // no items/ yet
+    }
+    const gone = names.filter((id) => {
+      const it = this.model.items[id];
+      return it ? !!it.filesGone : !this.model.services[id];
+    });
+    for (const id of gone) rmSync(this.itemDir(id), { recursive: true, force: true });
+    if (gone.length) this.d.log(say("agent.folders-swept", { n: gone.length, ids: gone.join(", ") }));
   }
 
   // A clean stop (launchd's SIGTERM at logout or shutdown) isn't a crash.
@@ -292,14 +320,14 @@ export class Agent {
   }
 
   // A change asked for at this Mac's command line that only its person may make (one that lowers a safety
-  // setting): Taskbox shows it, and asks for Touch ID or the Mac's password there; its answer comes back with
+  // setting, or the whole-Mac account): Taskbox shows it, and asks for Touch ID or the Mac's password there; its answer comes back with
   // answerAsk. In memory only, one at a time, for ASK_PERSON_MS: the CLI waits for it, and a newer ask ends it.
   private asked?: { id: string; event: CommandBody; at: number; done: (a: Answer) => void };
   get asking(): { id: string; event: CommandBody; at: number } | undefined {
     return this.asked && { id: this.asked.id, event: this.asked.event, at: this.asked.at };
   }
   askPerson(event: CommandBody): Promise<Answer> {
-    if (event.type !== "set-offers") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
+    if (event.type !== "set-offers" && event.type !== "set-whole-mac") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
     this.asked?.done({ ok: false, why: say("person.ask-replaced") });
     return new Promise((resolve) => {
       const id = randomBytes(8).toString("hex");
@@ -403,7 +431,8 @@ export class Agent {
     // A set-offers proof is checked when it comes; the engine needs it only for a change that lowers safety.
     if (needsPerson(c) || (c.type === "set-offers" && proof !== undefined)) {
       const why = this.person(c, proof);
-      if (why) return { ok: false, why, ...(proof === undefined ? { code: "needs-person" as const } : {}) };
+      // person: the yes it needs, so the app or the command line asks the person for that one.
+      if (why) return { ok: false, why, ...(proof === undefined ? { code: "needs-person" as const, person: c.type as PersonAction } : {}) };
       c = { ...c, by: { ...c.by, person: true } };
     }
     // A paired Mac's handover to its new person key: its old key's signature, with its person's yes there.
@@ -570,22 +599,47 @@ export class Agent {
     }
   }
 
+  // One observer's answer, waited for at most OBSERVE_MS: one that hangs (tart list, say) is left to finish by
+  // itself while the turn goes on without it, and isn't asked again until it has answered.
+  private async look<T>(name: string, f: () => Promise<T>): Promise<T> {
+    let p = this.looking.get(name) as Promise<T> | undefined;
+    if (!p) {
+      p = f();
+      const done = () => void this.looking.delete(name);
+      p.then(done, done);
+      this.looking.set(name, p);
+    }
+    const got = await within(this.d.clock, p.then((v) => ({ v })), OBSERVE_MS);
+    if (!got) throw new Error(say("agent.observe-slow", { secs: OBSERVE_MS / 1000 }));
+    return got.v;
+  }
+
+  // An observer's failure, logged once each time why changes rather than every turn; undefined: it answered.
+  private failing(name: string, line?: string): void {
+    if (line === undefined) return void this.failedWhy.delete(name);
+    if (this.failedWhy.get(name) === line) return;
+    this.failedWhy.set(name, line);
+    this.d.log(line);
+  }
+
   private async observe(): Promise<void> {
     let f: Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> } = {};
     try {
-      f = await this.d.host.facts();
+      f = await this.look("facts", () => this.d.host.facts());
+      this.failing("facts");
     } catch (x) {
-      this.d.log(say("agent.facts-unread", { why: (x as Error).message }));
+      this.failing("facts", say("agent.facts-unread", { why: (x as Error).message }));
     }
     const vms: Facts["vms"] = [];
     let sawVms = false;
     for (const x of this.d.executors) {
       if (!x.observe) continue;
       try {
-        const o = await x.observe(this.ctx);
+        const o = await this.look(`executor:${x.name}`, () => x.observe!(this.ctx));
+        this.failing(`executor:${x.name}`);
         if (o.vms) (sawVms = true), vms.push(...o.vms);
       } catch (e) {
-        this.d.log(say("agent.cant-list", { executor: x.name, why: (e as Error).message }));
+        this.failing(`executor:${x.name}`, say("agent.cant-list", { executor: x.name, why: (e as Error).message }));
       }
     }
     const { addresses, names, ...facts } = f;
