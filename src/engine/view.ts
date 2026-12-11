@@ -3,7 +3,7 @@
 import { capacity, CHECK_INFO, reasonText, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
-import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
+import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, StorageStatus, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { say } from "../copy/copy.ts";
 export { reasonText };
@@ -65,7 +65,26 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
       return { id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...(reason ? { reason } : {}) };
     }),
     ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets, ...(m.settings.offers.private ? { private: true } : {}) }),
+    ...(m.storage.state !== "off" ? { storage: storageStatus(m) } : {}),
   };
+}
+
+// This Mac's storage as every paired Mac reads it: its state and date, whether it serves, and each bucket with
+// its settings and bytes. Names and sizes only: the store holds no key, and nothing here reads a bucket.
+export function storageStatus(m: Model): StorageStatus {
+  const s = m.storage;
+  const f = m.facts.store;
+  const buckets = Object.values(s.buckets)
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .map((b) => {
+      const u = f?.usage[b.name];
+      return {
+        name: b.name, owner: b.owner, level: b.level, state: b.state, historyDays: b.historyDays,
+        ...(b.readers ? { readers: b.readers } : {}), ...(b.writers ? { writers: b.writers } : {}), ...(b.expireDays !== undefined ? { expireDays: b.expireDays } : {}),
+        ...(u ? { live: u.live, history: u.history, staged: u.staged } : {}),
+      };
+    });
+  return { state: s.state, ...(s.until !== undefined ? { until: s.until } : {}), ...(f ? { up: f.up, ...(f.why ? { why: f.why } : {}) } : {}), buckets };
 }
 
 // What status and the watch line carry of finished work: the last day's, newest first, at most RECENT_MAX, so
@@ -272,6 +291,8 @@ export interface View {
   needsYou: NeedsYou[];
   alarms: Alarm[];
   banner?: string;
+  // Each Mac's storage that this one can use, this Mac's first: from its own engine and paired Macs' status.
+  storage?: ({ mac: string } & StorageStatus)[];
 }
 
 // The items this Mac sent that a peer held at its last read and that are still open, once that read is 3 min
@@ -319,7 +340,11 @@ export function view(m: Model, now: number): View {
   const cut = m.facts.cut?.why ?? (!m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired") ? "signed-out" : undefined);
   const offline = cut && say(cut === "no-network" ? "alarm.no-network" : "alarm.offline");
   if (offline) alarms.push({ kind: "this-mac-offline", text: offline });
-  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: offline } : {}) };
+  const storage = [
+    ...(mine.storage ? [{ mac: m.self.name, ...mine.storage }] : []),
+    ...Object.values(m.peers).flatMap((p) => (p.pairing === "paired" && p.read?.status.storage ? [{ mac: p.name, ...p.read.status.storage }] : [])),
+  ];
+  return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: offline } : {}), ...(storage.length ? { storage } : {}) };
 }
 
 // What pairing with peer lets it do here, from this Mac's offers and Ask first: shown wherever a pairing is

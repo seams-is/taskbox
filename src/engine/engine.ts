@@ -40,6 +40,7 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
     warm: {},
     peers: {},
     settings: { offers: { vm: false, host: false, github: false, noSecrets: false, ask: false }, caps: { macos: 2, linux: 2, host: 1 }, needs: freshNeeds() },
+    storage: { state: "off", since: 0, buckets: {} },
     facts: { vms: [], ramGB: 0, failing: [], tailnet: { selfOnline: true, peers: {} }, sleeps: false },
   };
 }
@@ -48,13 +49,13 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
 export function stored(m: Model): Omit<Model, "facts"> {
   const peers = Object.fromEntries(Object.entries(m.peers).map(([k, p]) => [k, { ...p, read: undefined }]));
   const items = Object.fromEntries(Object.entries(m.items).map(([k, i]) => [k, { ...i, progress: undefined }]));
-  return structuredClone({ self: m.self, install: m.install, admission: m.admission, items, services: m.services, warm: m.warm, peers, settings: m.settings });
+  return structuredClone({ self: m.self, install: m.install, admission: m.admission, items, services: m.services, warm: m.warm, peers, settings: m.settings, storage: m.storage });
 }
 
 // What stored() keeps of a and b is the same: compared in place, with no copy or JSON. A key that is missing and
 // one that is undefined are the same, as in the saved JSON; a peer's read and an item's progress aren't stored.
 function sameStored(a: Model, b: Model): boolean {
-  return (["self", "install", "admission", "services", "warm", "settings"] as const).every((k) => same(a[k], b[k])) && sameMap(a.items, b.items, "progress") && sameMap(a.peers, b.peers, "read");
+  return (["self", "install", "admission", "services", "warm", "settings", "storage"] as const).every((k) => same(a[k], b[k])) && sameMap(a.items, b.items, "progress") && sameMap(a.peers, b.peers, "read");
 }
 function sameMap(a: Record<string, object>, b: Record<string, object>, skip: string): boolean {
   const ka = Object.keys(a);
@@ -118,6 +119,9 @@ function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): stri
     const sv = m.services[key];
     return sv ? isWhy(key, sv) : say("engine.no-service", { id: key, me: m.self.name });
   }
+  // Storage closed, closing or kept, and a bucket name already taken: said as what to do, not as a state.
+  if (dim === "storage") return cur === "off" ? say("storage.off-now", { mac: m.self.name }) : say("storage.cant-now", { mac: m.self.name, state: cur });
+  if (dim === "bucket") return say("bucket.exists", { name: key, owner: m.storage.buckets[key]?.owner ?? "", mac: m.self.name });
   const state = cur.replace(":", ", ");
   return dim === "pairing" ? say("engine.cant-while-pairing", { type: e.type, mac: key, state }) : say("engine.cant-while", { type: e.type, state });
 }
@@ -140,6 +144,8 @@ function instances(m: Model, dim: RowDim): string[] {
       return [...SETUP_STEPS];
     case "need":
       return [...NEEDS];
+    case "bucket":
+      return Object.keys(m.storage.buckets).sort();
     default:
       return [""];
   }

@@ -14,7 +14,7 @@ import { signsInProcess } from "./sshsig.ts";
 import { say } from "../copy/copy.ts";
 
 export const PERSON_NS = "taskbox-person";
-export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers"] as const;
+export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers", "storage-close", "storage-delete"] as const;
 export type PersonAction = (typeof PERSON_ACTIONS)[number];
 // The actions that always need the proof; set-offers needs it only to lower a setting, which the engine judges.
 const ALWAYS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac"] as const;
@@ -26,7 +26,7 @@ export const bothId = (o: Offers, account: string, caps?: Record<WorkKind, numbe
 
 // The settings a set-offers proof says yes to: what is on, and the caps when it sets them. The app makes the same
 // (Person.offersId in app/Sources/Actions.swift).
-export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private"] as const;
+export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private", "storage"] as const;
 export const offersId = (o: Offers, caps?: Record<WorkKind, number>): string =>
   `${OFFER_KEYS.filter((k) => o[k]).join("+") || "none"}${caps ? `;${caps.macos},${caps.linux},${caps.host}` : ""}`;
 
@@ -63,12 +63,16 @@ export function proofId(c: Command, box: string): string | undefined {
       return c.account?.name ?? "none";
     case "set-offers":
       return offersId(c.offers, c.caps);
+    // Storage closed now, or its kept data deleted: this Mac's store, named by the Mac.
+    case "storage-close":
+    case "storage-delete":
+      return box;
     default:
       return undefined;
   }
 }
 
-const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-whole-mac": "person.verb-set-whole-mac", "set-offers": "person.verb-set-offers" } as const satisfies Record<PersonAction, string>;
+const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-whole-mac": "person.verb-set-whole-mac", "set-offers": "person.verb-set-offers", "storage-close": "person.verb-storage-close", "storage-delete": "person.verb-storage-delete" } as const satisfies Record<PersonAction, string>;
 
 // Why proof doesn't show a person at mac said yes to command c on box, or undefined when it does.
 export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: string; key: string | undefined; now: number }): string | undefined {

@@ -14,7 +14,8 @@ import { appendLog, closeLog, type Folder, folderIn, freshFolder, NOTE } from ".
 import { Guard, OWN_VM } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { oldImage, orderOf, sourceIn, sourceText } from "./order.ts";
-import { type Child, exitText } from "./proc.ts";
+import { type Child, exitText, Kept } from "./proc.ts";
+import { cryptOverFolder, mountArgv, RCLONE_BASE } from "../storage/rclone.ts";
 import { progressText, type PullProgress, Pulls } from "./pull.ts";
 import { Steps } from "./progress.ts";
 import { Services } from "./serve.ts";
@@ -118,6 +119,8 @@ export interface VmRun {
   starting?: Promise<void>;
   stops: (() => void)[];
   runnerId?: number;
+  dirs?: string[]; // folders shared into the VM as it boots (tart run --dir): a job's buckets
+  mounts?: Child[]; // each bucket's rclone mount in the VM
   result?: string; // a runner's job result
   gone?: boolean; // a warm VM already ended and reported
   refused?: boolean; // GitHub gave it a job this box doesn't take: the VM goes, no item
@@ -288,11 +291,19 @@ export class VmExecutor implements Executor {
     try {
       run.f = freshFolder(run.f!.dir);
       run.steps = new Steps(id, ctx, this.d.procs, (l) => appendLog(run.f!, l, NOTE));
+      const shares = await this.shares(run, o.mounts ?? {});
+      if (typeof shares === "string") return this.failed(run, "prestart", shares);
       const why = await this.bootVm(run, o.image!, it.memoryGB, o.cpus);
       if (why) return this.failed(run, "vm", why);
       if (run.cleaning) return;
       const g = GUEST[run.kind];
       const work = `${g.home}/work`;
+      for (const [name, key] of Object.entries(o.mounts ?? {})) {
+        run.steps.setup(say("vm.step-mount", { name }));
+        const bad = await this.mount(run, name, Buffer.from(key, "hex"));
+        if (bad) return this.failed(run, "prestart", bad);
+        if (run.cleaning) return;
+      }
       if (o.source) {
         run.steps.setup(say("vm.step-send"));
         const a = await sourceIn(ctx.dir(id), o.source);
@@ -329,6 +340,55 @@ export class VmExecutor implements Executor {
     } finally {
       this.d.guard.release(run.vm);
     }
+  }
+
+  // A job's buckets: each one's ciphertext folder and the VM's rclone, shared read-only as the VM boots.
+  private async shares(run: VmRun, mounts: Record<string, string>): Promise<string | undefined> {
+    const names = Object.keys(mounts);
+    if (!names.length) return undefined;
+    const b = this.d.buckets;
+    const rc = b ? await b.rclone(run.kind) : { why: say("storage.down", { mac: "" }) };
+    if ("why" in rc) return say("vm.no-rclone", { why: rc.why, name: names[0]! });
+    const dirs = [`tb-rclone:${rc.dir}:ro`];
+    for (const n of names) {
+      const f = b?.folder(n);
+      if (!f) return say("vm.no-bucket", { name: n, mac: say("words.this-mac") });
+      dirs.push(`tb-bucket-${n}:${f}:ro`);
+    }
+    run.dirs = dirs;
+    return undefined;
+  }
+
+  // One bucket, mounted read-only at ~/buckets/NAME: rclone's crypt over the shared ciphertext, NFS on macOS (no
+  // kernel extension, no admin rights) and FUSE on Linux. Its key goes in on standard input, never on a command
+  // line. Up once the mount answers, or why not.
+  private async mount(run: VmRun, name: string, key: Buffer): Promise<string | undefined> {
+    const t = this.d.tart;
+    const g = GUEST[run.kind];
+    const at = `${g.home}/buckets/${name}`;
+    // macOS mounts a VM's shared folders by itself; Linux takes them as one virtiofs tag, mounted once.
+    const shared = run.kind === "macos" ? "/Volumes/My Shared Files" : "/mnt/taskbox"; // not copy: paths in the VM
+    if (run.kind === "linux") {
+      // not copy: a script run in the VM
+      const r = await t.execRun(run.vm, ["/bin/sh", "-c", 'mountpoint -q "$1" || { sudo -n mkdir -p "$1" && sudo -n mount -t virtiofs com.apple.virtio-fs.automount "$1"; }', "sh", shared], 30_000);
+      if (!r.ok) return say("vm.cant-mount", { name, said: r.stderr.trim().slice(0, 200) || exitText(r.exit) });
+    }
+    const env = { ...RCLONE_BASE, ...cryptOverFolder("b", `${shared}/tb-bucket-${name}`, key) };
+    const said = new Kept(4_000);
+    const child = t.exec(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && eval "$(cat)" && shift && exec "$@"', "sh", at, ...mountArgv(run.kind, `${shared}/tb-rclone/rclone`, "b", at)], {
+      stdin: exportsOf(env),
+      onLine: (l) => said.push(l),
+    });
+    (run.mounts ??= []).push(child);
+    // not copy: a script run in the VM
+    const check = run.kind === "macos" ? '/sbin/mount | /usr/bin/grep -qF " on $1 ("' : 'mountpoint -q "$1"';
+    for (let i = 0; i < 30 && !run.cleaning; i++) {
+      const r = await t.execRun(run.vm, ["/bin/sh", "-c", check, "sh", at], 15_000);
+      if (r.ok) return undefined;
+      await this.d.procs.sleep(1_000);
+    }
+    child.kill("KILL");
+    return say("vm.cant-mount", { name, said: said.text().split("\n").slice(-2).join(" / ") || say("words.said-nothing") });
   }
 
   private up(run: VmRun, maxMinutes?: number): void {
@@ -370,7 +430,7 @@ export class VmExecutor implements Executor {
     if (run.cleaning) return undefined;
     run.steps?.setup(say("vm.step-start"));
     // A private item's Tart lines are its own: the Mac's log gets none of them.
-    const boot = t.boot(run.vm, (l) => void (!this.isPrivate(run) && run.ctx.log(say("vm.tart-line", { vm: run.vm, line: l }))));
+    const boot = t.boot(run.vm, (l) => void (!this.isPrivate(run) && run.ctx.log(say("vm.tart-line", { vm: run.vm, line: l }))), run.dirs);
     run.boot = boot;
     run.booted = true;
     void boot.exited.then((exit) => {
@@ -455,6 +515,7 @@ export class VmExecutor implements Executor {
     const o = orderOf(ctx.payload(id), true);
     if (typeof o !== "string" && o.outputs?.length && run.booted && !run.ended && run.f) await this.fetchOutputs(run, o.outputs);
     run.cmd?.kill("KILL");
+    for (const m of run.mounts ?? []) m.kill("KILL");
     await this.stopVm(run);
     ctx.report({ type: "cleaned-up", id });
   }

@@ -1638,3 +1638,31 @@ describe("L9: a clock set back never freezes the engine", () => {
     b.no({ type: "extend", by: b.me(), id: "s1", forMs: H }, /24 h|less/);
   });
 });
+
+describe("Storage and buckets", () => {
+  test("on, buckets made, changed and removed, wound down, cancelled, closed, kept and deleted", () => {
+    const b = paired(installed());
+    const on = { ...ALL_OFFERS, storage: true };
+    b.no({ type: "storage-cancel", by: b.me() }, /nothing to close/); // ST.x
+    b.ok({ type: "set-offers", by: b.me(), offers: on }); // ST1
+    const spec = { name: "art", level: "paired" as const, historyDays: 7 };
+    b.ok({ type: "bucket-create", by: b.from(), bucket: spec }); // BK1
+    b.no({ type: "bucket-create", by: b.from(), bucket: spec }, /already holds/); // BK1.x
+    b.ok({ type: "bucket-set", by: b.from(), bucket: { ...spec, historyDays: 3 } }); // BK2
+    b.ok({ type: "bucket-remove", by: b.from(), name: "art" }); // BK3
+    b.ok({ type: "agent-started", version: "4.0.0", alive: [] }); // BK5
+    b.ok({ type: "bucket-gone", name: "art" }); // BK4
+    b.ok({ type: "set-offers", by: b.me(), offers: ALL_OFFERS }); // ST2
+    b.ok({ type: "storage-cancel", by: b.me() }); // ST4
+    b.ok({ type: "storage-close", by: b.me(), keep: true, days: 1 }); // ST3
+    b.tick(25 * H); // ST5
+    expect(b.m.storage.state).toBe("closing");
+    b.ok({ type: "storage-closed" }); // ST6
+    b.ok({ type: "storage-delete", by: b.me() }); // ST8
+    b.ok({ type: "set-offers", by: b.me(), offers: on });
+    b.ok({ type: "storage-close", by: b.me(), keep: true, now: true });
+    b.ok({ type: "storage-closed" });
+    b.tick(31 * 24 * H); // ST7
+    expect(b.m.storage.state).toBe("off");
+  });
+});

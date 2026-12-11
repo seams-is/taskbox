@@ -18,6 +18,10 @@ import { CLI_LINK, LABEL, unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import type { DataDeps } from "./remove-data.ts";
 import { Tart } from "./work/tart.ts";
+import { keychainKeys, type KeyStore } from "./storage/keys.ts";
+import { StoreServer } from "./storage/server.ts";
+import { ensureTool } from "./storage/tools.ts";
+import type { BucketSpec } from "../engine/index.ts";
 import { type Allow, httpTransport, peerListener } from "./net.ts";
 import { type Handler, listen } from "./socket.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
@@ -308,9 +312,31 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
         if (!r.ok) return done(r);
         done({ ok: true, said: "said" in r ? r.said : String(r.body.said ?? "") });
       })();
+    // Buckets (storage/buckets.ts): made with their key kept here, removed, or opened for rclone on this Mac.
+    case "bucket":
+      return bucketOp(a, on ?? a.model.self.name, req).then(done);
     default:
       return done({ ok: false, why: say("service.unknown-op", { op: String(req.op) }) });
   }
+}
+
+async function bucketOp(a: Agent, host: string, req: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
+  const name = String(req.name ?? "");
+  if (req.do === "make") return { ...(await a.buckets.make(host, req.spec as BucketSpec)) };
+  if (req.do === "remove") return { ...(await a.buckets.remove(host, name, proof)) };
+  if (req.do === "key") {
+    const r = await a.buckets.key(host, name);
+    return "why" in r ? { ok: false, why: r.why } : { ok: true, key: r.key.toString("hex") };
+  }
+  if (req.do === "open") {
+    const r = await a.buckets.open(host, name, req.write === true);
+    if ("why" in r) return { ok: false, why: r.why };
+    const rclone = await ensureTool({ run: realRun, fetch: (u, i) => fetch(u, i), support: a.d.paths.dir }, "rclone");
+    if (!rclone.ok) return { ok: false, why: rclone.why };
+    return { ok: true, key: r.key.toString("hex"), url: r.url, access: r.creds.access, secret: r.creds.secret, until: r.creds.until, rclone: rclone.path };
+  }
+  return { ok: false, why: say("service.unknown-op", { op: `bucket ${String(req.do)}` }) }; // not copy: the op's name
 }
 
 // taskbox check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
@@ -375,6 +401,8 @@ export interface ShellParts {
   about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
   restart?(): void; // taskbox restart: ends this process cleanly, and launchd starts it again
   connect?: Connector; // Connect GitHub in the person's browser (setup/github.ts)
+  storage?: StoreServer; // the store, run while this Mac offers storage (storage/server.ts)
+  keys?: KeyStore; // this Mac's bucket keys: its Keychain
   data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
   made?(a: Agent): void; // the agent, before it starts: the restarter reads its model from it
   // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (taskbox quit).
@@ -395,6 +423,8 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     ...(p.restart ? { restart: p.restart } : {}),
     ...(u ? { restartDue: () => u.restartDue() } : {}),
     ...(p.connect ? { connect: p.connect } : {}),
+    ...(p.storage ? { storage: p.storage } : {}),
+    ...(p.keys ? { keys: p.keys } : {}),
     // Taskbox checks for updates, so with it closed here nothing would: say so rather than "checking".
     update: p.update ? async () => (made && made.appOpen > 0 ? p.update!() : { ok: false, why: say("update.app-closed", { mac: await p.host.name() }) }) : async () => ({ ok: false, why: say("update.not-installed", { mac: await p.host.name() }) }),
   });
@@ -513,7 +543,15 @@ export async function runAgent(exe: string): Promise<never> {
   };
   // Only the pinned Tart that setup downloaded, by its full path. VM work waits on the softnet check until the
   // pkg's Softnet is in place. GitHub's runners come with Connect GitHub.
+  const storeServer = new StoreServer({ procs: realProcs(realClock), run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, log, tailnet: () => base.tailnetAddress() });
   const work = workExecutors({
+    buckets: {
+      folder: (name) => storeServer.folderOf(name),
+      rclone: async (os) => {
+        const t = await ensureTool({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }, os === "macos" ? "rclone" : "rcloneLinux");
+        return t.ok ? { dir: dirname(t.path) } : { why: t.why };
+      },
+    },
     procs: realProcs(realClock),
     tart: { bin: tartPath(paths.dir), home, softnet: SOFTNET },
     uid,
@@ -531,6 +569,8 @@ export async function runAgent(exe: string): Promise<never> {
       paths, clock: realClock, uid, key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log,
+      storage: storeServer,
+      keys: keychainKeys(realRun, home),
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
       ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),

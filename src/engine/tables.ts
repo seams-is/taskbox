@@ -7,13 +7,14 @@ import { blockedBy, failingNow, reasonText, load, lowered, loweredText, needText
 import type { Code } from "./engine.ts";
 import { cutOff } from "./observed.ts";
 import {
+  BUCKETS_MAX, DAY_MS, EXPIRE_MAX_DAYS, HISTORY_MAX_DAYS, STORE_KEPT_MS, WIND_DOWN_DAYS, WIND_DOWN_MAX_DAYS,
   ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, LOST_MS, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
-import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
-import { ACTIVE, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
+import type { BucketSpec, BucketState, Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState, StorageState } from "./types.ts";
+import { ACTIVE, BUCKET_LEVELS, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
-export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "box";
+export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "storage" | "bucket" | "box";
 export interface Cascade {
   to: "done" | "failed" | "cancelled" | "closed";
   reason: string;
@@ -83,6 +84,10 @@ export function stateOf(m: Model, dim: RowDim, key: string): string {
       return m.warm[key] ? "warm" : "none";
     case "pairing":
       return m.peers[key]?.pairing ?? "not-paired";
+    case "storage":
+      return m.storage.state;
+    case "bucket":
+      return m.storage.buckets[key]?.state ?? "none";
     case "box":
       return "box";
   }
@@ -123,6 +128,14 @@ export function setState(m: Model, dim: RowDim, key: string, to: string, now: nu
       return;
     case "pairing":
       if (m.peers[key]) m.peers[key]!.pairing = to as Model["peers"][string]["pairing"];
+      return;
+    case "storage":
+      if (m.storage.state !== to) m.storage.since = now;
+      m.storage.state = to as StorageState;
+      return;
+    case "bucket":
+      if (to === "none") delete m.storage.buckets[key];
+      else if (m.storage.buckets[key]) m.storage.buckets[key]!.state = to as BucketState;
       return;
     case "box":
       return;
@@ -201,6 +214,8 @@ const installRows: Row[] = [
       const e = E<"remove">(c);
       if (e.by.mac !== c.m.self.name) return say("install.remove-here");
       if (!e.by.person) return say("install.remove-person");
+      // Storage holds other Macs' data: it closes first, by its own flow (ST rows), and a kept store stays.
+      if (c.m.storage.state !== "off" && c.m.storage.state !== "off-kept") return say("storage.close-first", { mac: c.m.self.name });
       const n = busyWith(c.m);
       return n && !E<"remove">(c).now ? (n === 1 ? say("install.remove-running-one") : say("install.remove-running", { n })) : undefined;
     },
@@ -1138,6 +1153,135 @@ const pairingRows: Row[] = [
   { id: "P9", dim: "pairing", on: ["handover-taken"], from: ["paired"], to: "paired", run: (c) => void delete c.m.peers[c.key]!.handover },
 ];
 
+
+// --- Storage (docs/storage.md) ------------------------------------------------------------------------------
+
+// The storage offer: turned on and off through set-offers (B.offers), which fires ST1, ST2 and ST4. Off winds down
+// by default: every bucket is read-only until the date, so each owner can bring its data back, then it closes.
+// Closing now, finishing early and deleting a kept store take the person here. Entering Off is the only way the
+// store leaves disk (invariant 27).
+const st = (c: Ctx) => c.m.storage;
+// The offer as the store now is: on while it is open, else not set at all.
+function storageOffered(c: Ctx, on: boolean): void {
+  const { storage: _, ...rest } = c.m.settings.offers;
+  c.m.settings.offers = on ? { ...rest, storage: true } : rest;
+}
+function windDown(c: Ctx, days: number | undefined, keep: boolean): void {
+  if (days !== undefined || st(c).until === undefined) st(c).until = c.now + (days ?? WIND_DOWN_DAYS) * DAY_MS;
+  st(c).keep = keep;
+  storageOffered(c, false);
+}
+// The store goes: entering Off drops every bucket's record with it.
+function storeGone(c: Ctx): void {
+  st(c).buckets = {};
+  delete st(c).until;
+  delete st(c).keep;
+  c.out.push({ do: "delete-store" });
+}
+const closeDays = (c: Ctx) => {
+  const d = E<"storage-close">(c).days;
+  return d === undefined || (Number.isInteger(d) && d >= 1 && d <= WIND_DOWN_MAX_DAYS) ? undefined : say("storage.bad-days", { max: WIND_DOWN_MAX_DAYS });
+};
+const storagePerson = (what: string) => (c: Ctx): Why | undefined => (isCommand(c.e) && c.e.by.person ? undefined : { why: say("storage.needs-person", { what, mac: c.m.self.name }), code: "needs-person" });
+const storageRows: Row[] = [
+  {
+    id: "ST1", dim: "storage", on: ["cascade"], from: ["off", "off-kept"], to: "on",
+    run: (c) => {
+      delete st(c).until;
+      delete st(c).keep;
+      c.out.push({ do: "notify", text: say("storage.on", { mac: c.m.self.name }) });
+    },
+  },
+  { id: "ST2", dim: "storage", on: ["cascade"], from: ["on"], to: "winding-down", run: (c) => windDown(c, undefined, true) },
+  // Close: wind down (by the date, or days from now), or close now, which takes the person here.
+  {
+    id: "ST3", dim: "storage", on: ["storage-close"], from: ["on", "winding-down"], to: (c) => (E<"storage-close">(c).now ? "closing" : "winding-down"), reaches: ["closing", "winding-down"],
+    guard: (c) => (E<"storage-close">(c).now ? storagePerson(say("storage.what-close-now"))(c) : closeDays(c)),
+    run: (c) => {
+      const e = E<"storage-close">(c);
+      if (!e.now) return windDown(c, e.days, e.keep);
+      st(c).keep = e.keep;
+      delete st(c).until;
+      storageOffered(c, false);
+    },
+  },
+  {
+    id: "ST4", dim: "storage", on: ["storage-cancel", "cascade"], from: ["winding-down"], to: "on",
+    run: (c) => {
+      delete st(c).until;
+      delete st(c).keep;
+      storageOffered(c, true);
+    },
+  },
+  { id: "ST5", dim: "storage", on: ["tick"], from: ["winding-down"], to: "closing", guard: (c) => (st(c).until !== undefined && c.now >= st(c).until! ? undefined : "date-ahead"), run: (c) => void delete st(c).until },
+  {
+    id: "ST6", dim: "storage", on: ["storage-closed"], from: ["closing"], to: (c) => (st(c).keep ? "off-kept" : "off"), reaches: ["off-kept", "off"],
+    run: (c) => {
+      if (!st(c).keep) return storeGone(c);
+      st(c).until = c.now + STORE_KEPT_MS;
+      delete st(c).keep;
+    },
+  },
+  { id: "ST7", dim: "storage", on: ["tick"], from: ["off-kept"], to: "off", guard: (c) => (st(c).until !== undefined && c.now >= st(c).until! ? undefined : "kept"), run: storeGone },
+  { id: "ST8", dim: "storage", on: ["storage-delete"], from: ["off-kept"], to: "off", guard: storagePerson(say("storage.what-delete")), run: storeGone },
+  // Asked of a store that isn't there: said plainly, never a bug.
+];
+
+// A bucket here: made, changed and removed only by its owner, the Mac that made it, while storage is on (made)
+// or serves (changed, removed). Removing deletes its data and history (delete-bucket), then BK4 drops its record.
+const BUCKET_NAME = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const bkt = (c: Ctx) => c.m.storage.buckets[c.key]!;
+const known = (m: Model) => new Set([m.self.name, ...Object.values(m.peers).filter((p) => p.pairing === "paired").map((p) => p.name)]);
+export function bucketProblem(m: Model, b: BucketSpec): string | undefined {
+  if (typeof b?.name !== "string" || !BUCKET_NAME.test(b.name) || b.name.includes("--")) return say("bucket.bad-name", { name: String(b?.name) });
+  if (!BUCKET_LEVELS.includes(b.level)) return say("bucket.bad-level");
+  if (!Number.isInteger(b.historyDays) || b.historyDays < 0 || b.historyDays > HISTORY_MAX_DAYS) return say("bucket.bad-history", { max: HISTORY_MAX_DAYS });
+  if (b.expireDays !== undefined && (!Number.isInteger(b.expireDays) || b.expireDays < 1 || b.expireDays > EXPIRE_MAX_DAYS)) return say("bucket.bad-expire", { max: EXPIRE_MAX_DAYS });
+  const macs = known(m);
+  for (const list of [b.readers, b.writers]) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length > 64) return say("bucket.bad-macs");
+    const odd = list.find((x) => typeof x !== "string" || !macs.has(x));
+    if (odd !== undefined) return say("bucket.unknown-mac", { mac: String(odd), me: m.self.name });
+  }
+  if (b.level === "paired" && b.readers?.length) return say("bucket.readers-private");
+  return undefined;
+}
+const specOf = (b: BucketSpec): BucketSpec => ({
+  name: b.name,
+  level: b.level,
+  historyDays: b.historyDays,
+  ...(b.readers?.length ? { readers: [...new Set(b.readers)].sort() } : {}),
+  ...(b.writers?.length ? { writers: [...new Set(b.writers)].sort() } : {}),
+  ...(b.expireDays !== undefined ? { expireDays: b.expireDays } : {}),
+});
+const ownerOnly = (c: Ctx) => (who(c) === bkt(c).owner ? undefined : say("bucket.owner-only", { name: c.key, owner: bkt(c).owner, mac: c.m.self.name }));
+const serves = (c: Ctx) => (c.m.storage.state === "on" || c.m.storage.state === "winding-down" ? undefined : say("storage.not-on", { mac: c.m.self.name }));
+const bucketRows: Row[] = [
+  {
+    id: "BK1", dim: "bucket", on: ["bucket-create"], from: ["none"], to: "live",
+    guard: (c) => {
+      const s = c.m.storage;
+      if (s.state === "winding-down") return say("storage.read-only", { mac: c.m.self.name, date: dateText(s.until) });
+      if (s.state !== "on") return say("storage.not-on", { mac: c.m.self.name });
+      if (Object.keys(s.buckets).length >= BUCKETS_MAX) return say("bucket.too-many", { max: BUCKETS_MAX, mac: c.m.self.name });
+      return bucketProblem(c.m, E<"bucket-create">(c).bucket);
+    },
+    run: (c) => void (c.m.storage.buckets[c.key] = { ...specOf(E<"bucket-create">(c).bucket), state: "live", owner: who(c), since: c.now }),
+  },
+  {
+    id: "BK2", dim: "bucket", on: ["bucket-set"], from: ["live"], to: KEEP,
+    guard: (c) => ownerOnly(c) ?? serves(c) ?? bucketProblem(c.m, E<"bucket-set">(c).bucket),
+    run: (c) => void (c.m.storage.buckets[c.key] = { ...specOf(E<"bucket-set">(c).bucket), state: "live", owner: bkt(c).owner, since: bkt(c).since }),
+  },
+  { id: "BK3", dim: "bucket", on: ["bucket-remove"], from: ["live"], to: "removing", guard: (c) => ownerOnly(c) ?? serves(c), run: (c) => void c.out.push({ do: "delete-bucket", name: c.key }) },
+  { id: "BK4", dim: "bucket", on: ["bucket-gone"], from: ["removing"], to: "none" },
+  // A restart while its data was being deleted: the deletion runs again, from where it stopped.
+  { id: "BK5", dim: "bucket", on: ["agent-started"], from: ["removing"], to: KEEP, run: (c) => void c.out.push({ do: "delete-bucket", name: c.key }) },
+];
+// A date as the person reads it, in UTC: the engine has no time zone.
+export const dateText = (at: number | undefined) => (at === undefined ? "" : new Date(at).toISOString().slice(0, 10));
+
 // --- The box's settings and observed facts ---------------------------------------------------------------
 
 // What B.prune drops: every finished item and service whose record is older than KEPT_MS, and the oldest
@@ -1192,11 +1336,20 @@ const boxRows: Row[] = [
       const l = load(c.m);
       if (caps && WORK_KINDS.some((k) => !Number.isInteger(caps[k]) || caps[k] < 0 || caps[k] > CAP_MAX || caps[k] < l.perKind[k])) return say("box.bad-caps", { max: CAP_MAX });
       // Lowering a safety setting takes the person here (Touch ID or the Mac's password); raising one, nothing.
+      if (e.offers.storage && c.m.storage.state === "closing") return say("storage.closing-now", { mac: c.m.self.name });
       const low = lowered(c.m.settings, e.offers, caps);
       return low.length && !e.by.person ? { why: loweredText(c.m.self.name, low), code: "needs-person" } : undefined;
     },
     run: (c) => {
+      const was = !!c.m.settings.offers.storage;
       c.m.settings.offers = { ...E<"set-offers">(c).offers };
+      if (!c.m.settings.offers.storage) delete c.m.settings.offers.storage;
+      // Storage follows its offer: on opens it (or cancels a wind-down), off winds it down (ST1, ST4, ST2).
+      const want = !!c.m.settings.offers.storage;
+      const s = c.m.storage.state;
+      if (want && !was && (s === "off" || s === "off-kept")) c.go("ST1", "");
+      else if (want && s === "winding-down") c.go("ST4", "");
+      else if (!want && was && s === "on") c.go("ST2", "");
       const caps = E<"set-offers">(c).caps;
       if (caps) c.m.settings.caps = { ...caps };
       // A token never stays on a box that now takes no secrets: its services close, and queued work that carries
@@ -1264,7 +1417,7 @@ const boxRows: Row[] = [
   },
 ];
 
-export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...pairingRows, ...boxRows];
+export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...pairingRows, ...storageRows, ...bucketRows, ...boxRows];
 
 // Which instance an event acts on, for each dimension.
 export function keyOf(dim: RowDim, e: Event): string | undefined {
@@ -1282,6 +1435,8 @@ export function keyOf(dim: RowDim, e: Event): string | undefined {
       return x.step;
     case "need":
       return e.type.startsWith("connect-") ? "github" : (e as Partial<{ need: Need }>).need;
+    case "bucket":
+      return (e as Partial<{ name: string; bucket: BucketSpec }>).name ?? (e as Partial<{ bucket: BucketSpec }>).bucket?.name;
     default:
       return "";
   }

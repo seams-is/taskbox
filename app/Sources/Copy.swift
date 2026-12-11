@@ -497,6 +497,30 @@ enum Copy {
   static let macsNotSetUp = "taskbox not set up yet"
   // macs.not-answering (label)
   static let macsNotAnswering = "taskbox not answering"
+  // setting.storage (label)
+  static let settingStorage = "Storage"
+  // app.settings.storage-help (label)
+  static let appSettingsStorageHelp = "keep encrypted buckets here for this Mac and its paired Macs, which alone hold their keys. Turned off, it winds down read-only over 7 days, so each Mac can bring its buckets back"
+  // app.storage.keep-open (label)
+  static let appStorageKeepOpen = "Keep open"
+  // app.storage.close-now (label)
+  static let appStorageCloseNow = "Close now…"
+  // app.storage.delete (label)
+  static let appStorageDelete = "Delete kept data…"
+  // app.person-asked-storage (label)
+  static func appPersonAskedStorage(reason: String) -> String { "taskbox storage, on this Mac's command line, asks to \(reason)" }
+  // app.person.storage-close (label)
+  static func appPersonStorageClose(mac: String) -> String { "close storage on \(mac) now, before its date: buckets other Macs haven't brought back can't be read again" }
+  // app.person.storage-delete (label)
+  static func appPersonStorageDelete(mac: String) -> String { "delete the storage kept on \(mac): every bucket's data goes, for good" }
+  // cli.bucket.history (label)
+  static func cliBucketHistory(size: String, days: String) -> String { "+\(size) old versions (\(days) days)" }
+  // cli.storage.state (label)
+  static func cliStorageState(mac: String, state: String) -> String { "\(mac): storage \(state)" }
+  // cli.storage.winding-down (label)
+  static func cliStorageWindingDown(mac: String, date: String) -> String { "\(mac): storage read-only, closing on \(date)" }
+  // cli.storage.kept (label)
+  static func cliStorageKept(mac: String, date: String) -> String { "\(mac): storage closed, its data kept until \(date)" }
   // app.refused-no-reason (bug)
   static let appRefusedNoReason = "taskbox refused, without a reason: \(Copy.bug)"
   // remove.root-left (fix)

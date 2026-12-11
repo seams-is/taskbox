@@ -60,7 +60,30 @@ struct ViewData: Decodable {
   let needsYou: [NeedsYou]
   let alarms: [Alarm]
   let banner: String?
-  enum CodingKeys: String, CodingKey { case me = "self", offered, peers, needsYou, alarms, banner }
+  let storage: [StorageRow]? // each Mac's storage this one can use, this Mac's first (none before 4.0.0-rc.7)
+  enum CodingKeys: String, CodingKey { case me = "self", offered, peers, needsYou, alarms, banner, storage }
+}
+
+// A Mac's storage and its buckets, as taskbox storage shows them (StorageStatus in src/engine/types.ts).
+struct StorageRow: Decodable, Identifiable {
+  let mac: String
+  let state: String // on, winding-down, closing, off-kept
+  let until: Double? // winding down: when it closes; kept: when the data goes
+  let up: Bool?
+  let why: String?
+  let buckets: [BucketRow]
+  var id: String { mac }
+}
+
+struct BucketRow: Decodable, Identifiable {
+  let name: String
+  let owner: String
+  let level: String
+  let readers: [String]?
+  let live: Double?
+  let history: Double?
+  let historyDays: Int
+  var id: String { name }
 }
 
 struct ItemRow: Decodable, Identifiable {

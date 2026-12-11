@@ -497,6 +497,8 @@ export const SHELL = {
   "does.outputs-got": { kind: "label", text: "be told a private job's outputs arrived" },
   "does.items": { kind: "label", text: "list jobs that finished more than a day ago" },
   "does.hand-over": { kind: "label", text: "take a paired Mac's new approval key" },
+  "does.bucket-creds": { kind: "label", text: "give out keys to its buckets" },
+  "does.bucket-key": { kind: "label", text: "share a bucket's key" },
   // The background process itself (agent.ts): why it started, how it stops, what it does each turn.
   "started.damaged-previous": { kind: "label", text: "its saved state was damaged: recovered from the copy before it" },
   "started.damaged-fresh": { kind: "label", text: "its saved state was damaged: started afresh" },

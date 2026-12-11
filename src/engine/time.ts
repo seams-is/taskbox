@@ -40,6 +40,18 @@ export const KEPT_MS = 30 * D;
 export const KEPT_MAX = 5000;
 export const FILES_KEPT_MS = 7 * D;
 export const PRIVATE_FILES_KEPT_MS = 24 * H;
+// Storage (docs/storage.md): old versions kept 7 days unless a bucket says otherwise, never more than 30; a
+// wind-down lasts 7 days unless the person says otherwise (1 to 90); a kept store stays 30 days; uploads left
+// unfinished go after 24 h; at most 100 buckets on one Mac.
+export const HISTORY_DAYS = 7;
+export const HISTORY_MAX_DAYS = 30;
+export const EXPIRE_MAX_DAYS = 3650;
+export const WIND_DOWN_DAYS = 7;
+export const WIND_DOWN_MAX_DAYS = 90;
+export const STORE_KEPT_MS = 30 * D;
+export const STALE_UPLOAD_MS = 24 * H;
+export const BUCKETS_MAX = 100;
+export const DAY_MS = D;
 export const MEMORY_SPARE_GB = 4; // memory.ts
 export const MACOS_VM_LIMIT = 2; // Apple's limit per Mac
 

@@ -7,7 +7,7 @@ import { reach } from "./observed.ts";
 import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
 import { CONNECT_MS, KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_MAX_MS } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
-import { ACTIVE, ADMISSION, CONNECTING, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
+import { ACTIVE, ADMISSION, BUCKET, CONNECTING, STORAGE, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
 
 interface StepContext {
@@ -22,7 +22,7 @@ interface Broken {
   text: string;
 }
 
-const STORED = ["self", "install", "admission", "items", "services", "warm", "peers", "settings", "facts"];
+const STORED = ["self", "install", "admission", "items", "services", "warm", "peers", "settings", "storage", "facts"];
 const started = (prev: Model, next: Model): Item[] =>
   Object.values(next.items).filter((i) => (i.state === "starting" || i.state === "running") && !["starting", "running", "ending"].includes(prev.items[i.id]?.state ?? "none"));
 const newWarm = (prev: Model, next: Model) => Object.keys(next.warm).filter((v) => !prev.warm[v]);
@@ -299,6 +299,38 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
       return undefined;
     },
   },
+  {
+    // Storage (docs/storage.md): a bucket is made only while storage is on, and none is kept once the store is gone.
+    n: 25, name: "Buckets are made only while storage is on",
+    check: (m, c) => {
+      const made = Object.keys(m.storage.buckets).find((b) => !c.prev.storage.buckets[b]);
+      if (made && m.storage.state !== "on") return say("invariant.bucket-not-on", { name: made, state: m.storage.state });
+      const n = Object.keys(m.storage.buckets).length;
+      return m.storage.state === "off" && n ? say("invariant.bucket-without-store", { n }) : undefined;
+    },
+  },
+  {
+    // Every owner Mac was given a date to bring its buckets back: closing comes only on that date, or by a person's yes.
+    n: 26, name: "Storage closes only on its date or a person's yes",
+    check: (m, c) => {
+      if (m.storage.state !== "closing" || c.prev.storage.state === "closing") return undefined;
+      const e = c.event;
+      const dated = e.type === "tick" && c.prev.storage.until !== undefined && c.now >= c.prev.storage.until;
+      return dated || (isCommand(e) && e.by.person === true) ? undefined : say("invariant.closed-unasked");
+    },
+  },
+  {
+    // The store holds every bucket's data: it leaves disk only as storage enters Off, and a bucket's data only
+    // while that bucket is being removed by its owner.
+    n: 27, name: "Data leaves disk only by its own flow",
+    check: (m, c) => {
+      for (const e of c.effects) {
+        if (e.do === "delete-store" && !(m.storage.state === "off" && c.prev.storage.state !== "off")) return say("invariant.store-deleted");
+        if (e.do === "delete-bucket" && m.storage.buckets[e.name]?.state !== "removing") return say("invariant.bucket-deleted", { name: e.name });
+      }
+      return undefined;
+    },
+  },
 ];
 
 export function checkInvariants(m: Model, c: StepContext): Broken[] {
@@ -326,6 +358,8 @@ export function checkTables(): string[] {
     service: SERVICE,
     pairing: PAIRING,
     need: NEED_STATES,
+    storage: STORAGE,
+    bucket: BUCKET,
   };
   const out: string[] = [];
   for (const r of ROWS) {
@@ -336,6 +370,8 @@ export function checkTables(): string[] {
     for (const s of list) {
       if (dim === "item" && isFinal(s as Item["state"])) continue;
       if (dim === "service" && !isOpenService(s as Service["state"])) continue;
+      // Storage is off until a person turns its offer on: set-offers (B.offers) opens it through ST1.
+      if (dim === "storage" && s === "off") continue;
       const leaves = ROWS.some((r) => r.dim === dim && r.from.includes(s) && r.to !== s && r.to !== "=" && r.on.some((t) => t !== "cascade"));
       if (!leaves) out.push(say("invariant.stuck", { dim, state: s }));
     }

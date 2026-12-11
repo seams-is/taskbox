@@ -64,7 +64,7 @@ enum Person {
   }
 
   // The settings a set-offers yes names, as the agent reads them (offersId in src/shell/person.ts).
-  static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private"]
+  static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private", "storage"]
   static func offersId(_ offers: [String: Bool], caps: [String: Int]?) -> String {
     let on = offerKeys.filter { offers[$0] == true }.joined(separator: "+")
     let tail = caps.map { ";\($0["macos"] ?? 0),\($0["linux"] ?? 0),\($0["host"] ?? 0)" } ?? ""
@@ -135,6 +135,10 @@ enum PersonAsks {
       yes = ("set-offers", Person.offersId(offers, caps: a.event.caps), Copy.appPersonAsked(reason: Person.offersReason(me: s.name, offers: offers, caps: a.event.caps)))
     } else if a.event.type == "set-whole-mac", let name = a.event.account?.name {
       yes = ("set-whole-mac", name, Copy.appPersonAskedSetup(reason: Copy.appPersonWholeMac(mac: s.name, name: name)))
+    } else if a.event.type == "storage-close" {
+      yes = ("storage-close", s.name, Copy.appPersonAskedStorage(reason: Copy.appPersonStorageClose(mac: s.name)))
+    } else if a.event.type == "storage-delete" {
+      yes = ("storage-delete", s.name, Copy.appPersonAskedStorage(reason: Copy.appPersonStorageDelete(mac: s.name)))
     } else {
       return
     }
