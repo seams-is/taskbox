@@ -1,6 +1,6 @@
 // Tests never touch the machine or its users' tools: HOME is a temp folder and PATH holds system
 // folders only.
-import { afterAll, afterEach, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeEach, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,6 +48,11 @@ afterEach(() => {
 });
 // A preload's afterAll runs once, after the last file.
 afterAll(() => forceRemove(run));
+
+// A test's time limit, unless it sets its own: 20 s, not bun's 5 s. Under --concurrent --parallel a limit
+// counts the work of the file's other tests and shares the machine with the other files, so a test with
+// under a second of work of its own can take several. The limit is there to stop a test that hangs.
+setDefaultTimeout(20_000);
 
 // A test that does more than about 50 ms of work alone is test.serial: it runs real processes,
 // drives the agent through hours of fake time (test/shell-kit.ts), or
