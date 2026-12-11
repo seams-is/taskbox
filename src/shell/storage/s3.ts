@@ -2,6 +2,7 @@
 // listings and deletions, and versitygw's admin API (accounts). Signed with SigV4 (AWS's spec, path-style, one
 // region); every call has a time limit. Bucket data never passes here: rclone moves it, through crypt.
 import { createHash, createHmac } from "node:crypto";
+import { type Clock, realClock } from "../clock.ts";
 
 export interface S3Creds {
   access: string;
@@ -71,7 +72,7 @@ export class S3 {
   constructor(
     private t: S3Target,
     private fetcher: Fetcher = fetch as Fetcher,
-    private now: () => number = Date.now,
+    private clock: Clock = realClock,
     private limitMs = 60_000,
   ) {}
 
@@ -79,8 +80,8 @@ export class S3 {
     const url = new URL(path, this.t.url);
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
     // Signed with the host; sent without it, as fetch sets the same one itself.
-    const { host: _, ...signed } = sign({ method, url, body, creds: this.t.creds, at: new Date(this.now()), headers });
-    const r = await this.fetcher(url.toString(), { method, headers: signed, ...(body ? { body } : {}), signal: AbortSignal.timeout(this.limitMs), ...(this.t.unix ? { unix: this.t.unix } : {}) });
+    const { host: _, ...signed } = sign({ method, url, body, creds: this.t.creds, at: new Date(this.clock.now()), headers });
+    const r = await this.fetcher(url.toString(), { method, headers: signed, ...(body ? { body } : {}), signal: this.clock.timeout(this.limitMs), ...(this.t.unix ? { unix: this.t.unix } : {}) });
     const text = await r.text();
     if (r.status >= 300) throw new S3Error(r.status, tag(text, "Code") ?? String(r.status), `${method} ${path}: ${r.status} ${tag(text, "Code") ?? ""} ${tag(text, "Message") ?? ""}`.trim());
     return text;
