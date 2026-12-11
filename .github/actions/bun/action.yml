@@ -1,19 +1,13 @@
-# Bun for a job: fetched from its release by version, checked against its SHA-256, put on the path.
-# The macOS pin is the one versions.json pins for the box (test/release-workflow.test.ts checks they match).
+# Bun for a job, at its pin in versions.json (bun on macOS, bunLinux on Linux): scripts/fetch.sh fetches it and checks
+# its SHA-256, as every build and check does, then it goes on the path. Needs the repo checked out first.
 name: bun
-description: Fetch bun by version, check its SHA-256, and put it on the path
+description: Bun at its pin in versions.json, checked by SHA-256, on the path
 runs:
   using: composite
   steps:
     - shell: bash
-      env:
-        BUN_VERSION: '1.4.4'
-        MACOS_SHA256: c240d7f0ccb90c263a849fcdb09b7ee62630d921348ed6aafda86b9d577bc510
-        LINUX_SHA256: bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
       run: |
         set -euo pipefail
-        if [ "$RUNNER_OS" = macOS ]; then zip=bun-darwin-aarch64; sha=$MACOS_SHA256; else zip=bun-linux-x64; sha=$LINUX_SHA256; fi
-        curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${zip}.zip"
-        echo "$sha  $RUNNER_TEMP/bun.zip" | shasum -a 256 -c -
-        unzip -q "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP"
-        echo "$RUNNER_TEMP/$zip" >> "$GITHUB_PATH"
+        if [ "$RUNNER_OS" = macOS ]; then pin=bun; zip=bun-darwin-aarch64; else pin=bunLinux; zip=bun-linux-x64; fi
+        dir=$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh "$pin")
+        echo "$dir/$zip" >> "$GITHUB_PATH"

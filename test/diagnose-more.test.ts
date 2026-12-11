@@ -148,6 +148,35 @@ describe("taskbox log --since and --follow", () => {
     expect(here.out.at(-1)).toMatch(/^box is on the network, but taskbox there didn't answer: .*open Taskbox there, then try again$/);
   }, 30_000);
 
+  // The race the test above meets only by chance under load: that Mac quits while a read is open, before it
+  // answers or after. Its network answered (the connection was reset), so it says so, never "couldn't be reached".
+  for (const when of ["before", "after"] as const)
+    e2e(`--follow ends the same when that Mac quits with a read open, ${when} it answers`, async (fm) => {
+      const { here, box } = await twoMacs(fm);
+      write(box.agent.d.paths.log, "before\n");
+      let code: number | undefined;
+      const p = here.cli(["log", "box", "--follow"]).then((c) => void (code = c));
+      await until(fm, "the first lines", () => here.out.includes("before"), 3_000);
+      const receive = box.agent.receive.bind(box.agent);
+      let open = false;
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      spyOn(box.agent, "receive").mockImplementation(async (...a: Parameters<typeof receive>) => {
+        open = true;
+        if (when === "before") await held;
+        const r = await receive(...a);
+        if (when === "after") await held;
+        return r;
+      });
+      await until(fm, "a read to be open", () => open, 3_000);
+      box.stop();
+      release();
+      await until(fm, "the follow to end", () => code !== undefined, 3_000);
+      await p;
+      expect(code).toBe(1);
+      expect(here.out.at(-1)).toMatch(/^box is on the network, but taskbox there didn't answer: /);
+    }, 30_000);
+
   e2e("a Mac whose version reads only its last lines says so", async (fm) => {
     const { here } = await twoMacs(fm);
     here.agent.peers.ops.set("box", ["about"]);

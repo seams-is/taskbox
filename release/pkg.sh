@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # taskbox's installer: release/pkg.sh APP OUT [--notarize]. One pkg, one Installer approval, holding
 #   /Applications/Taskbox.app                               APP as built by app/build.sh (the postinstall gives it to
 #                                                           the person at the screen, so it updates itself, and moves
@@ -13,9 +13,10 @@
 # --notarize sends the signed pkg to Apple with the App Store Connect API key in NOTARY_KEY_FILE, NOTARY_KEY_ID and
 # NOTARY_ISSUER, staples the ticket and prints Gatekeeper's verdict. SOFTNET_DIR: a folder holding softnet and its LICENSE,
 # instead of the pinned download (tests).
-set -eu
+set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
+. "$(dirname "$0")/../scripts/lib.sh"
 # No AppleDouble (._) files for extended attributes in the payload.
 COPYFILE_DISABLE=1
 export COPYFILE_DISABLE
@@ -24,32 +25,17 @@ APP=${1:-} OUT=${2:-} NOTARIZE=${3:-}
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(dirname "$HERE")
 VERSION=$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")
-case "$VERSION" in *[!0-9A-Za-z.-]* | "") echo "failed: $APP has no version"; exit 1 ;; esac
+case "$VERSION" in *[!0-9A-Za-z.-]* | "") fail "$APP has no version (CFBundleShortVersionString): build it with app/build.sh." ;; esac
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
 PKG="$OUT/Taskbox-v$VERSION.pkg"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-pkg.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+remove_at_exit "$WORK"
 
-# Softnet at its pin, checked by hash, kept in a cache between builds.
-if [ -n "${SOFTNET_DIR:-}" ]; then
-  SN=$SOFTNET_DIR
-else
-  url=$(plutil -extract softnet.url raw -o - "$REPO/versions.json")
-  want=$(plutil -extract softnet.sha256 raw -o - "$REPO/versions.json")
-  cache="${XDG_CACHE_HOME:-$HOME/Library/Caches}/taskbox-build"
-  tgz="$cache/softnet-$want.tar.gz"
-  mkdir -p "$cache"
-  if [ ! -f "$tgz" ] || [ "$(shasum -a 256 "$tgz" | cut -c1-64)" != "$want" ]; then
-    echo "downloading Softnet from $url ..."
-    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o "$tgz.part" "$url"
-    [ "$(shasum -a 256 "$tgz.part" | cut -c1-64)" = "$want" ] || { rm -f "$tgz.part"; echo "failed: the Softnet download doesn't match its pin in versions.json"; exit 1; }
-    mv -f "$tgz.part" "$tgz"
-  fi
-  SN="$WORK/softnet-src"
-  mkdir -p "$SN"
-  tar -xzf "$tgz" -C "$SN" softnet LICENSE
-fi
+# Softnet at its pin (scripts/fetch.sh: checked by hash, kept in the cache).
+SN=${SOFTNET_DIR:-$("$REPO/scripts/fetch.sh" softnet)}
+
+step "laying out the pkg's files"
 
 ROOT="$WORK/root"
 SNDIR="$ROOT/Library/Application Support/Taskbox/network"
@@ -73,6 +59,7 @@ codesign --verify --deep --strict "$ROOT/Applications/Taskbox.app"
 for f in preinstall postinstall; do ditto --norsrc --noextattr --noacl "$REPO/src/shell/setup/$f" "$WORK/scripts/$f"; done
 chmod 755 "$WORK/scripts/preinstall" "$WORK/scripts/postinstall"
 
+step "building the pkg"
 # Not relocatable: Installer must place the app in /Applications, never "update" a copy it finds elsewhere.
 pkgbuild --analyze --root "$ROOT" "$WORK/component.plist" > /dev/null
 i=0
@@ -101,20 +88,26 @@ else
   productbuild --package "$WORK/taskbox.pkg" "$PKG" > /dev/null
 fi
 
-# What Installer will place: Softnet root's and setuid, everything root's, no AppleDouble files.
+step "checking what Installer will place" "This is a bug in release/pkg.sh: report it with the lines above."
+# What Installer will place: Softnet root's and setuid, everything root's, no AppleDouble files. Here-strings, not
+# pipes into grep -q: with pipefail, grep -q leaving early would fail the pipe it ends.
 pkgutil --expand "$PKG" "$WORK/expanded"
 bom=$(lsbom "$WORK/expanded/taskbox.pkg/Bom")
-printf '%s\n' "$bom" | grep -q -E "^\./Library/Application Support/Taskbox/network/softnet	104755	0/0" || { echo "failed: Softnet isn't root's and setuid in the pkg"; exit 1; }
-if printf '%s\n' "$bom" | awk -F'\t' '$3 != "0/0"' | grep -q .; then echo "failed: the pkg places files not owned by root"; exit 1; fi
+grep -q -E "^\./Library/Application Support/Taskbox/network/softnet	104755	0/0" <<< "$bom" || fail "Softnet isn't root's and setuid in the pkg. This is a bug in release/pkg.sh: report it."
+notroot=$(awk -F'\t' '$3 != "0/0"' <<< "$bom")
+[ -z "$notroot" ] || fail "the pkg places files not owned by root: $notroot. This is a bug in release/pkg.sh: report it."
 # No AppleDouble (._) files, Finder or Spotlight leftovers.
-stray=$(pkgutil --payload-files "$PKG" | grep -E '(^|/)(\._|\.DS_Store$|__MACOSX|\.Spotlight-V100|\.fseventsd)' || true)
-[ -z "$stray" ] || { echo "failed: the payload holds stray metadata:"; printf '%s\n' "$stray"; exit 1; }
+payload=$(pkgutil --payload-files "$PKG")
+stray=$(grep -E '(^|/)(\._|\.DS_Store$|__MACOSX|\.Spotlight-V100|\.fseventsd)' <<< "$payload" || true)
+[ -z "$stray" ] || fail "the payload holds stray metadata: $stray. This is a bug in release/pkg.sh: report it."
 echo "built $PKG (v$VERSION)"
 
 if [ "$NOTARIZE" = --notarize ]; then
-  [ -n "${INSTALLER:-}" ] && [ -n "${IDENTITY:-}" ] || { echo "failed: --notarize needs IDENTITY and INSTALLER"; exit 1; }
+  [ -n "${INSTALLER:-}" ] && [ -n "${IDENTITY:-}" ] || fail "--notarize needs IDENTITY and INSTALLER (the release run sets them from release/ci-keychain.sh)."
+  step "notarizing the pkg" "xcrun notarytool log ID says why Apple refused it."
   xcrun notarytool submit "$PKG" --key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait | tee "$WORK/notary.txt"
-  grep -q "status: Accepted" "$WORK/notary.txt" || { echo "failed: Apple didn't accept the pkg for notarization (above); xcrun notarytool log ID says why"; exit 1; }
+  grep -q "status: Accepted" "$WORK/notary.txt" || fail "Apple didn't accept the pkg for notarization (above): xcrun notarytool log ID says why."
+  step "stapling and checking the pkg"
   xcrun stapler staple "$PKG"
   xcrun stapler validate "$PKG"
   spctl -a -vv -t install "$PKG"

@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { X509Certificate } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Deps, setup } from "../release/setup.ts";
+import { check, type Deps, setup } from "../release/setup.ts";
 import { sparkleTool } from "../release/publish.ts";
 import { TEAM } from "../src/shell/update/app.ts";
 import { tmp } from "./tmpclean.ts";
@@ -17,7 +17,7 @@ const PEM = readFileSync(join(import.meta.dir, "fixtures", "setup-cert.pem"), "u
 const OLD_PEM = readFileSync(join(import.meta.dir, "fixtures", "setup-cert-old.pem"), "utf8");
 const SHA1 = new X509Certificate(PEM).fingerprint.replace(/:/g, "");
 
-function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?: string[]; gh?: (a: string[]) => { code: number; stdout?: string; stderr?: string }; now?: Date; files?: string[]; fail?: Record<string, string> } = {}) {
+function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?: string[]; gh?: (a: string[]) => { code: number; stdout?: string; stderr?: string }; now?: Date; files?: string[]; fail?: Record<string, string>; githubCheck?: number } = {}) {
   let keychain = o.keychain;
   const calls: string[][] = [];
   const lines: string[] = [];
@@ -25,6 +25,7 @@ function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?:
   const files = new Set(o.files ?? []);
   const ids = o.ids ?? [`Developer ID Application: Owner (${TEAM})`, `Developer ID Installer: Owner (${TEAM})`];
   let github = 0;
+  const githubArgs: string[][] = [];
   const d: Deps = {
     gh: async (a) => {
       calls.push(["gh", ...a]);
@@ -48,7 +49,8 @@ function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?:
       if (a[0] === "-x") files.add(a[1]!);
       return { code: 0, stdout: "", stderr: "" };
     },
-    setupGithub: async () => (github++, 0),
+    setupGithub: async (a = []) => (github++, githubArgs.push(a), o.githubCheck ?? 0),
+    root: "/repo",
     bunVersion: "1.4.4",
     bunPin: "1.4.4",
     plist: o.plist ?? plist(KEY),
@@ -57,7 +59,7 @@ function world(o: { keychain?: string; answers?: string[]; plist?: string; ids?:
     out: (l) => lines.push(l),
     ask: async () => answers.shift(),
   };
-  return { d, calls, out: () => lines.join("\n"), github: () => github, keychain: () => keychain };
+  return { d, calls, out: () => lines.join("\n"), github: () => github, githubArgs, keychain: () => keychain };
 }
 
 describe("release/setup.ts", () => {
@@ -172,7 +174,9 @@ describe("release/setup.ts", () => {
     w = world({ keychain: KEY, answers: [] });
     w.d.bunVersion = "1.3.0";
     expect(await setup(w.d)).toBe(1);
-    expect(w.out()).toContain("bun-v1.4.4");
+    expect(w.out()).toContain("taskbox pins 1.4.4");
+    expect(w.out()).toContain('"$(scripts/fetch.sh bun)/bun-darwin-aarch64/bun" release/setup.ts');
+    expect(w.out()).not.toContain("curl");
     w = world({ keychain: KEY, ids: [`Developer ID Application: Owner (${TEAM})`, "Developer ID Installer: Someone (OTHERTEAM)"] });
     expect(await setup(w.d)).toBe(1);
     expect(w.out()).toContain("no Developer ID Installer identity");
@@ -188,45 +192,51 @@ describe("release/setup.ts", () => {
   });
 });
 
-test("sparkleTool takes generate_keys from the pinned Sparkle's cache, as sign_update", async () => {
-  const cache = tmp("taskbox-setup-cache-");
-  const sha = JSON.parse(readFileSync(join(import.meta.dir, "..", "versions.json"), "utf8")).sparkle.sha256;
-  const dir = join(cache, "taskbox-build", `sparkle-${sha}`);
-  mkdirSync(join(dir, "bin"), { recursive: true });
-  mkdirSync(join(dir, "Sparkle.framework"));
-  writeFileSync(join(dir, "bin", "generate_keys"), "");
-  const was = process.env.XDG_CACHE_HOME;
-  process.env.XDG_CACHE_HOME = cache;
-  try {
-    const run = async () => ({ code: 1, stdout: "", stderr: "no network in tests" });
-    expect(await sparkleTool(join(import.meta.dir, ".."), "generate_keys", () => {}, run)).toBe(join(dir, "bin", "generate_keys"));
-  } finally {
-    if (was === undefined) delete process.env.XDG_CACHE_HOME;
-    else process.env.XDG_CACHE_HOME = was;
-  }
+describe("sparkleTool: Sparkle at its pin, through scripts/fetch.sh", () => {
+  const root = join(import.meta.dir, "..");
+  test("takes the tool from the folder fetch.sh names", async () => {
+    const dir = tmp("taskbox-setup-sparkle-");
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "generate_keys"), "");
+    const asked: string[][] = [];
+    const run = async (c: string[]) => (asked.push(c), { code: 0, stdout: `${dir}\n`, stderr: "" });
+    expect(await sparkleTool(root, "generate_keys", () => {}, run)).toBe(join(dir, "bin", "generate_keys"));
+    expect(asked).toEqual([["/bin/bash", join(root, "scripts", "fetch.sh"), "sparkle"]]);
+  });
+  test("a fetch that fails says what fetch.sh said, and that nothing was signed", async () => {
+    const lines: string[] = [];
+    const run = async () => ({ code: 1, stdout: "", stderr: "fetch.sh: failed while downloading sparkle: Check the network, then run this again." });
+    const msg = await sparkleTool(root, "generate_keys", (l) => void lines.push(l), run).then(() => "ok", (e: Error) => e.message);
+    expect(msg).toContain("Check the network");
+    expect(msg).toContain("Nothing was signed");
+    expect(lines.join("\n")).toContain("failed while downloading sparkle");
+  });
 });
 
-describe("sparkleTool fetching the pinned Sparkle", () => {
-  const root = join(import.meta.dir, "..");
-  async function fetch(run: (c: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) {
-    const cache = tmp("taskbox-setup-fetch-");
-    const was = process.env.XDG_CACHE_HOME;
-    process.env.XDG_CACHE_HOME = cache;
-    try {
-      return await sparkleTool(root, "generate_keys", () => {}, run).then(() => "ok", (e: Error) => e.message);
-    } finally {
-      if (was === undefined) delete process.env.XDG_CACHE_HOME;
-      else process.env.XDG_CACHE_HOME = was;
-    }
-  }
-  test("a network failure says to check the network", async () => {
-    expect(await fetch(async () => ({ code: 6, stdout: "", stderr: "curl: (6) Could not resolve host" }))).toContain("Check the network, then run this again");
+describe("setup.ts --check", () => {
+  const changing = (c: string[]) => (c[0] === "generate_keys" && c[1] !== "-p") || (c[0] === "gh" && c.some((x) => ["POST", "PUT", "create"].includes(x)));
+  test("all there: every part ok, GitHub checked by setup-github.sh --check, nothing changed or asked", async () => {
+    const w = world({ keychain: KEY });
+    expect(await check(w.d)).toBe(0);
+    expect(w.githubArgs).toEqual([["--check"]]);
+    expect(w.calls.filter(changing)).toEqual([]);
+    expect(w.out()).toContain("the Sparkle key in your login Keychain is the one the app pins");
+    expect(w.out()).toContain("everything a release needs is here. Nothing was changed.");
   });
-  test("a download that doesn't match its pin isn't used", async () => {
-    const msg = await fetch(async (c) => {
-      writeFileSync(c[c.indexOf("-o") + 1]!, "not sparkle");
-      return { code: 0, stdout: "", stderr: "" };
-    });
-    expect(msg).toContain("doesn't match its sha256 pin");
+  test("each part that needs you says so, and the rest are still checked", async () => {
+    const w = world({ keychain: OTHER, ids: [`Developer ID Application: Owner (${TEAM})`], githubCheck: 1, files: ["/repo/signers/allowed_signers"] });
+    expect(await check(w.d)).toBe(1);
+    const out = w.out();
+    expect(out).toContain("MISSING  the Sparkle key in your login Keychain");
+    expect(out).toContain("MISSING  your login Keychain has no Developer ID Installer identity");
+    expect(out).toContain("NOTE     still here: /repo/signers/allowed_signers");
+    expect(out).toContain("MISSING  release/setup-github.sh --check found something missing");
+    expect(out).toContain("3 parts need you (above). Nothing was changed.");
+    expect(w.calls.filter(changing)).toEqual([]);
+  });
+  test("no Sparkle key says how to restore it", async () => {
+    const w = world();
+    expect(await check(w.d)).toBe(1);
+    expect(w.out()).toContain("there is no Sparkle key in your login Keychain. Run bun release/setup.ts to restore it");
   });
 });

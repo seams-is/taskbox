@@ -5,13 +5,14 @@
 # known password, PASSWORD, admin by default), through ssh and System Events, which the image allows. The
 # signature is then checked by a real agent (selftest-person.ts), which also refuses its own socket's bare
 # word. Cancelling the dialog must sign nothing. The VM is always deleted. Prints "selftest person: passed".
+# IMAGE defaults to the macOS image versions.json pins, the one jobs run.
 set -u
-IMAGE=${1:-ghcr.io/cirruslabs/macos-golden-gate-base@sha256:4859ea9483a1f6e377301f23a5243798044266a373fc36635e9dcd045e09292f}
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+REPO=$(dirname "$HERE")
+IMAGE=${1:-$(/usr/bin/plutil -extract images.macos.image raw -o - "$REPO/versions.json")}
 NAME=${NAME:-taskbox-person-$(/bin/date +%s)-$$}
 PASSWORD=${PASSWORD:-admin}
 TART=${TART:-$(command -v tart || echo "$HOME/.tart/bin/tart.app/Contents/MacOS/tart")}
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-REPO=$(dirname "$HERE")
 WORK=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/taskbox-person.XXXXXX")
 fail() { echo "failed: $*"; echo "selftest person: failed"; exit 1; }
 cleanup() {

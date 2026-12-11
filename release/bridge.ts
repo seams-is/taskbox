@@ -6,13 +6,13 @@
 // signature as rc.5 will, signs the zip and the feed with the Sparkle key (publish.ts), uploads both and publishes
 // the draft: one command. Deleted, with signers/, once rc.6 is out: later releases use bun release/publish.ts.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { describeStatement, NAMESPACE, parseStatement, pkgName, SIGNATURE, STATEMENT, verifySigned, type VerifyDeps } from "../src/release.ts";
 import { REVOKES } from "../src/release/revokes.ts";
 import { pinnedKey } from "./appcast.ts";
-import { check, type Deps as PublishDeps, publishFlags, type Run, sign, signUpdatePath, Stop } from "./publish.ts";
+import { check, type Deps as PublishDeps, publishFlags, type Run, sign, signUpdatePath, Stop, tempWork } from "./publish.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
 export type { Run };
@@ -93,7 +93,7 @@ if (import.meta.main) {
     return { code, stdout, stderr };
   };
   const root = join(import.meta.dir, "..");
-  const work = mkdtempSync(join(tmpdir(), "taskbox-bridge-"));
+  const work = tempWork("taskbox-bridge-");
   let tool: string | undefined;
   const verify: VerifyDeps = {
     run: async (cmd, args, o) => {

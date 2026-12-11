@@ -6,9 +6,8 @@
 // versions.json), checks both against the key the app pins (app/Info.plist SUPublicEDKey), uploads the feed and
 // publishes the draft. A Mac takes only a feed signed by that key (SURequireSignedFeed), so a GitHub token alone
 // can't ship an update.
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundleVersion, feedProblem, feedSignedBy, fill, parseSignature, pinnedKey, signedBy } from "./appcast.ts";
 import { RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
@@ -185,32 +184,31 @@ export const spawn = async (cmd: string[]): Promise<Run> => {
   return { code, stdout, stderr };
 };
 
-// A tool from Sparkle's bin (sign_update or generate_keys), fetched at its pin in versions.json (sha256 checked)
-// into the cache app/build.sh keeps. A cache from an older fetch that lacks the tool is fetched again.
+// A tool from Sparkle's bin (sign_update or generate_keys), from Sparkle at its pin in versions.json: scripts/fetch.sh
+// fetches it once (sha256 checked) into the cache every build shares, and says each step itself.
 export const SPARKLE_TOOLS = ["sign_update", "generate_keys"] as const;
 export async function sparkleTool(root: string, name: (typeof SPARKLE_TOOLS)[number], out: (l: string) => void, run: (cmd: string[]) => Promise<Run> = spawn): Promise<string> {
-  const pin = (JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { sparkle: { version: string; url: string; sha256: string } }).sparkle;
-  const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), "Library", "Caches"), "taskbox-build", `sparkle-${pin.sha256}`);
+  const r = await run(["/bin/bash", join(root, "scripts", "fetch.sh"), "sparkle"]);
+  if (r.stderr.trim()) out(r.stderr.trim());
+  const dir = r.stdout.trim().split("\n").pop() ?? "";
+  if (r.code !== 0 || !dir) throw new Stop(`Sparkle couldn't be fetched (${lastLine(r)}). Nothing was signed or changed; run this again.`);
   const tool = join(dir, "bin", name);
-  if (existsSync(tool) && existsSync(join(dir, "Sparkle.framework"))) return tool;
-  out(`downloading Sparkle ${pin.version} (its ${name}) from ${pin.url}`);
-  const part = `${dir}.part`;
-  rmSync(part, { recursive: true, force: true });
-  mkdirSync(part, { recursive: true });
-  const tar = join(part, "sparkle.tar.xz");
-  const c = await run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--tlsv1.2", "-o", tar, pin.url]);
-  if (c.code !== 0) throw new Stop(`Sparkle couldn't be downloaded: ${lastLine(c)}. Check the network, then run this again.`);
-  if (createHash("sha256").update(readFileSync(tar)).digest("hex") !== pin.sha256) {
-    rmSync(part, { recursive: true, force: true });
-    throw new Stop("the Sparkle download doesn't match its sha256 pin in versions.json, so it wasn't used. Check versions.json is as on main (git pull), then run this again; if it still differs, report it.");
-  }
-  const x = await run(["/usr/bin/tar", "-xf", tar, "-C", part, "Sparkle.framework", ...SPARKLE_TOOLS.map((t) => `bin/${t}`), "LICENSE"]);
-  if (x.code !== 0) throw new Stop(`Sparkle couldn't be unpacked: ${lastLine(x)}`);
-  rmSync(tar);
-  rmSync(dir, { recursive: true, force: true });
-  renameSync(part, dir);
+  if (!existsSync(tool)) throw new Stop(`Sparkle ${dir} has no bin/${name}. This is a bug to report.`);
   return tool;
 }
+// A temp folder for downloaded drafts, removed however the command ends: done, failed, or ^C at a question.
+export function tempWork(prefix: string): string {
+  const work = mkdtempSync(join(tmpdir(), prefix));
+  const gone = (code: number) => () => {
+    rmSync(work, { recursive: true, force: true });
+    process.exit(code);
+  };
+  process.once("SIGINT", gone(130));
+  process.once("SIGTERM", gone(143));
+  process.once("SIGHUP", gone(129));
+  return work;
+}
+
 export const signUpdatePath = (root: string, out: (l: string) => void, run?: (cmd: string[]) => Promise<Run>) => sparkleTool(root, "sign_update", out, run);
 
 if (import.meta.main) {
@@ -220,7 +218,7 @@ if (import.meta.main) {
     process.exit(2);
   }
   const root = join(import.meta.dir, "..");
-  const work = mkdtempSync(join(tmpdir(), "taskbox-publish-"));
+  const work = tempWork("taskbox-publish-");
   let tool: string | undefined;
   try {
     process.exitCode = await publish(

@@ -22,10 +22,11 @@ describe("every workflow", () => {
     for (const u of uses) expect({ u, pinned: /^\.\/\.github\/actions\/[a-z-]+$/.test(u) || /^[a-z0-9-]+\/[a-z0-9-]+@[0-9a-f]{40}$/.test(u) }).toEqual({ u, pinned: true });
   });
 
-  test("the Bun action pins the version and macOS SHA-256 that versions.json pins for the box", () => {
-    const pin = JSON.parse(read("versions.json")).bun;
-    const env = (action.runs.steps[0] as { env?: Record<string, string> }).env;
-    expect({ version: env?.BUN_VERSION, sha: env?.MACOS_SHA256 }).toEqual({ version: pin.version, sha: pin.sha256 });
+  test("the Bun action takes bun at its versions.json pin through scripts/fetch.sh, and pins nothing itself", () => {
+    const run = action.runs.steps[0]!.run!;
+    expect(run).toContain('scripts/fetch.sh "$pin"');
+    expect(run).toMatch(/pin=bun;.*pin=bunLinux;/);
+    expect(run).not.toMatch(/[0-9a-f]{64}|\d+\.\d+\.\d+|https:/);
   });
 
   test("has no pull_request_target, sets the token's rights at the top, and none above read except per job", () => {
@@ -97,12 +98,13 @@ describe("the pages workflow", () => {
   const w = parse(read(".github/workflows/pages.yml"));
   const j = w.jobs.pages!;
 
-  test("serves the signed appcast.xml of a release once it is published, and nothing else", () => {
-    expect(w.on).toEqual({ release: { types: ["published"] } });
+  test("serves the newest published release's signed appcast.xml, when one is published or by hand (a rollback), and nothing else", () => {
+    expect(w.on).toEqual({ release: { types: ["published"] }, workflow_dispatch: null });
     expect(Object.keys(w.jobs)).toEqual(["pages"]);
     expect(j.environment).toMatchObject({ name: "github-pages" });
     expect(j.permissions).toEqual({ contents: "read", pages: "write", "id-token": "write" });
     expect(j.steps!.map((s) => s.uses?.split("@")[0])).toEqual([undefined, "actions/upload-pages-artifact", "actions/deploy-pages"]);
+    expect(j.steps![0]!.run).toContain("gh release list --exclude-drafts");
     expect(j.steps![0]!.run).toContain('gh release download "$TAG" --pattern appcast.xml');
     expect(j.steps![0]!.run).toContain("sparkle-signatures");
   });
@@ -126,7 +128,7 @@ describe("the release's keys and pins", () => {
     expect(pins.sparkle.url).toBe(`https://github.com/sparkle-project/Sparkle/releases/download/${pins.sparkle.version}/Sparkle-${pins.sparkle.version}.tar.xz`);
     expect(pins.sparkle.sha256).toMatch(/^[0-9a-f]{64}$/);
     const b = read("app/build.sh");
-    expect(b).toContain('[ "$(/usr/bin/shasum -a 256 "$sparkle.part/sparkle.tar.xz" | cut -c1-64)" = "$sparkle_sha" ]');
+    expect(b).toContain('sparkle=$("$repo/scripts/fetch.sh" sparkle)');
     expect(b).toContain('rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"');
     expect(b).toContain('for f in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.framework"; do');
     expect(b).not.toMatch(/codesign[^\n]*--deep[^\n]*--sign/);

@@ -3,7 +3,7 @@
 ## How a release is made
 
 1. Merge the release PR into `main`. `SHELL_VERSION` in `src/shell/service.ts` is the version (`4.0.0-rc.7` for a candidate, `4.0.0` for a release); the run refuses a tag that doesn't match it.
-2. Push the tag `vVERSION` on that merge. `.github/workflows/release.yml` builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples the app and the pkg, and leaves a draft release with the zip, the pkg and an unsigned `appcast.xml`.
+2. In Terminal: `bun release/tag.ts VERSION`. Once every check on main's head has passed, it tags it `vVERSION` and follows the run: `.github/workflows/release.yml` builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples the app and the pkg, and leaves a draft release with the zip, the pkg and an unsigned `appcast.xml`.
 3. In Terminal, from an up-to-date clone: `bun release/publish.ts VERSION`. It checks the draft's app and pkg (`codesign`, `spctl`, `stapler`), lists the changes since the last release, and once you type the version signs the zip and the feed with the Sparkle key in your login Keychain (allow the prompt) and publishes the draft. `pages.yml` then puts `appcast.xml` on GitHub Pages.
 
 Every Mac's Taskbox.app reads that appcast with [Sparkle](https://sparkle-project.org) every hour, installs a newer release by itself and relaunches; the background process restarts on it once no job runs. A candidate takes candidates and releases; a release, releases only. `taskbox update [MAC]` checks now. A Mac takes only a feed signed by the Sparkle key it pins, never an unsigned one, so updates ship only from your Mac. Lose the key and Macs must reinstall from the pkg.
@@ -16,15 +16,15 @@ The pkg is for a first install only: its one admin approval links `/usr/local/bi
 
 ## Setting up a Mac to release (once per Mac)
 
-In Terminal, from a clone: `bun release/setup.ts`. It checks gh, Apple's command line tools and bun at its pin; finds, restores or makes the Sparkle key in your login Keychain (with Sparkle at its pin) and backs it up to a file you keep offline; checks `app/Info.plist` pins that key (and opens the PR if not); checks your Developer ID Application and Installer identities and their expiry; then runs `release/setup-github.sh` to store the release secrets. Run it again any time. Each step says what to do if it stops.
+In Terminal, from a clone: `bun release/setup.ts` (`--check` only checks; [secrets.md](secrets.md) lists every key and secret). It checks gh, Apple's command line tools and bun at its pin; finds, restores or makes the Sparkle key in your login Keychain (with Sparkle at its pin) and backs it up to a file you keep offline; checks `app/Info.plist` pins that key (and opens the PR if not); checks your Developer ID Application and Installer identities and their expiry; then runs `release/setup-github.sh` to store the release secrets. Run it again any time. Each step says what to do if it stops.
+
+## Rolling back
+
+`bun release/rollback.ts VERSION` (`--dry-run` first). A draft is deleted with its tag. A published release goes back to a draft, GitHub Pages serves the previous release's signed feed again, and a PR reverts what VERSION brought, as the next version: Sparkle never installs an older version, so Macs that took VERSION move on only when that is released.
 
 ## VM images
 
-Jobs, services and GitHub runners run Cirrus Labs' images, pinned by digest in `versions.json` (`images`), so every Mac runs the image the release was tested with. To take a newer one, read the tag's current digest without pulling:
-
-`r=ubuntu; t=$(curl -fsS "https://ghcr.io/token?scope=repository:cirruslabs/$r:pull" | sed -E 's/.*"token":"([^"]+)".*/\1/'); curl -fsSI -H "Authorization: Bearer $t" -H "Accept: application/vnd.oci.image.manifest.v1+json" https://ghcr.io/v2/cirruslabs/$r/manifests/latest | grep -i docker-content-digest`
-
-Put it in `versions.json` in a PR, and run a real job on it before the release.
+Jobs, services and GitHub runners run Cirrus Labs' images, pinned by digest in `versions.json` (`images`). `bun scripts/pin-images.ts` pins each to its tag's digest today, without pulling; put the change in a PR, and run a real job on it before the release.
 
 ## v4.0.0-rc.6 only: the bridge from taskbox's own updater
 
