@@ -2,7 +2,7 @@
 // log, brings out/ back and exits as the job did, here or on a paired Mac; job logs and job outputs read it
 // later; check and log read the checks and taskbox's own log; the code streams over the real socket.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
 import { show, USAGE } from "../src/shell/main.ts";
 import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
+import { folderIn } from "../src/shell/work/folder.ts";
 
 setDefaultTimeout(60_000);
 
@@ -134,6 +135,53 @@ describe("taskbox run", () => {
     expect(existsSync(join(out2, "result.txt"))).toBe(true);
   });
 
+  // The box drops off the network for a minute mid-job (Wi-Fi, a wake before the network is back): the CLI keeps
+  // asking, says so once, carries on from where the log left off without a line twice, and still brings out/ back.
+  test.serial("on a paired Mac that stops answering for a while: it waits, picks the log up where it was, and fetches the outputs", async () => {
+    const { a, b, net, clock } = await paired();
+    const c = cliFor(a.agent, { cwd: "/" });
+    const address = a.agent.shell.addresses["the-box"]!;
+    const log = () => folderIn(b.exec.ctx!.dir("held")).log;
+    let n = 0;
+    const sleep = c.io.sleep;
+    c.io.sleep = async (ms) => {
+      await sleep(ms);
+      n++;
+      if (n === 2) net.down.add(address), appendFileSync(log(), "while it was gone\n");
+      if (n > 2 && net.down.has(address)) await clock.advance(ms);
+      if (net.down.has(address) && clock.t - downAt() >= 60_000) {
+        net.down.delete(address);
+        appendFileSync(log(), "after\n");
+        b.exec.ctx!.report({ type: "item-finished", id: "held", result: "exit 0" });
+      }
+    };
+    let downSince = 0;
+    const downAt = () => (downSince ||= clock.t);
+    const out = tmp("out-");
+    expect(await c.go("run", "--kind", "linux", "--on", "the-box", "--id", "held", "--out", out, "--", "hold")).toBe(0);
+    expect(c.out.filter((l) => /the-box isn't answering just now; still trying/.test(l))).toHaveLength(1);
+    expect(c.out).toContain("taskbox: the-box answered again; carrying on with held from where it left off");
+    for (const l of ["running hold", "while it was gone", "after"]) expect(c.out.filter((x) => x === l)).toHaveLength(1);
+    expect(c.out).toContain("taskbox: held done: exit 0");
+    expect(readFileSync(join(out, "result.txt"), "utf8")).toBe("held ran\n");
+  });
+
+  test.serial("on a paired Mac gone for good: it gives up after 15 min, saying the job runs on and how to pick it up", async () => {
+    const { a, net, clock } = await paired();
+    const c = cliFor(a.agent, { cwd: "/" });
+    const address = a.agent.shell.addresses["the-box"]!;
+    let n = 0;
+    const sleep = c.io.sleep;
+    c.io.sleep = async (ms) => {
+      await sleep(ms);
+      if (++n === 2) net.down.add(address);
+      if (n > 2) await clock.advance(ms);
+    };
+    expect(await c.go("run", "--kind", "linux", "--on", "the-box", "--id", "gone", "--", "hold")).toBe(1);
+    expect(c.out.at(-1)).toBe("the-box hasn't answered for 15 min, so this stopped waiting for gone. It runs on there by itself: taskbox status shows when the-box is back, then taskbox job logs gone the-box follows it again, and taskbox job outputs gone DIR the-box brings its outputs back.");
+    expect(c.out.join("\n")).not.toMatch(/connection refused/);
+  });
+
   test.serial("only the Mac that placed an item, or the box, reads its log and outputs", async () => {
     const { a, b } = await paired();
     const here = cliFor(b.agent, { cwd: "/" });
@@ -157,7 +205,8 @@ describe("taskbox run", () => {
     expect(await c.go("run", "--kind", "lasers", "--", "true")).toBe(1);
     expect(await c.go("run", "--kind", "linux")).toBe(1);
     expect(await c.go("run", "--kind", "linux", "--id", "p", "--", "fail-start")).toBe(1);
-    expect(c.out).toContainEqual(expect.stringMatching(/^taskbox: p failed/));
+    // A reason taskbox gives as a word is said with what to do.
+    expect(c.out).toContainEqual("taskbox: p failed: this Mac couldn't get it started within 45 min (its VM or image didn't come up): run it again, and taskbox log says why");
     expect(await c.go("run", "--kind", "linux", "--id", "p", "--", "true")).toBe(1); // that id is taken
     expect(await c.go("run", "--whole-mac", "--on", "the-box", "--id", "w")).toBe(0);
     // Pairing is the consent: no approval, and the hint names the address taskbox reached the Mac on, never a bare

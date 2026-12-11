@@ -6,7 +6,7 @@
 // and what an unpaired address can make this Mac sign (pairing, "not paired here") through a per-address bucket.
 // Only ids from keys this Mac knows go into the replay cache, so a stranger can't grow it.
 import { randomBytes } from "node:crypto";
-import { type Code, CODE_MS, type Command, isCode, pairingGrant, PROTOCOL, status, history, historyQuery, type StatusAnswer } from "../engine/index.ts";
+import { type Code, CODE_MS, type Command, isCode, pairingGrant, PROTOCOL, reasonText, status, history, historyQuery, type StatusAnswer } from "../engine/index.ts";
 import { say } from "../copy/copy.ts";
 import { type Answer, type Agent, type CommandBody, OPS, PLACE_RETRY_MS, READ_TIMEOUT_MS } from "./agent.ts";
 import type { Payload } from "./effects.ts";
@@ -50,6 +50,16 @@ function unsignedOf(raw: unknown): { why: string; code?: Code } | undefined {
 
 // A token bucket per address: what an unpaired address may make this Mac sign. Bounded: past BUCKETS_MAX
 // addresses, the one heard from longest ago is dropped (it starts again full, which is the most it could have).
+// Why nothing came back from a paired Mac, as a person can act on it: fetch's own words ("The operation timed out",
+// "Unable to connect") say neither what happened nor what to do. Nothing came back, so nothing there is known done.
+export function unreachedWhy(peer: string, x: unknown): string {
+  const e = (x ?? {}) as { name?: unknown; code?: unknown; message?: unknown };
+  const words = `${String(e.code ?? "")} ${String(e.message ?? "")}`;
+  if (e.name === "TimeoutError" || e.name === "AbortError" || /timed? ?out/i.test(words)) return say("peer.slow", { peer });
+  if (/refused/i.test(words)) return say("peer.refused", { peer });
+  return say("peer.unreached", { peer });
+}
+
 export class Buckets {
   private at = new Map<string, { tokens: number; t: number }>();
   constructor(private size = BUCKET_SIZE, private every = BUCKET_EVERY_MS, private max = BUCKETS_MAX) {}
@@ -191,7 +201,7 @@ export class Peers {
     try {
       raw = await this.a.d.transport.post(address, env, READ_TIMEOUT_MS);
     } catch (x) {
-      return { ok: false, unreached: true, why: say("peer.no-answer", { peer, why: (x as Error).message }) };
+      return { ok: false, unreached: true, why: unreachedWhy(peer, x) };
     }
     const plainNo = unsignedOf(raw);
     if (plainNo) return { ok: false, unsigned: true, ...plainNo };
@@ -486,7 +496,7 @@ export class Peers {
         return reply({});
       }
       case "tell":
-        a.notice(`${m.from}: ${String(m.body.id).slice(0, 64)}: ${String(m.body.text).slice(0, 200)}`);
+        a.notice(`${m.from}: ${String(m.body.id).slice(0, 64)}: ${reasonText(String(m.body.text).slice(0, 200), m.from, m.from)}`);
         return reply({});
       case "pair-ask":
         return this.asked(m, key, from);

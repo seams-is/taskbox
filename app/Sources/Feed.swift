@@ -59,7 +59,8 @@ final class Feed {
 
   // Runs on its own thread for the app's life: watch, and when the agent goes away, start it and watch again.
   nonisolated private static func follow() {
-    let watch = try! JSONSerialization.data(withJSONObject: ["op": "watch"])
+    // app: this is Taskbox's own watch, so the agent knows Taskbox is open here, and with it Sparkle's checks.
+    let watch = try! JSONSerialization.data(withJSONObject: ["op": "watch", "app": true])
     var outage = Background.Outage()
     while true {
       var why = Copy.appFeedNotRunning

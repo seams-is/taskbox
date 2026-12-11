@@ -51,7 +51,7 @@ describe("taskbox report", () => {
     here.out.length = 0;
     expect(await cli(fm, here, ["report", "box"])).toBe(0);
     const gone = readFileSync(/^Saved box's report: (.+)$/.exec(here.out[0]!)![1]!, "utf8");
-    expect(gone).toMatch(/== taskbox check box\ncouldn't read it: box didn't answer just now/);
+    expect(gone).toMatch(/== taskbox check box\ncouldn't read it: taskbox couldn't read box just now\. box is on the network, but taskbox there didn't answer/);
   }, 30_000);
 
   test(`only the newest ${REPORTS_KEPT} reports are kept`, () => {
@@ -145,7 +145,7 @@ describe("taskbox log --since and --follow", () => {
     await until(fm, "the follow to end", () => code !== undefined, 3_000);
     await p;
     expect(code).toBe(1);
-    expect(here.out.at(-1)).toMatch(/^box didn't answer/);
+    expect(here.out.at(-1)).toMatch(/^box is on the network, but taskbox there didn't answer: .*open Taskbox there, then try again$/);
   }, 30_000);
 
   e2e("a Mac whose version reads only its last lines says so", async (fm) => {
@@ -196,7 +196,7 @@ describe("taskbox check MAC", () => {
     expect(here.out.at(-1)).toBe("box: every check passes.");
     box.stop();
     expect(await cli(fm, here, ["check", "box"])).toBe(1);
-    expect(here.out.at(-1)).toMatch(/^box didn't answer just now: box didn't answer: .*taskbox status shows when it last did$/);
+    expect(here.out.at(-1)).toBe("taskbox couldn't read box just now. box is on the network, but taskbox there didn't answer: its account may not be logged in, or Taskbox was quit there. Log in on box (Screen Sharing works) or open Taskbox there, then try again");
     expect(existsSync(box.agent.d.paths.state)).toBe(true);
   }, 30_000);
 });

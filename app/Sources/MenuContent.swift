@@ -66,7 +66,7 @@ struct MenuContent: View {
     MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act, about: { about(s.name, on: nil) })
     ForEach(s.view.offered ?? []) { o in OfferedLine(row: o) }
     ForEach(s.view.peers) { p in
-      MacRow(name: p.name, here: false, headline: p.headline, offers: p.offers, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
+      MacRow(name: p.name, here: false, headline: p.headline, offers: p.offers, skew: p.skew, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
     }
     if !s.view.needsYou.isEmpty {
       Divider()
@@ -284,6 +284,7 @@ struct MacRow: View {
   let here: Bool
   let headline: Headline?
   var offers: String? = nil // another Mac's offers, read-only: only that Mac changes them
+  var skew: String? = nil // another Mac's version, when it isn't this one's
   let items: [ItemRow]
   let services: [ServiceRow]
   let generation: Int?
@@ -304,6 +305,7 @@ struct MacRow: View {
         Text(headline?.line(t.date) ?? Copy.cliStatusNotPaired).font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
       }
       if let offers { Text(offers).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+      if let skew { Text(skew).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       ForEach(items.filter(\.live)) { i in
         // A waiting item says what it waits for; a starting one, what it is doing (its image's download).
         let why = i.state == "waiting" || i.state == "starting" ? i.reason.map { ": \($0)" } ?? "" : ""

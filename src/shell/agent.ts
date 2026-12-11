@@ -9,7 +9,7 @@ import {
   type Account, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
-import { type About, type MacPart, UNREAD } from "./about.ts";
+import { type About, type MacPart, UNREAD, UPDATE_STATES, type UpdateSaid, updateSaidText } from "./about.ts";
 import { scrub } from "./secrets.ts";
 import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
@@ -17,7 +17,7 @@ import type { Plan } from "./remove-data.ts";
 import type { DeviceKey } from "./keys.ts";
 import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { type Envelope, type Message, seal } from "./wire.ts";
-import { host, Peers, type Reply, type Sent, type Whois } from "./peer.ts";
+import { host, Peers, type Reply, type Sent, unreachedWhy, type Whois } from "./peer.ts";
 import { needsPerson, type PersonAction, type Proof, proofProblem } from "./person.ts";
 import { type Handover, HANDOVER_FILES, handoverProblem } from "./handover.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
@@ -75,7 +75,8 @@ export interface Transport {
 export const bytesMs = (size: number) => 60_000 + Math.ceil(size / (4 * 1024 ** 2)) * 1000;
 // An item's log or outputs, as the box answers for them.
 // progress: its checklist, which only those who may read its log see in full.
-export type LogChunk = { ok: true; text: string; offset: number; state: string; reason?: string; final: boolean; progress?: JobProgress } | { ok: false; why: string };
+// unreached: nothing came back from the Mac asked (peer.ts send), so the CLI asks again (main.ts patiently).
+export type LogChunk = { ok: true; text: string; offset: number; state: string; reason?: string; final: boolean; progress?: JobProgress } | { ok: false; why: string; unreached?: true };
 
 // The install's own effects: the updater, the installer's removal and the app's windows. See lifecycle.ts.
 export interface Lifecycle {
@@ -143,6 +144,10 @@ export class Agent {
   private stops: (() => void)[] = [];
   private turning = false;
   readonly notices: Notice[] = []; // the latest, in memory only: a notice is news, not state
+  // Taskbox.app's own watches open now: while none is, nothing here checks for updates (taskbox update says so).
+  appOpen = 0;
+  // What Taskbox said of its last update check, in memory only (taskbox about, status, the log).
+  updateSaid?: UpdateSaid;
   private noticed = 0;
   // Each open service's tunnel token, in memory only: never on disk, and gone with the process (a restart
   // fails the service as interrupted anyway). Dropped once the service ends.
@@ -378,6 +383,20 @@ export class Agent {
     return () => this.watchers.delete(f);
   }
 
+  // Taskbox tells how its update check went (Updates.swift): kept for about and status, and logged. A failure was
+  // silent before: the feed unreachable, a download that didn't check.
+  saidUpdate(req: Record<string, unknown>): { ok: true } | { ok: false; why: string } {
+    const state = UPDATE_STATES.find((s) => s === req.state);
+    if (!state) return { ok: false, why: say("update.said-unknown", { state: String(req.state).slice(0, 40) }) };
+    const text = (v: unknown) => (typeof v === "string" && v ? { value: v.slice(0, 200) } : undefined);
+    const version = text(req.version)?.value;
+    const why = text(req.why)?.value.replace(/[.\s]+$/, ""); // Sparkle's sentence, ended by taskbox's
+    this.updateSaid = { at: this.now, state, ...(version ? { version } : {}), ...(why ? { why } : {}) };
+    this.d.log(say("update.log", { said: updateSaidText(this.updateSaid, new Date(this.now).toISOString().slice(11, 16)) }));
+    this.tellWatchers();
+    return { ok: true };
+  }
+
   // A person's or agent's command at this Mac. proof: a person's yes, made by Taskbox.app (person.ts).
   local(body: CommandBody, proof?: Proof, payload?: Payload, token?: string): Answer {
     return this.command({ ...body, by: { mac: this.model.self.name, at: this.now } } as Command, proof, payload, token);
@@ -488,6 +507,7 @@ export class Agent {
       pid: process.pid,
       started: this.started,
       install: { state: i.state, version: i.version },
+      updates: { open: this.appOpen > 0, ...(this.updateSaid ? { said: this.updateSaid } : {}) },
       ...mac,
     };
     return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;
@@ -550,14 +570,14 @@ export class Agent {
   // One diagnostic op on a paired Mac. A Mac whose version lacks it says so, with its version, rather than the
   // refusal an older Mac gives a message it doesn't know.
   // kind: the message that carries it, when that isn't the op's own (log-since rides on read-log).
-  async remoteOp(peer: string, op: Op, body: Record<string, unknown> = {}, kind: Message["kind"] = op as Message["kind"]): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; why: string; code?: Code }> {
+  async remoteOp(peer: string, op: Op, body: Record<string, unknown> = {}, kind: Message["kind"] = op as Message["kind"]): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; why: string; code?: Code; unreached?: true }> {
     const p = this.model.peers[peer];
     if (p?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer }), code: "not-paired" };
     if (p.read && this.peers.ops.has(peer) && !this.peers.ops.get(peer)?.includes(op)) return this.older(peer, op);
     const a = await this.send(peer, kind, body);
     // A Mac older than the op refuses its kind: by code, or, from one too old to send codes, in its words.
     const unknown = a.ok ? false : a.code ? a.code === "not-for-here" || a.code === "unknown-request" : /not a taskbox message for this Mac|isn't something .* takes/.test(a.why);
-    if (!a.ok) return unknown ? this.older(peer, op) : { ok: false, why: a.why, code: a.code };
+    if (!a.ok) return unknown ? this.older(peer, op) : { ok: false, why: a.why, code: a.code, ...(a.unreached ? { unreached: true as const } : {}) };
     return { ok: true, body: a.body };
   }
 
@@ -780,7 +800,7 @@ export class Agent {
   }
 
   // Code staged here for a job on a paired Mac: sent on there, beside a signed message naming it, then dropped here.
-  async forward(peer: string, sha: string, size: number): Promise<{ ok: true } | { ok: false; why: string; code?: Code }> {
+  async forward(peer: string, sha: string, size: number): Promise<{ ok: true } | { ok: false; why: string; code?: Code; unreached?: true }> {
     const file = this.staged(this.model.self.name, sha);
     try {
       const address = this.shell.addresses[peer];
@@ -790,7 +810,7 @@ export class Agent {
       try {
         raw = await this.d.transport.upload(address, env, file, bytesMs(size));
       } catch (x) {
-        return { ok: false, why: say("submit.not-taken", { peer, why: (x as Error).message }) };
+        return { ok: false, unreached: true, why: say("submit.not-taken", { peer, why: unreachedWhy(peer, x) }) };
       }
       const r = this.peers.answerOf(peer, env, raw);
       return r.ok ? { ok: true } : r;
@@ -867,7 +887,7 @@ export class Agent {
   // A paired Mac's item log; streams as for logOf.
   async remoteLog(peer: string, id: string, offset: number, streams = false): Promise<LogChunk> {
     const a = await this.send(peer, "read-log", { id, offset, ...(streams ? { streams } : {}) });
-    if (!a.ok) return { ok: false, why: a.why };
+    if (!a.ok) return { ok: false, why: a.why, ...(a.unreached ? { unreached: true as const } : {}) };
     const b = a.body;
     if (typeof b.text !== "string" || typeof b.offset !== "number" || typeof b.state !== "string") return { ok: false, why: say("log.unreadable", { peer }) };
     // A checklist taskbox can't read is left out: an older Mac sends none.
@@ -886,7 +906,7 @@ export class Agent {
   }
 
   // A paired Mac's item outputs, fetched into this Mac's folder and checked against the size and hash it signed.
-  async fetchOutputs(peer: string, id: string): Promise<{ ok: true; file: string; private?: true } | { ok: false; why: string; code?: Code }> {
+  async fetchOutputs(peer: string, id: string): Promise<{ ok: true; file: string; private?: true } | { ok: false; why: string; code?: Code; unreached?: true }> {
     const address = this.shell.addresses[peer];
     if (!address || this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer }), code: "not-paired" };
     const dir = join(this.d.paths.dir, "fetched");
@@ -899,7 +919,7 @@ export class Agent {
       raw = await this.d.transport.download(address, env, file, bytesMs(2 * 1024 ** 3));
     } catch (x) {
       rmSync(file, { force: true });
-      return { ok: false, why: say("outputs.not-sent", { peer, id, why: (x as Error).message }) };
+      return { ok: false, unreached: true, why: say("outputs.not-sent", { peer, id, why: unreachedWhy(peer, x) }) };
     }
     const a = this.peers.answerOf(peer, env, raw);
     if (!a.ok) return rmSync(file, { force: true }), a;

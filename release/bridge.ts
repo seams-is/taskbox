@@ -25,6 +25,22 @@ export interface Deps extends PublishDeps {
 
 const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
+// The release's notes: how a Mac on rc.5 takes it, at the Mac or reached only remotely. rc.5 stages the pkg in
+// ~/Library/Application Support/taskbox/app/.pkg-vVERSION/ (rc.5's updater.ts stage()) and waits for an admin.
+// not copy: release notes, read on GitHub, not words taskbox says
+export const bridgeNotes = (version: string) => `taskbox ${version}.
+
+A Mac on v4.0.0-rc.5 downloads this by itself, then waits for an admin to approve its installer (Softnet moves to a protected folder). After that, updates install with no prompt.
+
+At the Mac: its notice "Needs you: an admin must approve" names the pkg. Open it and approve it in Installer.
+
+On a Mac you reach only remotely, over ssh as an admin:
+
+    sudo installer -pkg "$HOME/Library/Application Support/taskbox/app/.pkg-v${version}/Taskbox-v${version}.pkg" -target /
+
+$HOME is the home of the account taskbox runs as: write it out if you log in as another admin. Then log in to that Mac once (Screen Sharing works) so Taskbox opens again.
+`;
+
 export async function bridge(d: Deps, version: string): Promise<number> {
   try {
     const tag = `v${version}`;
@@ -55,8 +71,8 @@ export async function bridge(d: Deps, version: string): Promise<number> {
     if (!v.ok) throw new Stop(`the signature isn't one rc.5 takes (${v.why}): most likely Touch ID wasn't confirmed. Nothing was uploaded; run this again.`);
     await sign(d, draft);
     await gh(["release", "upload", tag, `${file}.sig`], "the signature couldn't be uploaded");
-    await gh(["release", "edit", tag, ...publishFlags(version)], "the draft couldn't be published");
-    d.out(`published ${tag}: each Mac on rc.5 needs one admin approval to install it (Softnet moves to a protected folder); after that updates install with no prompt`);
+    await gh(["release", "edit", tag, ...publishFlags(version), "--notes", bridgeNotes(version)], "the draft couldn't be published");
+    d.out(`published ${tag}: each Mac on rc.5 needs one admin approval to install it (Softnet moves to a protected folder); after that updates install with no prompt. On a Mac reached only remotely, as an admin over ssh: sudo installer -pkg "$HOME/Library/Application Support/taskbox/app/.pkg-v${version}/Taskbox-v${version}.pkg" -target /, then log in there once (Screen Sharing) so Taskbox opens again. The release notes say the same.`);
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
