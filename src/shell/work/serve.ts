@@ -12,6 +12,7 @@ import { sizeText, SOURCE_MAX } from "../limits.ts";
 import type { Service } from "../../engine/index.ts";
 import type { ExecutorCtx, Payload } from "../effects.ts";
 import type { WorkDeps } from "./deps.ts";
+import { EMBEDDED } from "../embedded.ts";
 import { appendLog, freshFolder } from "./folder.ts";
 import { OWN_VM } from "./guard.ts";
 import { imageProblem, serveFolderProblem } from "./order.ts";
@@ -19,13 +20,9 @@ import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { type Child, exitText, type Procs } from "./proc.ts";
 import { GUEST, type VmExecutor, type VmRun } from "./vm.ts";
 
-// cloudflared, from Cloudflare's own release, pinned by hash and fetched inside the VM: never bundled, never on
-// the box. Apple silicon VMs are arm64.
-export const CLOUDFLARED = {
-  version: "2026.12.0",
-  url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-arm64",
-  sha256: "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
-};
+// cloudflared, from Cloudflare's own release, pinned by hash in versions.json and fetched inside the VM: never
+// bundled, never on the box. Apple silicon VMs are arm64.
+export const CLOUDFLARED = (JSON.parse(EMBEDDED["versions.json"]) as { cloudflared: { version: string; url: string; sha256: string } }).cloudflared;
 export const FIRST_CHECK_EVERY_MS = 2_000; // until the URL answers from outside
 export const CHECK_EVERY_MS = 30_000; // after that: four misses in a row and the engine fails it (SV8)
 export const URL_WAIT_MS = 60_000; // a quick tunnel prints its URL within this

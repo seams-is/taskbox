@@ -39,6 +39,11 @@
     "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
     "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
   },
+  "cloudflared": {
+    "version": "2026.12.0",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-arm64",
+    "sha256": "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373"
+  },
   "images": {
     "linux": {
       "tag": "ghcr.io/cirruslabs/ubuntu:latest",
