@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cloneProblems, cloneReady, type Git } from "../release/clone.ts";
+import { REPO } from "../release/appcast.ts";
 import type { Run } from "../release/publish.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -17,6 +18,7 @@ const ENV = {
   GIT_COMMITTER_NAME: "t",
   GIT_COMMITTER_EMAIL: "t@example.com",
 };
+const GITHUB = `https://github.com/${REPO}.git`;
 const run = (cwd: string, args: string[]): Run => {
   const p = Bun.spawnSync(["/usr/bin/git", ...args], { cwd, env: ENV, stdout: "pipe", stderr: "pipe" });
   return { code: p.exitCode ?? 1, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
@@ -42,7 +44,10 @@ function world() {
   const origin = join(top, "origin.git");
   sh(top, "init", "-q", "--bare", "-b", "main", origin);
   const clone = join(top, "clone");
+  // origin reads as GitHub's taskbox, and git takes it to the bare repo.
   sh(top, "clone", "-q", origin, clone);
+  sh(clone, "config", `url.${origin}.insteadOf`, GITHUB);
+  sh(clone, "remote", "set-url", "origin", GITHUB);
   writeFileSync(join(clone, ".gitignore"), "build/\n");
   sh(clone, "add", ".gitignore");
   sh(clone, "commit", "-q", "-m", "first");
@@ -58,6 +63,27 @@ test("an up-to-date main with nothing changed is ready; ignored files don't coun
   mkdirSync(join(w.clone, "build"));
   writeFileSync(join(w.clone, "build", "out"), "");
   expect(await cloneProblems(w.git)).toEqual([]);
+});
+
+test("origin as https, ssh or scp-like, with or without .git, is this repo", async () => {
+  const w = world();
+  for (const u of [`https://github.com/${REPO}`, `git@github.com:${REPO}.git`, `ssh://git@github.com/${REPO}.git`]) {
+    sh(w.clone, "config", `url.${w.origin}.insteadOf`, u);
+    sh(w.clone, "remote", "set-url", "origin", u);
+    expect({ u, p: await cloneProblems(w.git) }).toEqual({ u, p: [] });
+  }
+});
+
+test("a clone of another repo, or none: says which, and stops there", async () => {
+  const w = world();
+  const fix = `releases run from a clone of ${REPO} (git clone https://github.com/${REPO}.git), on an up-to-date main`;
+  sh(w.clone, "remote", "set-url", "origin", "git@github.com:seams-is/taskbox-archive.git");
+  writeFileSync(join(w.clone, "new.txt"), "");
+  expect(await cloneProblems(w.git)).toEqual([`this clone is a clone of seams-is/taskbox-archive: ${fix}`]);
+  sh(w.clone, "remote", "set-url", "origin", w.origin);
+  expect(await cloneProblems(w.git)).toEqual([`this clone has origin ${w.origin}: ${fix}`]);
+  sh(w.clone, "remote", "remove", "origin");
+  expect(await cloneProblems(w.git)).toEqual([`this clone has no origin: ${fix}`]);
 });
 
 test("another branch: switch to main", async () => {
@@ -112,7 +138,8 @@ test("diverged from origin/main", async () => {
 
 test("origin can't be fetched: says so", async () => {
   const w = world();
-  sh(w.clone, "remote", "set-url", "origin", join(w.top, "gone.git"));
+  sh(w.clone, "config", `url.${join(w.top, "gone.git")}.insteadOf`, GITHUB);
+  sh(w.clone, "config", "--unset", `url.${w.origin}.insteadOf`);
   const p = await cloneProblems(w.git);
   expect(p).toHaveLength(1);
   expect(p[0]).toStartWith("git fetch origin main failed (");

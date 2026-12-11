@@ -2,7 +2,7 @@
 
 ## How a release is made
 
-Run every release script from an up-to-date `main` with nothing changed; the scripts check, and say what to run if not.
+Run every release script from a clone of seams-is/taskbox on an up-to-date `main` with nothing changed; the scripts check, and say what to run if not.
 
 1. Merge the release PR into `main`. `SHELL_VERSION` in `src/shell/service.ts` is the version (`4.0.0-rc.7` for a candidate, `4.0.0` for a release); the run refuses a tag that doesn't match it.
 2. In Terminal: `bun release/tag.ts VERSION`. Once every check on main's head has passed, it tags it `vVERSION` and follows the run: `.github/workflows/release.yml` builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples the app and the pkg, and leaves a draft release with the zip, the pkg and an unsigned `appcast.xml`.

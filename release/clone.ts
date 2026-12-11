@@ -1,7 +1,8 @@
-// The owner's release scripts run only from a clone that is main, unchanged, and level with origin/main, so a
+// The owner's release scripts run only from a clone of REPO that is main, unchanged, and level with origin/main, so a
 // release, a rollback or the release secrets never come from a stale or half-edited tree. Each script runs this
 // first; its --check or --dry-run only warns. bash release/setup-github.sh runs it as: bun release/clone.ts [--check]
 import { join } from "node:path";
+import { REPO } from "./appcast.ts";
 import type { Run } from "./publish.ts";
 
 export type Git = (args: string[]) => Promise<Run>;
@@ -11,6 +12,13 @@ const why = (r: Run) => r.stderr.trim().split("\n").pop() || `git exited ${r.cod
 
 // What makes this clone no place to release from, each with the commands that fix it; none when it is fine.
 export async function cloneProblems(git: Git): Promise<string[]> {
+  // origin as written in .git/config (get-url would expand insteadOf), and the GitHub owner/name it names.
+  const url = (await git(["config", "--get", "remote.origin.url"])).stdout.trim();
+  const repo = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1];
+  if (repo?.toLowerCase() !== REPO.toLowerCase()) {
+    const is = !url ? "has no origin" : repo ? `is a clone of ${repo}` : `has origin ${url}`;
+    return [`this clone ${is}: releases run from a clone of ${REPO} (git clone https://github.com/${REPO}.git), on an up-to-date main`];
+  }
   const problems: string[] = [];
   const branch = await git(["symbolic-ref", "--short", "-q", "HEAD"]);
   const name = branch.stdout.trim();
