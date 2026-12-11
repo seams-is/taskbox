@@ -698,6 +698,14 @@ describe("Pairing", () => {
     expect(r.effects).toEqual([]);
     expect(b.m.peers[MAC_B]?.read?.status.items).toEqual([{ id: "j9", state: "running", from: BOX, kind: "linux" }]);
   });
+
+  test("P.told: a paired Mac's tell of a job's end is kept, once", () => {
+    const b = paired(installed());
+    const r = b.ok({ type: "peer-told", peer: MAC_B, id: "j9", text: "exit 0" });
+    expect(r.fired).toEqual(["P.told(mac-b)"]);
+    expect(b.m.peers[MAC_B]?.told).toEqual(["j9"]);
+    expect(b.ok({ type: "peer-told", peer: MAC_B, id: "j9", text: "exit 0" }).effects).toEqual([]);
+  });
 });
 
 describe("Session, settings and facts", () => {

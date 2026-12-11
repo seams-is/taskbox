@@ -12,9 +12,11 @@ describe("why nothing came back", () => {
     expect(unreachedWhy("box", timeout)).toBe("box didn't answer in time: it may be asleep, or the network slow. taskbox status shows when it last answered; try again once it does");
     const refused = Object.assign(new Error("Unable to connect. Is the computer able to access the url?"), { code: "ConnectionRefused" });
     expect(unreachedWhy("box", refused)).toMatch(/^box is on the network, but taskbox there didn't answer: .*open Taskbox there, then try again$/);
+    const reset = Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
+    expect(unreachedWhy("box", reset)).toBe(unreachedWhy("box", refused));
     const other = new TypeError("fetch failed");
     expect(unreachedWhy("box", other)).toMatch(/^box couldn't be reached: it may be asleep, offline or off the tailnet/);
-    for (const x of [timeout, refused, other, undefined]) expect(unreachedWhy("box", x)).not.toMatch(/fetch failed|Unable to connect|operation timed out/);
+    for (const x of [timeout, refused, reset, other, undefined]) expect(unreachedWhy("box", x)).not.toMatch(/fetch failed|Unable to connect|operation timed out/);
   });
 });
 
