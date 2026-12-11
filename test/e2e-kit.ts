@@ -31,7 +31,7 @@ export const e2e = (name: string, f: (fm: FakeMac) => Promise<void>, ms = 60_000
     }
   }, ms);
 
-// One Mac: its own folder, key and log; the box also runs VM work through the real executors.
+// One Mac: its own folder, key and log; the box also runs VM jobs through the real executors.
 export async function macAt(name: string, fm: FakeMac, work: boolean) {
   const dir = mkdtempSync(`/tmp/tb-e2e-${name}-`); // short: the socket's path has a length limit
   later(fm, () => rmSync(dir, { recursive: true, force: true }));

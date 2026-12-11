@@ -71,7 +71,7 @@ enum Diagnose {
       } catch {
         return Answer(why: error.localizedDescription)
       }
-      return got ?? Answer(why: Copy.appAgentClosed)
+      return got ?? Answer(why: Copy.socketCutOff)
     }.value
   }
 }

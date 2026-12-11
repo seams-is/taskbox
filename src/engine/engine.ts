@@ -99,8 +99,8 @@ function authorize(m: Model, e: Event, now: number): Refusal | undefined {
   const p = m.peers[e.by.mac];
   if (!p || p.pairing === "not-paired" || p.pairing === "pairing") return { why: say("peer.not-paired", { peer: e.by.mac, me: m.self.name }), code: "not-paired", bug: false };
   if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: say("engine.untrusted-key", { mac: e.by.mac, me: m.self.name }), code: "untrusted-key", bug: false };
-  if (m.facts.failing.includes("clock")) return { why: say("engine.clock-off", { me: m.self.name }), code: "clock", bug: false };
-  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: say("engine.request-clock"), code: "clock", bug: false };
+  if (m.facts.failing.includes("clock")) return { why: say("check.clock"), code: "clock", bug: false };
+  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: say("check.clock"), code: "clock", bug: false };
   return undefined;
 }
 

@@ -30,14 +30,14 @@ describe("services never hold the Mac's setup", () => {
     expect(b.m.peers[MAC_B]!.pairing).toBe("paired");
   });
 
-  test("each service has its own state: host work runs while VM work waits for Tart and GitHub for its connection", () => {
+  test("each service has its own state: host jobs runs while VM jobs waits for Tart and GitHub for its connection", () => {
     const b = setUpWaiting();
     b.submit({ id: "h1", kind: "host", memoryGB: 1 });
     b.submit({ id: "v1", kind: "linux", memoryGB: 4 });
     b.tick();
     expect(b.item("h1").state).toBe("starting");
     expect(b.item("v1").state).toBe("waiting");
-    b.no({ type: "serve", by: b.me(), service: { id: "s1", port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick" } }, /VM work is waiting for setup/);
+    b.no({ type: "serve", by: b.me(), service: { id: "s1", port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick" } }, /VM jobs is waiting for setup/);
     b.no({ type: "warm-wanted", vm: "w1", kind: "linux", memoryGB: 4 }, /waiting for setup/);
 
     b.ok({ type: "requirement", need: "tools", state: "done", detail: "Tart ready" });
@@ -69,7 +69,7 @@ describe("services never hold the Mac's setup", () => {
     const v = view(b.m, b.now);
     expect(v.self.word).toBe("Ready");
     expect(v.needsYou).toEqual([{ mac: b.m.self.name, text: "GitHub jobs: GitHub isn't connected yet", action: "Connect GitHub" }]);
-    expect(v.offered.map((r) => `${r.name}: ${r.word}`)).toEqual(["VM work: Waiting for setup", "Host work: Active", "GitHub jobs: Waiting for setup"]);
+    expect(v.offered.map((r) => `${r.name}: ${r.word}`)).toEqual(["VM jobs: Waiting for setup", "Host jobs: Active", "GitHub jobs: Waiting for setup"]);
     expect(JSON.stringify(v)).not.toMatch(/\bORG\b|\bHOST\b/);
   });
 });

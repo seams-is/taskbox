@@ -76,7 +76,7 @@ describe("2. An item runs at most once", () => {
   });
 });
 
-describe("3. A paused box admits nothing new", () => {
+describe("3. A paused Mac admits nothing new", () => {
   test("a start while paused is caught", () => {
     const b = installed();
     b.ok({ type: "pause", by: b.me() });
@@ -92,7 +92,7 @@ describe("3. A paused box admits nothing new", () => {
     expect(b.item("j").state).toBe("waiting");
     b.no({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 }, /paused/);
     expect(b.ok({ type: "warm-took-job", vm: "warm-1", item: { id: "g", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(g)"]);
-    // Host work from a paired Mac is placed while paused; it then waits.
+    // Host jobs from a paired Mac is placed while paused; it then waits.
     paired(b);
     b.submit({ id: "h", kind: "host" }, b.from(MAC_B));
     expect(b.item("h").state).toBe("waiting");
@@ -185,7 +185,7 @@ describe("7. Silence is never success", () => {
   });
 });
 
-describe("8. No state needs the terminal or sudo to leave", () => {
+describe("8. No state needs the terminal or an admin command to leave", () => {
   test("every stored state is left by an action or by itself, and a table that loses a way out is caught", () => {
     expect(checkTables()).toEqual([]);
     const rows = ROWS as Row[];
@@ -215,7 +215,7 @@ describe("9. Every change is signed", () => {
 });
 
 describe("10. No secrets holds at both ends", () => {
-  test("secret-carrying work accepted into a no-secrets box is caught; the box refuses it", () => {
+  test("secret-carrying work accepted into a no-secrets Mac is caught; the box refuses it", () => {
     const b = installed({ ...ALL_OFFERS, noSecrets: true });
     expect(broken(b.m, waiting(b, "s", { secrets: true }))).toEqual([10]);
     b.no({ type: "submit", by: b.me(), item: { id: "s", kind: "linux", shape: "job", memoryGB: 1, secrets: true } }, /secrets/);
@@ -224,7 +224,7 @@ describe("10. No secrets holds at both ends", () => {
   });
 });
 
-describe("11. One account per box", () => {
+describe("11. One account per Mac", () => {
   test("a change while running as another account is caught; such an engine takes nothing", () => {
     const b = installed();
     const other = { ...structuredClone(b.m), self: { name: BOX, uid: 777 } };
@@ -277,7 +277,7 @@ describe("15 to 17. Services", () => {
     b.no({ type: "extend", by: b.me(), id: "web", forMs: 24 * H }, /within 24 hours/);
   });
 
-  test("16: a tokened service open on a no-secrets box is caught; the box refuses one, and turning no-secrets on closes it", () => {
+  test("16: a tokened service open on a no-secrets Mac is caught; the box refuses one, and turning no-secrets on closes it", () => {
     const b = installed();
     live(b, "named", { exit: "cloudflare-named", domain: "app.example.com", token: true });
     expect(at(b, mutate(b.m, (x) => (x.settings.offers.noSecrets = true)))).toEqual([16]);
@@ -420,7 +420,7 @@ describe("23. GitHub is connected only when a person here asks", () => {
   });
   test("a paired Mac can't start one", () => {
     const b = paired(installed());
-    b.no({ type: "connect-github", by: b.from(), org: "an-org" }, /done at/);
+    b.no({ type: "connect-github", by: b.from(), org: "an-org" }, /use Taskbox's menu or taskbox on/);
   });
 });
 

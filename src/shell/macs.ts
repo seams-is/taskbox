@@ -25,7 +25,7 @@ export interface Known {
 
 export type Hello = { name?: unknown; install?: unknown } | undefined;
 
-export const EMPTY_HINT = say("macs.empty");
+export const EMPTY_HINT = say("app.add.empty");
 
 // "100.64.0.2:47821", a full MagicDNS name, or "mac-b" to what it names on the tailnet: an address or a first label.
 const label = (a: string): string => {
@@ -75,7 +75,7 @@ export function pick(macs: MacRow[], typed: string): { mac: MacRow } | { why: st
 export function rowLine(m: MacRow, now: number, width = 14): string {
   const where = m.online ? say("macs.online") : m.lastSeen ? say("macs.last-seen", { when: since(now, m.lastSeen) }) : say("macs.offline-row");
   const tb = m.taskbox === "installed" ? say("macs.set-up") : m.taskbox === "setting-up" ? say("macs.setting-up") : m.taskbox === "not-set-up" ? say("macs.not-set-up") : m.online && !m.paired ? say("macs.not-answering") : "";
-  return `${m.name.padEnd(width)} ${m.paired ? say("macs.paired-row") : [where, tb].filter(Boolean).join(", ")}`;
+  return `${m.name.padEnd(width)} ${m.paired ? say("macs.paired") : [where, tb].filter(Boolean).join(", ")}`;
 }
 
 export function since(now: number, t: number): string {

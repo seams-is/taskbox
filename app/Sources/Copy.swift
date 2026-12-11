@@ -54,7 +54,7 @@ enum Copy {
   // app.menu.set-up (label)
   static let appMenuSetUp = "Set up…"
   // app.menu.update (label)
-  static let appMenuUpdate = "Update…"
+  static let appMenuUpdate = "Check for updates"
   // app.menu.remove (label)
   static let appMenuRemove = "Remove…"
   // app.menu.remove-ask (label)
@@ -66,9 +66,9 @@ enum Copy {
   // app.menu.remove-everything (label)
   static func appMenuRemoveEverything(size: String) -> String { "Remove everything (deletes \(size))" }
   // app.menu.remove-data-says (label)
-  static func appMenuRemoveDataSays(size: String) -> String { "taskbox's VMs and images take \(size) in ~/.tart. Keep my data leaves them there; Remove everything deletes them. Anything else in ~/.tart isn't taskbox's and stays either way. Touch ID or the Mac's password confirms it." }
+  static func appMenuRemoveDataSays(size: String) -> String { "taskbox's VMs and images take \(size) in ~/.tart. Keep my data leaves them there; Remove everything deletes them. Anything else in ~/.tart isn't taskbox's and stays either way. Then macOS asks for Touch ID or the Mac's password, and an admin's approval to remove what the installer placed." }
   // app.menu.remove-says (label)
-  static let appMenuRemoveSays = "Its work stops being offered, its VMs are deleted, and paired Macs are told. Touch ID or the Mac's password confirms it."
+  static let appMenuRemoveSays = "Its work stops being offered, its VMs are deleted, and paired Macs are told. Then macOS asks for Touch ID or the Mac's password, and an admin's approval to remove what the installer placed."
   // app.menu.needs-you (label)
   static let appMenuNeedsYou = "Needs you"
   // app.menu.resume (label)
@@ -80,15 +80,15 @@ enum Copy {
   // app.menu.open-setup (label)
   static let appMenuOpenSetup = "Open setup"
   // app.menu.update-now (label)
-  static let appMenuUpdateNow = "Update"
+  static let appMenuUpdateNow = "Check for updates"
   // app.menu.open-login-items (label)
   static let appMenuOpenLoginItems = "Open Login Items"
   // app.menu.show-log (label)
   static let appMenuShowLog = "Show the log"
   // app.menu.looking (progress)
-  static let appMenuLooking = "Looking for a newer release…"
+  static let appMenuLooking = "Looking for a newer version of Taskbox…"
   // app.menu.update-started (progress)
-  static let appMenuUpdateStarted = "Looking for a newer release. A newer one installs by itself, and taskbox restarts on it once no work runs."
+  static let appMenuUpdateStarted = "Looking for a newer version of Taskbox. A newer one installs by itself, and taskbox restarts on it once no work runs. If macOS asks for an admin's password, install the Taskbox pkg once more to stop it asking."
   // app.settings.title (label)
   static let appSettingsTitle = "Settings: what this Mac offers"
   // app.settings.vm (label)
@@ -176,9 +176,9 @@ enum Copy {
   // app.setup.offers-ask (label)
   static let appSetupOffersAsk = "What does this Mac share with your other Macs? Nothing is ticked; choose none for a Mac that only manages others."
   // app.setup.offer-vm (label)
-  static let appSetupOfferVm = "VM work: Linux and macOS VMs that reach the internet, never this Mac or your network"
+  static let appSetupOfferVm = "VM jobs: Linux and macOS VMs that reach the internet, never this Mac or your network"
   // app.setup.offer-host (label)
-  static let appSetupOfferHost = "Host work: commands and whole-Mac workspaces in this account"
+  static let appSetupOfferHost = "Host jobs: commands and whole-Mac workspaces in this account"
   // app.setup.offer-github (label)
   static let appSetupOfferGithub = "GitHub jobs, in VMs"
   // app.setup.offer-no-secrets (label)
@@ -186,7 +186,7 @@ enum Copy {
   // app.setup.continue (label)
   static let appSetupContinue = "Continue"
   // app.setup.account-ask (label)
-  static func appSetupAccountAsk(name: String) -> String { "taskbox will run work as **\(name)**. Other Macs will run host work in this account's files. Use this account?" }
+  static func appSetupAccountAsk(name: String) -> String { "taskbox will run work as **\(name)**, the account that installed it. Other Macs will run host jobs in this account's files." }
   // app.setup.account-wrong (fix)
   static let appSetupAccountWrong = "Log in as the account taskbox should use, and open Taskbox there."
   // app.setup.account-not (label)
@@ -206,7 +206,7 @@ enum Copy {
   // app.add.reading (progress)
   static let appAddReading = "Reading Tailscale's list of Macs…"
   // app.add.type (label)
-  static let appAddType = "Or type its tailnet name"
+  static let appAddType = "Or type its name"
   // app.add.cant-pick (fix)
   static func appAddCantPick(mac: String, why: String) -> String { "\(mac) is \(why)." }
   // app.add.looking (progress)
@@ -219,22 +219,6 @@ enum Copy {
   static let appAddNotAnswering = "not answering yet: install taskbox there and open it"
   // app.add.paired (label)
   static let appAddPaired = "Paired"
-  // app.tailnet.paired (label)
-  static let appTailnetPaired = "Already paired with this Mac"
-  // app.tailnet.online (label)
-  static let appTailnetOnline = "Online"
-  // app.tailnet.offline (label)
-  static let appTailnetOffline = "Offline"
-  // app.tailnet.last-seen (label)
-  static func appTailnetLastSeen(when: String) -> String { "Offline, last seen \(when)" }
-  // app.tailnet.set-up (label)
-  static let appTailnetSetUp = "taskbox set up"
-  // app.tailnet.setting-up (label)
-  static let appTailnetSettingUp = "taskbox setting up"
-  // app.tailnet.not-set-up (label)
-  static let appTailnetNotSetUp = "taskbox not set up yet"
-  // app.tailnet.not-answering (label)
-  static let appTailnetNotAnswering = "taskbox not answering"
   // app.pair.title (label)
   static func appPairTitle(mac: String) -> String { "Pair with \(mac)" }
   // app.pair.asked (label)
@@ -268,7 +252,7 @@ enum Copy {
   // app.diagnose.follows (label)
   static let appDiagnoseFollows = "New lines appear as they come."
   // app.diagnose.saved (progress)
-  static func appDiagnoseSaved(path: String) -> String { "Saved to \(path). Keys and tokens are cut out; it went nowhere. Read it, then attach it to your bug report." }
+  static func appDiagnoseSaved(path: String) -> String { "Saved to \(path). Keys and tokens are cut out of it, and it went nowhere: read it, then attach it to your bug report." }
   // app.diagnose.show-in-finder (label)
   static let appDiagnoseShowInFinder = "Show in Finder"
   // app.diagnose.copy (label)
@@ -284,7 +268,7 @@ enum Copy {
   // app.diagnose.by (label)
   static func appDiagnoseBy(version: String) -> String { "Taskbox.app \(version)" }
   // app.agent.path-too-long (label)
-  static func appAgentPathTooLong(path: String) -> String { "the socket path is too long: \(path)" }
+  static func appAgentPathTooLong(path: String) -> String { "its address is too long for macOS: \(path)" }
   // app.agent.timeout (label)
   static let appAgentTimeout = "taskbox didn't answer in time"
   // app.agent.cant-write (bug)
@@ -293,8 +277,6 @@ enum Copy {
   static let appAgentCantRead = "the app couldn't read taskbox's answer. This is \(Copy.bug)."
   // app.agent.not-answering (fix)
   static func appAgentNotAnswering(why: String, path: String) -> String { "taskbox isn't answering on this Mac (\(why)). Its log is \(path)." }
-  // app.agent.closed (label)
-  static let appAgentClosed = "taskbox closed the connection without answering"
   // app.feed.not-running (label)
   static let appFeedNotRunning = "it isn't running"
   // app.feed.stopped-answering (label)
@@ -305,8 +287,8 @@ enum Copy {
   static let appFeedQuitting = "taskbox is quitting; it starts again in a moment…"
   // app.feed.checking (progress)
   static func appFeedChecking(why: String) -> String { "taskbox isn't answering (\(why)). Checking its background process…" }
-  // app.feed.nothing-at (fix)
-  static func appFeedNothingAt(socket: String, why: String) -> String { "Nothing answers at \(socket) (\(why))." }
+  // app.feed.nothing-at (bug)
+  static func appFeedNothingAt(socket: String, why: String) -> String { "taskbox's background process isn't answering at \(socket) (\(why)): quit Taskbox and open it again; if it lasts, this is \(Copy.bug)." }
   // app.feed.cant-register (bug)
   static func appFeedCantRegister(why: String) -> String { "taskbox couldn't start its background process: \(why). Quit and open Taskbox again; if it lasts, this is \(Copy.bug)." }
   // app.feed.needs-approval (fix)
@@ -318,7 +300,7 @@ enum Copy {
   // app.feed.cant-reregister (bug)
   static func appFeedCantReregister(why: String, error: String) -> String { "taskbox's background process isn't answering (\(why)), and registering it again failed: \(error). Turn taskbox off and on in System Settings, General, Login Items, then quit and open Taskbox; if it lasts, this is \(Copy.bug)." }
   // app.feed.still-not (bug)
-  static func appFeedStillNot(why: String, tried: String) -> String { "taskbox's background process isn't answering (\(why))\(tried). Quit Taskbox and open it from Applications; if it lasts, this is \(Copy.bug)." }
+  static func appFeedStillNot(why: String, tried: String) -> String { "taskbox's background process isn't answering (\(why))\(tried). Quit Taskbox and open it from your Applications folder; if it lasts, this is \(Copy.bug)." }
   // app.feed.even-after (label)
   static let appFeedEvenAfter = ", even after Taskbox registered it again"
   // app.feed.not-found (bug)
@@ -356,7 +338,7 @@ enum Copy {
   // app.fix.report-there (fix)
   static func appFixReportThere(mac: String, log: String) -> String { "Describe what happened at the page that opened, and attach \(mac)'s log, \(log) on \(mac)." }
   // app.fix.installer-here (fix)
-  static let appFixInstallerHere = "Here: download the newest Taskbox pkg from the page that opened, and open it. An admin approves once."
+  static let appFixInstallerHere = "Here: download the newest Taskbox pkg from the page that opened, and open it. An admin approves it once."
   // app.fix.installer-there (fix)
   static func appFixInstallerThere(mac: String) -> String { "On \(mac): download the newest Taskbox pkg from the page that opened, and open it. An admin approves once." }
   // app.fix.ask-admin (fix)
@@ -372,25 +354,25 @@ enum Copy {
   // app.fix.stop-vm (fix)
   static func appFixStopVm(mac: String) -> String { "On \(mac), open Activity Monitor, find the tart process of the VM that won't stop, and quit it." }
   // app.fix.update (fix)
-  static func appFixUpdate(mac: String) -> String { "On \(mac), choose Update… in Taskbox's menu. Both Macs need the same version of taskbox to work together." }
+  static func appFixUpdate(mac: String) -> String { "On \(mac), choose Check for updates in Taskbox's menu. Both Macs need the same version of taskbox to work together." }
   // app.fix.other (bug)
   static func appFixOther(mac: String, action: String) -> String { "On \(mac): \(action). If you can't tell how, it's \(Copy.bug)." }
   // app.misplaced.title (label)
-  static let appMisplacedTitle = "Taskbox runs from Applications"
+  static let appMisplacedTitle = "Taskbox runs from your Applications folder"
   // app.misplaced.here (label)
   static func appMisplacedHere(folder: String) -> String { "This copy is in \(folder), so it does nothing." }
   // app.misplaced.replaces (label)
-  static func appMisplacedReplaces(version: String) -> String { "Moving it replaces the older Taskbox (v\(version)) in Applications, which goes to the Trash." }
+  static func appMisplacedReplaces(version: String) -> String { "Moving it replaces the older Taskbox (v\(version)) in your Applications folder, which goes to the Trash." }
   // app.misplaced.move (label)
-  static let appMisplacedMove = "Move to Applications"
+  static let appMisplacedMove = "Move to your Applications folder"
   // app.misplaced.installed (label)
-  static func appMisplacedInstalled(version: String) -> String { "Taskbox\(version) is installed in Applications." }
+  static func appMisplacedInstalled(version: String) -> String { "Taskbox\(version) is installed in your Applications folder." }
   // app.misplaced.open (label)
   static let appMisplacedOpen = "Open the installed Taskbox"
   // app.misplaced.neither (fix)
-  static let appMisplacedNeither = "It can't be put in Applications from here: install taskbox from its pkg."
+  static let appMisplacedNeither = "It can't be put in your Applications folder from here: install taskbox from its pkg."
   // app.misplaced.cant-move (label)
-  static let appMisplacedCantMove = "Taskbox couldn't be moved to Applications"
+  static let appMisplacedCantMove = "Taskbox couldn't be moved to your Applications folder"
   // app.misplaced.cant-move-why (fix)
   static func appMisplacedCantMoveWhy(why: String) -> String { "\(why). Install taskbox from its pkg instead." }
   // app.quit.ask (label)
@@ -423,8 +405,8 @@ enum Copy {
   static let appRemoveBackground = "taskbox's background process"
   // app.remove.background-left (fix)
   static func appRemoveBackgroundLeft(why: String) -> String { "taskbox's background process (\(why)): turn it off in System Settings, General, Login Items" }
-  // app.remove.key-left (fix)
-  static func appRemoveKeyLeft(hash: String) -> String { "a Secure Enclave key of taskbox's (\(hash)): sc_auth delete-ctk-identity -h \(hash) removes it" }
+  // app.remove.key-left (bug)
+  static func appRemoveKeyLeft(hash: String) -> String { "a Secure Enclave key of taskbox's (\(hash)) is still on this Mac: choose Remove… again, and if it stays, this is \(Copy.bug)" }
   // app.remove.key (label)
   static let appRemoveKey = "taskbox's Secure Enclave key on this Mac"
   // app.remove.keys (label)
@@ -446,11 +428,11 @@ enum Copy {
   // app.remove.not-run (label)
   static let appRemoveNotRun = "macOS didn't run it"
   // app.remove.sudo-exit (label)
-  static func appRemoveSudoExit(status: String) -> String { "sudo exit \(status)" }
+  static func appRemoveSudoExit(status: String) -> String { "macOS refused it (code \(status))" }
   // app.remove.app (label)
   static let appRemoveApp = "Taskbox.app (in the Trash)"
   // app.remove.app-left (fix)
-  static func appRemoveAppLeft(why: String) -> String { "Taskbox.app: drag it from Applications to the Trash (\(why))" }
+  static func appRemoveAppLeft(why: String) -> String { "Taskbox.app: drag it from your Applications folder to the Trash (\(why))" }
   // app.remove.removed (label)
   static let appRemoveRemoved = "Removed:"
   // app.remove.nothing (label)
@@ -499,10 +481,28 @@ enum Copy {
   static func appKeyPinNotKept(code: String) -> String { "the keychain didn't keep the approval key's pin (error \(code)). This is \(Copy.bug)." }
   // app.key.old-unreadable (fix)
   static let appKeyOldUnreadable = "this Mac's approval key from before can't be read, so paired Macs must be paired again: unpair each, then pair again"
+  // socket.cut-off (label)
+  static let socketCutOff = "taskbox closed the connection without answering"
+  // macs.paired (label)
+  static let macsPaired = "already paired with this Mac"
+  // macs.online (label)
+  static let macsOnline = "online"
+  // macs.offline-row (label)
+  static let macsOfflineRow = "offline"
+  // macs.last-seen (label)
+  static func macsLastSeen(when: String) -> String { "offline, last seen \(when)" }
+  // macs.set-up (label)
+  static let macsSetUp = "taskbox set up"
+  // macs.setting-up (label)
+  static let macsSettingUp = "taskbox setting up"
+  // macs.not-set-up (label)
+  static let macsNotSetUp = "taskbox not set up yet"
+  // macs.not-answering (label)
+  static let macsNotAnswering = "taskbox not answering"
   // app.refused-no-reason (bug)
   static let appRefusedNoReason = "taskbox refused, without a reason: \(Copy.bug)"
   // remove.root-left (fix)
-  static func removeRootLeft(path: String) -> String { "\(path): an admin removes it with the command sudo rm -rf '\(path)', then puts Taskbox.app in the Trash" }
+  static func removeRootLeft(path: String) -> String { "\(path): taskbox couldn't remove it without an admin: choose Remove… in Taskbox's menu again and approve macOS's prompt, or ask an admin of this Mac to. Then drag Taskbox.app to the Trash" }
   // setting.github (label)
   static let settingGithub = "GitHub jobs"
   // setting.no-secrets (label)

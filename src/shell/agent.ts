@@ -682,7 +682,7 @@ export class Agent {
   private savePayload(id: string, p: Payload, job: boolean, from: string): string | undefined {
     const text = JSON.stringify(p);
     if (!p || typeof p !== "object" || Array.isArray(p) || text.length > PAYLOAD_MAX) return say("submit.payload", { max: PAYLOAD_MAX / 1024 });
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id)) return say("submit.id");
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id)) return say("item.bad-id");
     const s = p.source as { size?: unknown; sha256?: unknown } | undefined;
     let staged: string | undefined;
     if (job && s !== undefined) {
