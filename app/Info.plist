@@ -17,7 +17,7 @@
        installed with no prompt; the archive's signature is checked before it is unpacked. A dev build has no
        SUFeedURL (app/build.sh), so it never updates itself. -->
   <key>SUFeedURL</key><string>https://seams-is.github.io/taskbox/appcast.xml</string>
-  <key>SUPublicEDKey</key><string>SPARKLE_PUBLIC_KEY</string>
+  <key>SUPublicEDKey</key><string>LU0MG0XHRHhuybjfT5AQtdqxvkxeHUpuPLuOxipM74I=</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><true/>
   <key>SUAllowsAutomaticUpdates</key><true/>
