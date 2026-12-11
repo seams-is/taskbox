@@ -14,12 +14,9 @@ The pkg is for a first install only: its one admin approval links `/usr/local/bi
 
 `release/selftest-net.sh MAC` runs a probe as a Linux and a macOS job on MAC and checks what its VMs can reach: the internet over IPv4, and not MAC, its LAN, the tailnet, link-local or any IPv6. DNS must answer from a public resolver, never from MAC's. Run it on that Mac after each update.
 
-## Setting up the release run (once)
+## Setting up a Mac to release (once per Mac)
 
-1. In Xcode, Settings, Accounts, Manage Certificates: a Developer ID Application and a Developer ID Installer certificate. In Keychain Access, select both identities and export them as one `.p12` with a password.
-2. In App Store Connect, Users and Access, Integrations, App Store Connect API: a team key with the Developer role. Download its `.p8` and note its Key ID and the Issuer ID.
-3. From [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1): `./bin/generate_keys`. It keeps the key in your login Keychain and prints the public key, which goes in `app/Info.plist` as `SUPublicEDKey`, by PR. Then `./bin/generate_keys -x FILE` and keep that file offline only. The key never goes to GitHub.
-4. In Terminal, from a clone: `bash release/setup-github.sh`. It stores the secrets in the `release` environment without showing them and sets the repo: release runs from `v*` tags only, Pages published when a release is, and `main` changed only by PR with CI passing. Then delete the `.p12` and `.p8`, or keep them offline.
+In Terminal, from a clone: `bun release/setup.ts`. It checks gh, Apple's command line tools and bun at its pin; finds, restores or makes the Sparkle key in your login Keychain (with Sparkle at its pin) and backs it up to a file you keep offline; checks `app/Info.plist` pins that key (and opens the PR if not); checks your Developer ID Application and Installer identities and their expiry; then runs `release/setup-github.sh` to store the release secrets. Run it again any time. Each step says what to do if it stops.
 
 ## VM images
 
