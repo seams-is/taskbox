@@ -34,6 +34,7 @@ TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this account's
 VM=""
 RUN_PID=""
 PAUSED=0
+NAP=""
 cleanup() {
   trap - EXIT INT TERM HUP
   if [ -n "$VM" ]; then
@@ -45,13 +46,15 @@ cleanup() {
     if "$TASKBOX" resume > /dev/null 2>&1; then echo "done: resumed the Mac"; else echo "failed: the Mac is still paused by the self-test. Type taskbox resume on the Mac."; fi
   fi
   [ -n "${WATCHDOG:-}" ] && kill "$WATCHDOG" 2>/dev/null
+  [ -n "$NAP" ] && kill "$NAP" 2>/dev/null
   cd / && /bin/rm -rf "$KIT"
 }
 trap cleanup EXIT
 trap 'echo "failed: stopped before the end"; exit 1' INT TERM HUP
 # A hard limit: past it the whole test stops, and cleanup still runs. Long steps run in the background
-# and are waited for, since a shell acts on a signal only between commands.
-( /bin/sleep "${LIMIT_S:-7200}"; kill -TERM $$ 2>/dev/null ) &
+# and are waited for, since a shell acts on a signal only between commands. The watchdog's own sleep goes
+# with it, and holds none of this script's output open, so nothing is left behind once the test ends.
+( trap 'kill $s 2>/dev/null; exit 0' TERM; /bin/sleep "${LIMIT_S:-7200}" & s=$!; wait $s && kill -TERM $$ 2>/dev/null ) > /dev/null 2>&1 &
 WATCHDOG=$!
 
 ours() { "$TART" list --format json | /usr/bin/jq -r '.[].Name' | /usr/bin/grep '^taskbox-selftest-' || true; }
@@ -100,7 +103,9 @@ while :; do
   [ "$w" != "$said" ] && echo "waiting: $w"
   said=$w
   /bin/sleep 60 &
-  wait $!
+  NAP=$!
+  wait $NAP
+  NAP=""
 done
 echo "done: a macOS VM slot is free"
 

@@ -1,6 +1,10 @@
 // Swift probes: app/Sources files built with a test's own main.swift, then run. Built and run without
 // blocking, so under bun test --concurrent the file's other tests keep their time while swiftc works.
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+// A build is kept by the hash of all it was built from (swiftc's version, the flags, each source and the
+// main), so an unchanged probe isn't built again: in node_modules/.cache/taskbox-swift, which CI keeps
+// between runs. A build unused for a week goes.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 export const SWIFTC = existsSync("/usr/bin/xcrun") && Bun.spawnSync(["/usr/bin/xcrun", "--find", "swiftc"]).exitCode === 0;
@@ -24,11 +28,50 @@ export async function run(argv: string[], o: { stdin?: string; env?: Record<stri
 // Writes main into dir/main.swift and builds it with sources into dir/name. A harness with @main (an AppKit
 // app) is built as a library for macOS 26. Returns the binary and swiftc's warnings; a failed build throws.
 export async function buildSwift(o: { dir: string; name: string; main: string; sources: string[]; app?: boolean }): Promise<{ bin: string; warnings: string }> {
+  const flags = o.app ? ["-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0"] : ["-swift-version", "6"];
+  const h = createHash("sha256").update(await toolchain()).update(JSON.stringify([flags, o.main]));
+  for (const f of o.sources) h.update(`\0${f.startsWith(SOURCES) ? f.slice(SOURCES.length) : f}\0`).update(readFileSync(f));
+  const kept = join(CACHE, h.digest("hex").slice(0, 32));
+  const bin = join(kept, o.name);
+  if (existsSync(join(kept, "warnings"))) {
+    const now = new Date();
+    utimesSync(kept, now, now);
+    return { bin, warnings: readFileSync(join(kept, "warnings"), "utf8") };
+  }
   const main = join(o.dir, "main.swift");
   writeFileSync(main, o.main);
-  const bin = join(o.dir, o.name);
-  const flags = o.app ? ["-parse-as-library", "-swift-version", "6", "-target", "arm64-apple-macos26.0"] : ["-swift-version", "6"];
-  const r = await run(["/usr/bin/xcrun", "swiftc", ...flags, "-o", bin, ...o.sources, main]);
-  if (r.code !== 0) throw new Error(`swiftc failed (${r.code}):\n${r.stderr}`);
-  return { bin, warnings: r.stderr };
+  // Built beside the cache and put in place whole, by one rename, so a run beside this one sees all of it or none.
+  const part = join(CACHE, `.part-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(part);
+  try {
+    const r = await run(["/usr/bin/xcrun", "swiftc", ...flags, "-o", join(part, o.name), ...o.sources, main]);
+    if (r.code !== 0) throw new Error(`swiftc failed (${r.code}):\n${r.stderr}`);
+    writeFileSync(join(part, "warnings"), r.stderr);
+    try {
+      renameSync(part, kept);
+    } catch (e) {
+      if (!existsSync(join(kept, "warnings"))) throw e; // else another run put the same build there first
+    }
+    return { bin, warnings: r.stderr };
+  } finally {
+    rmSync(part, { recursive: true, force: true });
+  }
+}
+
+const CACHE = join(import.meta.dir, "..", "node_modules", ".cache", "taskbox-swift");
+let chain: Promise<string> | undefined;
+// swiftc's version and the SDK it builds against, asked once a run; and builds unused for a week removed.
+function toolchain(): Promise<string> {
+  chain ??= (async () => {
+    mkdirSync(CACHE, { recursive: true });
+    const old = Date.now() - 7 * 24 * 3600_000;
+    for (const n of readdirSync(CACHE)) {
+      try {
+        if (statSync(join(CACHE, n)).mtimeMs < old) rmSync(join(CACHE, n), { recursive: true, force: true });
+      } catch {}
+    }
+    const [v, sdk] = await Promise.all([run(["/usr/bin/xcrun", "swiftc", "--version"]), run(["/usr/bin/xcrun", "--show-sdk-version"])]);
+    return v.stdout + sdk.stdout;
+  })();
+  return chain;
 }
