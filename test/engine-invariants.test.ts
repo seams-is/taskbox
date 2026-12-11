@@ -309,10 +309,14 @@ describe("15 to 17. Services", () => {
       b.at(10 * M).ok({ type: "woke", slept: 10 * M });
       b.at(S).ok({ type: "tick" });
     }
-    expect(b.m.facts.slept!.length).toBeLessThan(20);
+    // Each still matters (20 s awake since the first), so each is kept; a sleep goes once 3 min awake follow it.
+    expect(b.m.facts.slept!.length).toBe(20);
     expect(b.service("web").state).toBe("live");
     b.at(2 * M).ok({ type: "tick" });
     expect(b.service("web").state).toBe("closing");
+    b.at(M);
+    b.at(M).ok({ type: "woke", slept: M });
+    expect(b.m.facts.slept).toEqual([{ at: b.now, ms: M }]);
   });
 
   test("the others hold for services too: a lease, one end, no start while paused, capacity, and nothing open once removed", () => {
