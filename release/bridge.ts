@@ -3,15 +3,16 @@
 // (signers/allowed_signers), so while that file is in the tree the release run also puts that statement, unsigned,
 // in its draft. This shows it, checks it against the draft's own files and the tag, and runs release/publish.ts's
 // checks; once the owner types the version, it signs the statement with the release key (Touch ID), checks that
-// signature as rc.5 will, signs the zip and the feed with the Sparkle key (publish.ts), uploads both and publishes
-// the draft: one command. Deleted, with signers/, once rc.6 is out: later releases use bun release/publish.ts.
+// signature as rc.5 will, signs the zip and the feed with the Sparkle key (publish.ts), uploads both, publishes
+// the draft and puts the feed up on the release channel (channel.ts): one command. Deleted, with signers/, once rc.6 is out: later releases use bun release/publish.ts.
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describeStatement, NAMESPACE, parseStatement, pkgName, SIGNATURE, STATEMENT, verifySigned, type VerifyDeps } from "../src/release.ts";
 import { REVOKES } from "../src/release/revokes.ts";
-import { pinnedKey } from "./appcast.ts";
+import { pinnedKey, REPO } from "./appcast.ts";
+import { byHand, CHANNEL, putFeed } from "./channel.ts";
 import { check, type Deps as PublishDeps, publishFlags, type Run, sign, signUpdatePath, Stop, tempWork } from "./publish.ts";
 
 export const KEY = join(homedir(), ".ssh/taskbox-release/id_ecdsa_sk_rk_taskbox-release");
@@ -72,6 +73,10 @@ export async function bridge(d: Deps, version: string): Promise<number> {
     await sign(d, draft);
     await gh(["release", "upload", tag, `${file}.sig`], "the signature couldn't be uploaded");
     await gh(["release", "edit", tag, ...publishFlags(version), "--notes", bridgeNotes(version)], "the draft couldn't be published");
+    d.out(`putting its feed up on ${CHANNEL}`);
+    const put = await putFeed(d, draft.feed);
+    if ("problem" in put) d.out(`  FAILED ${CHANNEL} didn't take it: ${put.problem}. Put it up by hand: ${byHand(tag, REPO)}`);
+    else d.out(`  PR: ${put.url} (merges itself once its CI has checked the signature, then deploys)`);
     d.out(`published ${tag}: each Mac on rc.5 needs one admin approval to install it (Softnet moves to a protected folder); after that updates install with no prompt. On a Mac reached only remotely, as an admin over ssh: sudo installer -pkg "$HOME/Library/Application Support/taskbox/app/.pkg-v${version}/Taskbox-v${version}.pkg" -target /, then log in there once (Screen Sharing) so Taskbox opens again. The release notes say the same.`);
     return 0;
   } catch (e) {
@@ -108,6 +113,7 @@ if (import.meta.main) {
         gh: (a) => spawn(["gh", ...a]),
         tool: (p, a) => spawn([p, ...a]),
         signUpdate: async (a) => spawn([(tool ??= await signUpdatePath(root, (l) => console.log(l))), ...a]),
+        bun: (a) => spawn([process.execPath, ...a]),
         edKey: pinnedKey(readFileSync(join(root, "app", "Info.plist"), "utf8")),
         keygen: (a) => spawn(["/usr/bin/ssh-keygen", ...a], { SSH_SK_PROVIDER: "/usr/lib/ssh-keychain.dylib" }),
         verify,

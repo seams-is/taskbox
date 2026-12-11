@@ -66,7 +66,12 @@ test("signs the draft's statement, checks it as rc.5 will, signs the zip and fee
   expect(w.calls.some((c) => c[0] === "/usr/bin/codesign")).toBe(true);
   expect(w.calls.filter((c) => c[0] === "gh" && c[2] === "upload").map((c) => c[4])).toEqual([join(w.d.work, "draft", "appcast.xml"), join(w.d.work, "statement.json.sig")]);
   expect(feedSignedBy(Buffer.from(w.p.uploaded["appcast.xml"]!), w.p.pinned.pub)).toBe(true);
-  expect(w.calls.at(-1)).toEqual(["gh", "release", "edit", `v${V}`, "--draft=false", "--prerelease=true", "--notes", bridgeNotes(V)]);
+  const edit = w.calls.findIndex((c) => c[0] === "gh" && c[2] === "edit");
+  expect(w.calls[edit]).toEqual(["gh", "release", "edit", `v${V}`, "--draft=false", "--prerelease=true", "--notes", bridgeNotes(V)]);
+  // Then the release channel gets the same signed feed.
+  expect(w.calls.at(-1)![0]).toBe("bun");
+  expect(w.p.channel).toEqual([w.p.uploaded["appcast.xml"]!]);
+  expect(w.said).toContain("  PR: https://github.com/seams-is/releases/pull/7 (merges itself once its CI has checked the signature, then deploys)");
   // A Mac on rc.5 reached only remotely: the exact command, at the path rc.5 stages the pkg, then a login there.
   const remote = `sudo installer -pkg "$HOME/Library/Application Support/taskbox/app/.pkg-v${V}/Taskbox-v${V}.pkg" -target /`;
   expect(bridgeNotes(V)).toContain(remote);

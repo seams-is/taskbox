@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PAGES_FEED } from "../release/channel.ts";
 
 const REPO = join(import.meta.dir, "..");
 type Step = { uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; if?: string };
@@ -87,6 +88,8 @@ describe("the release workflow", () => {
   test("builds and notarizes, writes the appcast unsigned, and always leaves a draft for the owner to sign and publish", () => {
     expect(named("notarized").run).toContain('release/build.sh "$RUNNER_TEMP/out" --notarize');
     expect(named("appcast").run).toContain('bun release/appcast.ts "$VERSION" "$zip"');
+    // The items already published: the channel's feed, or Pages' until the channel has one.
+    expect(named("appcast").run).toContain(`for feed in "$(plutil -extract SUFeedURL raw -o - app/Info.plist)" ${PAGES_FEED}; do`);
     expect(named("The release").run).toContain('flags=(--draft --verify-tag');
     expect(named("The release").run).toContain('[[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)');
     expect(named("The bridge").if).toBe("steps.check.outputs.bridge == 'true'");
@@ -113,7 +116,7 @@ describe("the pages workflow", () => {
 describe("the release's keys and pins", () => {
   test("the app pins Sparkle's feed and checks every hour, with automatic installs and the archive checked before it is unpacked", () => {
     const plist = read("app/Info.plist");
-    for (const k of ["SUFeedURL</key><string>https://seams-is.github.io/taskbox/appcast.xml<", "SUEnableAutomaticChecks</key><true/>", "SUAutomaticallyUpdate</key><true/>", "SUVerifyUpdateBeforeExtraction</key><true/>", "SUScheduledCheckInterval</key><integer>3600<", "SUEnableSystemProfiling</key><false/>", "SUPublicEDKey</key>"]) expect(plist).toContain(k);
+    for (const k of ["SUFeedURL</key><string>https://releases.seams.is/taskbox/appcast.xml<", "SUEnableAutomaticChecks</key><true/>", "SUAutomaticallyUpdate</key><true/>", "SUVerifyUpdateBeforeExtraction</key><true/>", "SUScheduledCheckInterval</key><integer>3600<", "SUEnableSystemProfiling</key><false/>", "SUPublicEDKey</key>"]) expect(plist).toContain(k);
   });
 
   test("the app takes only a feed signed by the key it pins, with no recovery to an unsigned feed", () => {

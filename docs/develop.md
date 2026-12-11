@@ -10,7 +10,7 @@ Each workflow is one command; each says every step as it runs, what to do when o
 
 ## Pins
 
-Every download (bun, Tart, Softnet, Sparkle, the runner, cloudflared, gitleaks) and every VM image is pinned in `versions.json`, by SHA-256 or digest, and nowhere else (`test/sources.test.ts`). `scripts/fetch.sh NAME` is the one way a pinned download comes in. To move a pin, change `versions.json` in a PR; `bun scripts/pin-images.ts` pins each image to its tag's digest today. The version is `SHELL_VERSION` in `src/shell/service.ts`. The repo is named once, by `SUFeedURL` in `app/Info.plist`.
+Every download (bun, Tart, Softnet, Sparkle, the runner, cloudflared, gitleaks) and every VM image is pinned in `versions.json`, by SHA-256 or digest, and nowhere else (`test/sources.test.ts`). `scripts/fetch.sh NAME` is the one way a pinned download comes in. To move a pin, change `versions.json` in a PR; `bun scripts/pin-images.ts` pins each image to its tag's digest today. The version is `SHELL_VERSION` in `src/shell/service.ts`. The repo is named once, by `REPO` in `release/appcast.ts` (and `setup-github.sh`, checked to match); the feed's URL, by `SUFeedURL` in `app/Info.plist`.
 
 ## Releasing (owner)
 
