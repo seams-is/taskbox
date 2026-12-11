@@ -6,6 +6,8 @@
 // set-whole-mac needs it too: it names the account whole-Mac work runs in, a safety setting like any other (its id
 // is the account's name). set-offers takes one too, and the engine needs it only for a change that lowers a safety
 // setting (B.offers): its id is the settings asked for (offersId), so a yes to one change is never a yes to another.
+// Setup's first yes covers both at once (BOTH): what the Mac offers and the whole-Mac account, named together in
+// its id, so the person is asked once; each gate checks its own part.
 import type { Command, Offers, WorkKind } from "../engine/index.ts";
 import { SKEW_MS } from "../engine/index.ts";
 import { signsInProcess } from "./sshsig.ts";
@@ -17,6 +19,11 @@ export type PersonAction = (typeof PERSON_ACTIONS)[number];
 // The actions that always need the proof; set-offers needs it only to lower a setting, which the engine judges.
 const ALWAYS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac"] as const;
 
+// One yes to setup's two choices: its id is offersId, then "|", then the account's name (which holds no "|").
+export const BOTH = "set-offers-whole-mac";
+export type ProofAction = PersonAction | typeof BOTH;
+export const bothId = (o: Offers, account: string, caps?: Record<WorkKind, number>): string => `${offersId(o, caps)}|${account}`;
+
 // The settings a set-offers proof says yes to: what is on, and the caps when it sets them. The app makes the same
 // (Person.offersId in app/Sources/Actions.swift).
 export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private"] as const;
@@ -26,7 +33,7 @@ export const offersId = (o: Offers, caps?: Record<WorkKind, number>): string =>
 export interface Proof {
   mac: string; // the Mac the person was at, whose person key signed
   on: string; // the box it acts on
-  action: PersonAction;
+  action: ProofAction;
   id: string; // the item (approve, deny), the peer (confirm-code), or the box (set-up-again, remove; BOX;everything for Remove everything)
   at: number;
   sig: string; // armoured SSH signature of text(proof), under taskbox-person, with the user-present flag
@@ -73,7 +80,16 @@ export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: 
       : say("person.no-key-there", { verb, how, me: o.box, mac: o.mac });
   const p = proof as Partial<Proof> | undefined;
   if (!p || typeof p !== "object" || typeof p.sig !== "string" || typeof p.at !== "number") return say("person.needed", { verb, how });
-  if (p.mac !== o.mac || p.on !== o.box || p.action !== c.type || p.id !== proofId(c, o.box)) return say("person.other-approval", { type: c.type });
+  if (p.mac !== o.mac || p.on !== o.box || !names(p, c, o.box)) return say("person.other-approval", { type: c.type });
   if (Math.abs(o.now - p.at) > SKEW_MS) return say("check.clock");
   return signsInProcess(o.key, proofText(p as Proof), p.sig, PERSON_NS, true) ? undefined : say("person.bad-signature", { mac: o.mac, type: c.type });
+}
+
+// Whether the proof says yes to this command: its own action and id, or setup's yes to both naming its part.
+function names(p: Partial<Proof>, c: Command, box: string): boolean {
+  if (p.action === c.type) return p.id === proofId(c, box);
+  if (p.action !== BOTH || typeof p.id !== "string" || (c.type !== "set-offers" && c.type !== "set-whole-mac")) return false;
+  const cut = p.id.lastIndexOf("|");
+  if (cut < 0) return false;
+  return c.type === "set-offers" ? p.id.slice(0, cut) === proofId(c, box) : !!c.account && p.id.slice(cut + 1) === c.account.name;
 }

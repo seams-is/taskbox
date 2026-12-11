@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { type Clock, within } from "./clock.ts";
 import {
-  type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
+  type Account, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD } from "./about.ts";
@@ -322,18 +322,20 @@ export class Agent {
   // A change asked for at this Mac's command line that only its person may make (one that lowers a safety
   // setting, or the whole-Mac account): Taskbox shows it, and asks for Touch ID or the Mac's password there; its answer comes back with
   // answerAsk. In memory only, one at a time, for ASK_PERSON_MS: the CLI waits for it, and a newer ask ends it.
-  private asked?: { id: string; event: CommandBody; at: number; done: (a: Answer) => void };
-  get asking(): { id: string; event: CommandBody; at: number } | undefined {
-    return this.asked && { id: this.asked.id, event: this.asked.event, at: this.asked.at };
+  // wholeMac: setup's whole-Mac account, asked with what it offers as one yes (BOTH in person.ts).
+  private asked?: { id: string; event: CommandBody; wholeMac?: Account; at: number; done: (a: Answer) => void };
+  get asking(): { id: string; event: CommandBody; wholeMac?: Account; at: number } | undefined {
+    return this.asked && { id: this.asked.id, event: this.asked.event, ...(this.asked.wholeMac ? { wholeMac: this.asked.wholeMac } : {}), at: this.asked.at };
   }
-  askPerson(event: CommandBody): Promise<Answer> {
+  askPerson(event: CommandBody, wholeMac?: Account): Promise<Answer> {
     if (event.type !== "set-offers" && event.type !== "set-whole-mac") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
+    if (wholeMac && event.type !== "set-offers") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
     this.asked?.done({ ok: false, why: say("person.ask-replaced") });
     return new Promise((resolve) => {
       const id = randomBytes(8).toString("hex");
       const stop = this.d.clock.after(ASK_PERSON_MS, () => this.asked?.id === id && this.asked.done({ ok: false, why: say("person.no-answer", { mac: this.model.self.name }) }));
       this.asked = {
-        id, event, at: this.now,
+        id, event, ...(wholeMac ? { wholeMac } : {}), at: this.now,
         done: (a) => {
           stop();
           if (this.asked?.id === id) this.asked = undefined;
@@ -348,7 +350,9 @@ export class Agent {
   answerAsk(id: string, proof?: Proof, why?: string): Answer {
     const a = this.asked;
     if (!a || a.id !== id) return { ok: false, why: say("person.ask-gone") };
-    const r = proof ? this.local(a.event, proof) : { ok: false as const, why: say("person.declined", { why: why || say("person.no-reason") }) };
+    let r: Answer = proof ? this.local(a.event, proof) : { ok: false as const, why: say("person.declined", { why: why || say("person.no-reason") }) };
+    // The same yes names the whole-Mac account too, when it was asked with the offers.
+    if (r.ok && a.wholeMac) r = this.local({ type: "set-whole-mac", account: a.wholeMac }, proof);
     a.done(r);
     return r;
   }

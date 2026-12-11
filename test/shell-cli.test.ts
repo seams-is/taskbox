@@ -12,6 +12,7 @@ import type { Agent } from "../src/shell/agent.ts";
 import { say } from "../src/copy/copy.ts";
 import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
 import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, personYes, settle, WHOLE_MAC } from "./shell-kit.ts";
+import { BOTH, bothId } from "../src/shell/person.ts";
 import { tmp } from "./tmpclean.ts";
 
 class FakeSetupHost implements SetupHost {
@@ -53,6 +54,7 @@ class FakeSetupHost implements SetupHost {
 
 function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost; dir?: string; app?: boolean } = {}) {
   const asked: string[] = []; // each op the CLI sent
+  const asks: string[] = []; // each yes Taskbox asked the person for
   const h = o.h ?? new FakeSetupHost();
   const dir = o.dir ?? tmp("cli-");
   const handle = localHandler(a, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
@@ -81,7 +83,8 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
       const k = req.op === "ask-person" && o.app !== false ? a.asking : undefined;
       if (k) {
         const e = k.event as { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string } };
-        const yes = e.type === "set-whole-mac" ? personYes(a, "set-whole-mac", e.account!.name) : offersYes(a, e.offers, e.caps);
+        const yes = e.type === "set-whole-mac" ? personYes(a, "set-whole-mac", e.account!.name) : k.wholeMac ? personYes(a, BOTH, bothId(e.offers, k.wholeMac.name, e.caps)) : offersYes(a, e.offers, e.caps);
+        asks.push(k.wholeMac ? `${e.type}+${k.wholeMac.name}` : e.type);
         await run({ op: "answer-ask", id: k.id, proof: yes }, () => false);
       }
       await p;
@@ -94,7 +97,7 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
     prompt: async () => answers.shift() ?? "",
     sleep: async () => {},
   };
-  return { io, out, h, dir, asked, go: (...argv: string[]) => main(argv, io, () => a.now) };
+  return { io, out, h, dir, asked, asks, go: (...argv: string[]) => main(argv, io, () => a.now) };
 }
 
 describe("setup from the CLI", () => {
@@ -102,8 +105,10 @@ describe("setup from the CLI", () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
-    const c = cli(a.agent, { answers: ["vm,host", "yes", "studio"] });
+    const c = cli(a.agent, { answers: ["vm,host", "studio", "yes"] });
     expect(await c.go("setup")).toBe(0);
+    // What it offers and the whole-Mac account: one yes in Taskbox, naming both.
+    expect(c.asks).toEqual(["set-offers+studio"]);
     expect(a.agent.model.settings.wholeMac).toEqual(WHOLE_MAC);
     expect(a.agent.model.install.state).toBe("installed");
     expect(a.agent.model.install.account).toEqual(ACCOUNT);
@@ -114,6 +119,21 @@ describe("setup from the CLI", () => {
     expect(c.out.slice(-3)[0]).toBe("taskbox is set up on this Mac.");
     expect(c.out.slice(-3)[1]).toMatch(/^ {2}VM jobs: (Active|Waiting for setup, getting Tart ready for VMs)$/);
     expect(c.out.slice(-3)[2]).toBe("  Host jobs: Active");
+  });
+
+  test("setup with host jobs asks the person exactly once: what it offers and the whole-Mac account on one yes", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    const c = cli(a.agent, { tty: false });
+    expect(await c.go("setup", "--offer", "vm,host", "--yes", "--whole-mac-account", WHOLE_MAC.name)).toBe(0);
+    expect(c.asks).toEqual([`set-offers+${WHOLE_MAC.name}`]);
+    expect(c.asked.filter((op) => op === "ask-person")).toHaveLength(1);
+    expect(a.agent.model.settings.wholeMac).toEqual(WHOLE_MAC);
+    expect(a.agent.model.settings.offers.host).toBe(true);
+    expect(a.agent.model.install.state).toBe("installed");
+    // Picking the account it already is asks nothing; another one later asks once, for that account alone.
+    expect(await c.go("setup", "--whole-mac-account", WHOLE_MAC.name)).toBe(0);
+    expect(c.asks).toHaveLength(1);
   });
 
   test("whole-Mac work: a separate account, picked from this Mac's own and never the person's, or added in System Settings", async () => {
@@ -138,6 +158,8 @@ describe("setup from the CLI", () => {
     // The person added it: it is listed, and picked.
     h.people.push({ ...WHOLE_MAC });
     expect(await c.go("setup", "--whole-mac-account", WHOLE_MAC.name)).toBe(0);
+    // Offers came first (no account to pick then), so the account later is its own yes, asked once.
+    expect(c.asks).toEqual(["set-offers", "set-whole-mac"]);
     expect(a.agent.model.settings.wholeMac).toEqual(WHOLE_MAC);
     expect(a.agent.model.install.setup["whole-mac"]).toEqual({ state: "done", detail: say("whole.chosen", { name: WHOLE_MAC.name }) });
     expect(a.agent.model.install.state).toBe("installed");

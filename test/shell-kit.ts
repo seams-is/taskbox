@@ -9,7 +9,7 @@ import { Agent, type AgentDeps, type Host, type Transport } from "../src/shell/a
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
 import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
-import { offersId, PERSON_NS, type PersonAction, type Proof, proofText } from "../src/shell/person.ts";
+import { BOTH, bothId, offersId, PERSON_NS, type ProofAction, type Proof, proofText } from "../src/shell/person.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import type { Envelope, Message } from "../src/shell/wire.ts";
 import type { Reply } from "../src/shell/peer.ts";
@@ -262,7 +262,7 @@ export function offersYes(a: Agent, offers: Offers, caps?: Record<WorkKind, numb
 }
 
 // The person's yes at a's Mac to one action on it, as the app signs it after Touch ID (none: no person key).
-export function personYes(a: Agent, action: PersonAction, id: string): Proof | undefined {
+export function personYes(a: Agent, action: ProofAction, id: string): Proof | undefined {
   const k = a.d.person && persons.get(a.d.person);
   if (!k) return undefined;
   const p = { mac: a.model.self.name, on: a.model.self.name, action, id, at: a.now };
@@ -275,10 +275,13 @@ export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () 
   let stopped = false;
   const answered = new Set<string>();
   void request(socket, { op: "watch" }, (v) => {
-    const k = v.asking as { id: string; event: { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string } } } | undefined;
+    const k = v.asking as { id: string; event: { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string } }; wholeMac?: { name: string } } | undefined;
     if (k && !answered.has(k.id)) {
       answered.add(k.id);
-      const yes = k.event.type === "set-whole-mac" ? { action: "set-whole-mac" as const, id: k.event.account!.name } : { action: "set-offers" as const, id: offersId(k.event.offers, k.event.caps) };
+      const yes: { action: ProofAction; id: string } =
+        k.event.type === "set-whole-mac" ? { action: "set-whole-mac", id: k.event.account!.name }
+        : k.wholeMac ? { action: BOTH, id: bothId(k.event.offers, k.wholeMac.name, k.event.caps) }
+        : { action: "set-offers", id: offersId(k.event.offers, k.event.caps) };
       void proof(person, { mac, on: mac, ...yes, at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
     }
     return !stopped;

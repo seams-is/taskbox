@@ -131,6 +131,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       // The whole-Mac account comes by its name, as the person typed it: the account it is on this Mac, or why not.
       case "ask-person": {
         const ev = req.event as CommandBody | undefined;
+        // Setup's two choices on one yes: what it offers, with the whole-Mac account by name (BOTH).
+        if (ev?.type === "set-offers" && typeof req.wholeMac === "string") {
+          const pick = await wholeMacAccount(a, h, req.wholeMac);
+          if ("why" in pick) write({ ok: false, why: pick.why });
+          else write(await a.askPerson(ev, pick));
+          return end();
+        }
         if (ev?.type === "set-whole-mac" && ev.account) {
           const pick = await wholeMacAccount(a, h, String(ev.account.name));
           if ("why" in pick) write({ ok: false, why: pick.why });

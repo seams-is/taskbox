@@ -12,6 +12,7 @@ struct SetupView: View {
   @State private var busy = false
   @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false]
   @State private var wrongAccount = false
+  @State private var wholePick: String? // the whole-Mac account, picked with the offers so one yes covers both
 
   private var installed: Bool { feed.snapshot?.install == "installed" || reply?.installed == true }
   private var steps: [Step] { feed.snapshot?.steps ?? reply?.steps ?? [] }
@@ -51,11 +52,14 @@ struct SetupView: View {
     busy = true
     reply = await Agent.ask(answers.merging(["op": "setup"]) { a, _ in a })
     // A yes only the person here gives: Touch ID or the password, then the same pass again. For the whole-Mac account
-    // it names the account; with offers chosen, it is for them (what this Mac offers lowers safety from nothing
+    // it names the account; offers with the account picked, both on one yes; with offers chosen, it is for them (what this Mac offers lowers safety from nothing
     // offered); otherwise setting up again for a new account.
     if let r = reply, !r.ok, r.code == "needs-person", let me = feed.snapshot?.name {
       let req = answers.merging(["op": "setup"]) { a, _ in a }
-      if r.person == "set-whole-mac", let name = answers["wholeMac"] as? String {
+      if r.person == "set-offers-whole-mac", let offers = answers["offers"] as? [String: Bool], let name = answers["wholeMac"] as? String {
+        reply = await Person.ask(req, me: me, on: me, action: "set-offers-whole-mac", id: Person.offersId(offers, caps: nil) + "|" + name,
+                                 reason: Copy.appPersonBoth(offers: Person.offersReason(me: me, offers: offers, caps: nil), name: name))
+      } else if r.person == "set-whole-mac", let name = answers["wholeMac"] as? String {
         reply = await Person.ask(req, me: me, on: me, action: "set-whole-mac", id: name, reason: Copy.appPersonWholeMac(mac: me, name: name))
       } else if let offers = answers["offers"] as? [String: Bool] {
         reply = await Person.ask(req, me: me, on: me, action: "set-offers", id: Person.offersId(offers, caps: nil), reason: Person.offersReason(me: me, offers: offers, caps: nil))
@@ -72,13 +76,22 @@ struct SetupView: View {
         .fixedSize(horizontal: false, vertical: true)
       Toggle(Copy.appSetupOfferVm, isOn: bind("vm"))
       Toggle(Copy.appSetupOfferHost, isOn: bind("host"))
+      // Host jobs need the whole-Mac account: picked here, it is approved with the offers in one Touch ID.
+      if offers["host"] == true, let accounts = reply?.ask?.wholeMac?.accounts, !accounts.isEmpty {
+        Picker(Copy.appSetupWholeMacPick, selection: $wholePick) {
+          Text(Copy.appSetupWholeMacLater).tag(String?.none)
+          ForEach(accounts, id: \.self) { Text($0).tag(Optional($0)) }
+        }
+      }
       Toggle(Copy.appSetupOfferGithub, isOn: bind("github"))
       Toggle(Copy.appSetupOfferNoSecrets, isOn: bind("noSecrets"))
       Toggle("\(SettingsSection.ask.title): \(SettingsSection.ask.help)", isOn: bind("ask"))
       HStack {
         Spacer()
         Button(Copy.appSetupContinue) {
-          Task { await pass(["offers": offers]) }
+          var answers: [String: Any] = ["offers": offers]
+          if offers["host"] == true, let name = wholePick { answers["wholeMac"] = name }
+          Task { await pass(answers) }
         }.keyboardShortcut(.defaultAction)
       }
     }

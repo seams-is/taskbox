@@ -168,6 +168,9 @@ export const COPY = {
   "app.person-asked": { kind: "label", text: "taskbox offer, on this Mac's command line, asks to {reason}", app: true },
   "app.person-asked-setup": { kind: "label", text: "taskbox setup, on this Mac's command line, asks to {reason}", app: true },
   "app.person-whole-mac": { kind: "label", text: "run whole-Mac work on {mac} in {name}'s account", app: true },
+  "app.person-both": { kind: "label", text: "{offers}, and run whole-Mac work there in {name}'s account", app: true },
+  "app.setup-whole-mac-pick": { kind: "label", text: "Whole-Mac work runs in", app: true },
+  "app.setup-whole-mac-later": { kind: "label", text: "Choose later", app: true },
   "app.host-jobs": { kind: "label", text: "Host jobs at once", app: true },
   "app.host-jobs-help": { kind: "label", text: "how many host jobs run here together, each in its own folder; more needs Touch ID or the password", app: true },
 } as const satisfies Record<string, Entry>;

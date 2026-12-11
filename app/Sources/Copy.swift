@@ -557,6 +557,12 @@ enum Copy {
   static func appPersonAskedSetup(reason: String) -> String { "taskbox setup, on this Mac's command line, asks to \(reason)" }
   // app.person-whole-mac (label)
   static func appPersonWholeMac(mac: String, name: String) -> String { "run whole-Mac work on \(mac) in \(name)'s account" }
+  // app.person-both (label)
+  static func appPersonBoth(offers: String, name: String) -> String { "\(offers), and run whole-Mac work there in \(name)'s account" }
+  // app.setup-whole-mac-pick (label)
+  static let appSetupWholeMacPick = "Whole-Mac work runs in"
+  // app.setup-whole-mac-later (label)
+  static let appSetupWholeMacLater = "Choose later"
   // app.host-jobs (label)
   static let appHostJobs = "Host jobs at once"
   // app.host-jobs-help (label)

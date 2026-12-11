@@ -13,6 +13,7 @@ import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./wor
 import { resolve } from "node:path";
 import type { Packed } from "./source.ts";
 import type { SetupAsk } from "./setup.ts";
+import { BOTH } from "./person.ts";
 import { LOG_PATH } from "./report.ts";
 import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
@@ -437,6 +438,13 @@ async function setup(c: Ctx): Promise<number> {
     const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...pick, ...(tailscale ? { tailscale } : {}) });
     if (tailscale === "install") tailscale = undefined;
     if (whole === "add") whole = undefined;
+    // What it offers and the whole-Mac account, picked together: one yes in Taskbox names both.
+    if (!r.ok && r.code === "needs-person" && r.person === BOTH && typeof offers === "object" && whole) {
+      const yes = await withPerson(c, r, { type: "set-offers", offers }, say("cli.this-mac"), { wholeMac: whole });
+      if (!yes.ok) return c.fail(whyOf(yes));
+      whole = undefined; // chosen with the offers: the next pass goes on from there
+      continue;
+    }
     // The whole-Mac account is the person's to choose: they say yes in Taskbox, then setup goes on.
     if (!r.ok && r.code === "needs-person" && r.person === "set-whole-mac" && whole) {
       const yes = await withPerson(c, r, { type: "set-whole-mac", account: { name: whole } }, say("cli.this-mac"));
@@ -478,7 +486,8 @@ async function setup(c: Ctx): Promise<number> {
       if (yes !== "yes" && yes !== "y") return c.fail(say("cli.setup.account-no"));
       account = true;
     }
-    if (ask.wholeMac) {
+    // Asked with the offers, the account is only for host jobs: picked now, so one yes covers both.
+    if (ask.wholeMac && (!ask.offers || (typeof offers === "object" && offers.host)) && !whole) {
       const typed = (await io.prompt(`${say("cli.setup.whole-mac-prompt", { list: names })} `)).trim();
       if (!typed) return c.fail(say("cli.setup.needs-whole-mac", { list: names }));
       whole = typed;
@@ -488,10 +497,10 @@ async function setup(c: Ctx): Promise<number> {
 
 // A change only this Mac's person may make (it lowers a safety setting): Taskbox asks them for Touch ID or the
 // Mac's password, and the CLI waits for their answer. Any process can run the CLI, so it never stands for them.
-async function withPerson(c: Ctx, r: Record<string, unknown>, event: Record<string, unknown>, mac: string): Promise<Record<string, unknown>> {
+async function withPerson(c: Ctx, r: Record<string, unknown>, event: Record<string, unknown>, mac: string, also: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   if (r.ok || r.code !== "needs-person") return r;
   c.io.out(say("person.asking", { mac }));
-  return c.io.call({ op: "ask-person", event });
+  return c.io.call({ op: "ask-person", event, ...also });
 }
 
 async function offer(c: Ctx): Promise<number> {

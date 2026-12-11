@@ -12,7 +12,8 @@ import { localHandler } from "../src/shell/service.ts";
 import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
 import { freshShell, save } from "../src/shell/store.ts";
 import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, installed, MAC_B } from "./engine-kit.ts";
-import { ACCOUNT, FakeClock, mac, offersYes, personYes } from "./shell-kit.ts";
+import { ACCOUNT, FakeClock, mac, personYes } from "./shell-kit.ts";
+import { BOTH, bothId } from "../src/shell/person.ts";
 import { tmp } from "./tmpclean.ts";
 
 const rows = (m: Model) => Object.fromEntries(offerRows(m).map((r) => [r.type, r.state]));
@@ -137,10 +138,15 @@ async function box(dir?: string) {
   return { a, h, b, call };
 }
 
-// What it offers, then the whole-Mac account: each with the person's own yes.
+// What it offers and the whole-Mac account, as the app's setup window sends them: without a yes the answer says
+// it needs one naming both, and one such yes sets both in the same pass.
 async function setUp(x: Awaited<ReturnType<typeof box>>): Promise<Record<string, unknown>> {
-  await x.call({ op: "setup", offers: ALL_OFFERS, account: true, proof: offersYes(x.a.agent, ALL_OFFERS) });
-  return x.call({ op: "setup", wholeMac: "studio", proof: personYes(x.a.agent, "set-whole-mac", "studio") });
+  const first = await x.call({ op: "setup", offers: ALL_OFFERS, wholeMac: "studio" });
+  expect(first).toMatchObject({ ok: false, code: "needs-person", person: BOTH });
+  // A yes naming another account changes neither.
+  expect(await x.call({ op: "setup", offers: ALL_OFFERS, wholeMac: "studio", proof: personYes(x.a.agent, BOTH, bothId(ALL_OFFERS, "other")) })).toMatchObject({ ok: false });
+  expect(x.a.agent.model.settings.offers.host).toBe(false);
+  return x.call({ op: "setup", offers: ALL_OFFERS, account: true, wholeMac: "studio", proof: personYes(x.a.agent, BOTH, bothId(ALL_OFFERS, "studio")) });
 }
 
 describe("setup on a Mac short on space", () => {

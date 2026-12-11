@@ -11,7 +11,7 @@ import { installed as engineInstalled, WHOLE_MAC as WHOLE } from "./engine-kit.t
 import { ask, listen } from "../src/shell/socket.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { ASK_PERSON_MS } from "../src/shell/agent.ts";
-import { offersId } from "../src/shell/person.ts";
+import { BOTH, bothId, offersId } from "../src/shell/person.ts";
 import type { Offers } from "../src/engine/index.ts";
 import { cliFor } from "./cli-kit.ts";
 
@@ -100,6 +100,22 @@ describe("lowering a safety setting needs the person here", () => {
     expect(a.agent.local({ type: "set-whole-mac", account: studio }, personYes(a.agent, "set-whole-mac", "studio"))).toMatchObject({ ok: true });
     expect(a.agent.model.settings.wholeMac).toEqual(studio);
     expect(a.agent.local({ type: "set-whole-mac" }, personYes(a.agent, "set-whole-mac", "none"))).toMatchObject({ ok: true });
+  });
+
+  test("setup's one yes to both: each gate takes its own part, nothing else takes it, and a pass sets both", async () => {
+    const { a } = await box();
+    const studio = { uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" };
+    const want = { ...SAFE, host: true };
+    const both = personYes(a.agent, BOTH, bothId(want, "studio"))!;
+    // Not for other settings, another account, or any other action.
+    expect(a.agent.local({ type: "set-offers", offers: { ...want, ask: false } }, both)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(a.agent.local({ type: "set-whole-mac", account: { ...studio, name: "other" } }, both)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(a.agent.local({ type: "set-whole-mac" }, both)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(a.agent.local({ type: "set-up-again", account: studio, boundAccountGone: false } as never, both)).toMatchObject({ ok: false });
+    // Each part, with the same yes.
+    expect(a.agent.local({ type: "set-offers", offers: want }, both)).toMatchObject({ ok: true });
+    expect(a.agent.local({ type: "set-whole-mac", account: studio }, both)).toMatchObject({ ok: true });
+    expect(a.agent.model.settings).toMatchObject({ offers: want, wholeMac: studio });
   });
 
   test("L5: the engine itself takes the whole-Mac account only with the person's yes", () => {

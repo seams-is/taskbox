@@ -128,7 +128,10 @@ enum PersonAsks {
     guard let a = s.asking, !answered.contains(a.id) else { return }
     // What the yes names: the settings (taskbox offer), or the whole-Mac account (taskbox setup).
     let yes: (action: String, id: String, reason: String)
-    if a.event.type == "set-offers", let offers = a.event.offers {
+    if a.event.type == "set-offers", let offers = a.event.offers, let name = a.wholeMac?.name {
+      let both = Copy.appPersonBoth(offers: Person.offersReason(me: s.name, offers: offers, caps: a.event.caps), name: name)
+      yes = ("set-offers-whole-mac", Person.offersId(offers, caps: a.event.caps) + "|" + name, Copy.appPersonAskedSetup(reason: both))
+    } else if a.event.type == "set-offers", let offers = a.event.offers {
       yes = ("set-offers", Person.offersId(offers, caps: a.event.caps), Copy.appPersonAsked(reason: Person.offersReason(me: s.name, offers: offers, caps: a.event.caps)))
     } else if a.event.type == "set-whole-mac", let name = a.event.account?.name {
       yes = ("set-whole-mac", name, Copy.appPersonAskedSetup(reason: Copy.appPersonWholeMac(mac: s.name, name: name)))
