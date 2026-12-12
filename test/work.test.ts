@@ -12,6 +12,7 @@ import { STARTED } from "../src/shell/work/launch.ts";
 import { WORK_EFFECTS, type WorkEffect } from "../src/shell/effects.ts";
 import { orderProblem, sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 import { tartRun } from "../src/shell/work/guard.ts";
+import { say } from "../src/copy/copy.ts";
 import { netArgs, PUBLIC_DNS } from "../src/shell/work/tart.ts";
 import { LINUX_DNS, MACOS_DNS } from "../src/shell/work/vm.ts";
 import { spawnSync } from "node:child_process";
@@ -358,13 +359,78 @@ describe("the shared guard", () => {
     expect(of(r, "item-no-room").length).toBe(1);
   });
 
-  test("memory used outside taskbox: a start that doesn't fit goes back to Waiting", async () => {
+  // Memory: a budget of the Mac's RAM less the host's reserve (a quarter, at least 4 GB), by each VM's configured
+  // size, and macOS's memory pressure. Never a snapshot of free pages: guests don't commit their RAM up front.
+  const linux = (r: ReturnType<typeof rig>, id: string, memoryGB: number) => {
+    r.items.set(id, item(id, { kind: "linux", shape: "workspace", memoryGB }));
+    r.orders.set(id, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
+    return r.work.handle({ do: "start-item", id, vm: `tb-${id}` });
+  };
+
+  test("an idle Mac with a large app open: three 16 GB VMs start on 64 GB, whatever free pages say", async () => {
     const r = rig();
-    r.mac.freeGB = 10;
-    r.items.set("h", item("h", { memoryGB: 8 }));
+    for (const id of ["a", "b", "c"]) await linux(r, id, 16);
+    expect(of(r, "item-up").map((e) => e.id)).toEqual(["a", "b", "c"]);
+    expect(r.mac.argvs.some((a) => a[0] === "/usr/bin/vm_stat")).toBe(false);
+  });
+
+  test("the VM budget full: a start goes back to Waiting and says how much the running VMs use", async () => {
+    const r = rig();
+    for (const id of ["a", "b"]) await linux(r, id, 16);
+    await linux(r, "c", 24);
+    expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "c", why: say("guard.budget-full", { used: 32, total: 48 }) }]);
+    expect(r.mac.vms.has("tb-c")).toBe(false);
+    // Host work counts against the same budget while it runs.
+    r.items.set("h", item("h", { memoryGB: 20 }));
     r.orders.set("h", { command: ["x"] });
     await r.work.handle({ do: "start-item", id: "h" });
-    expect(types(r)).toEqual(["item-no-room"]);
+    expect(of(r, "item-no-room").at(-1)).toEqual({ type: "item-no-room", id: "h", why: say("guard.budget-full", { used: 32, total: 48 }) });
+  });
+
+  test("the person's own VMs count by their size; another account's can't be sized and count as nothing", async () => {
+    const r = rig();
+    r.mac.vms.set("persons-vm", new FakeVm("linux", 40 * 1024));
+    r.mac.start({ argv: [TART, "run", "persons-vm"], env: {} });
+    await linux(r, "a", 16);
+    expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "a", why: say("guard.budget-full", { used: 40, total: 48 }) }]);
+  });
+
+  test("macOS under memory pressure (warning or critical): a start waits, and starts once it's normal", async () => {
+    const r = rig();
+    r.mac.pressure = "2";
+    await linux(r, "a", 4);
+    r.mac.pressure = "4";
+    await linux(r, "b", 4);
+    expect(of(r, "item-no-room")).toEqual([
+      { type: "item-no-room", id: "a", why: say("guard.pressure", { level: "warning" }) },
+      { type: "item-no-room", id: "b", why: say("guard.pressure", { level: "critical" }) },
+    ]);
+    r.mac.pressure = "1";
+    await linux(r, "a", 4);
+    expect(of(r, "item-up").map((e) => e.id)).toEqual(["a"]);
+  });
+
+  test("fails closed: RAM or pressure that can't be read, or a level macOS doesn't name, is no room", async () => {
+    const r = rig();
+    r.mac.unreadable.add("kern.memorystatus_vm_pressure_level");
+    await linux(r, "a", 4);
+    r.mac.unreadable.clear();
+    r.mac.pressure = "3";
+    await linux(r, "b", 4);
+    expect(of(r, "item-no-room").map((e) => e.why)).toEqual([say("guard.pressure-unread"), say("guard.pressure-unread")]);
+    const fresh = rig(); // the RAM is read once, at the first start
+    fresh.mac.unreadable.add("hw.memsize");
+    await linux(fresh, "c", 4);
+    expect(of(fresh, "item-no-room").map((e) => e.why)).toEqual([say("guard.memory-unread")]);
+    expect([...of(r, "item-up"), ...of(fresh, "item-up")]).toEqual([]);
+  });
+
+  test("two starts at once with room for one in the budget: one starts, one waits", async () => {
+    const r = rig();
+    await linux(r, "a", 32);
+    await Promise.all([linux(r, "p", 16), linux(r, "q", 16)]);
+    expect(of(r, "item-up").map((e) => e.id)).toEqual(["a", "p"]);
+    expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "q", why: say("guard.budget-full", { used: 48, total: 48 }) }]);
   });
 
   test("observations: every running VM by its process, taskbox's marked, others counted; stopped clones go", async () => {

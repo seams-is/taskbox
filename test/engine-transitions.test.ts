@@ -850,7 +850,7 @@ describe("Service", () => {
     no({ id: "web" }, /web is starting/);
     b.submit({ id: "job-1" });
     no({ id: "job-1" }, /item's id/);
-    no({ memoryGB: 100 }, /memory full/);
+    no({ memoryGB: 100 }, /VM budget full/);
     b.ok({ type: "pause", by: b.me() });
     no({}, /can't start a service now: paused/);
     const n = installed({ ...ALL_OFFERS, noSecrets: true }, MANY);

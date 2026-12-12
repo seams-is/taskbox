@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { type Clock, within } from "./clock.ts";
 import {
-  type Account, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
+  type Account, type By, type Code, type Command, create, load as loadOf, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD, UPDATE_STATES, type UpdateSaid, updateSaidText } from "./about.ts";
@@ -509,6 +509,7 @@ export class Agent {
       install: { state: i.state, version: i.version },
       updates: { open: this.appOpen > 0, ...(this.updateSaid ? { said: this.updateSaid } : {}) },
       ...mac,
+      memory: { ...mac.memory, ...(mac.memory.vmBudgetGB !== undefined ? { vmsGB: loadOf(this.model).memoryGB } : {}) },
     };
     return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;
   }

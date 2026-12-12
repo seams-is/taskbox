@@ -5,7 +5,7 @@ export * from "./time.ts";
 export { create, step, stored, CODES, isCode, type Code, type Refusal, type Result } from "./engine.ts";
 export { migrate } from "./migrate.ts";
 export { busyWith, idle, progressProblem, ROWS, type Row, warmUnwanted } from "./tables.ts";
-export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, OFFER_NAMES, OFFER_WORDS, capacity, health, offerRows, room, computedTransition, type OfferRow } from "./computed.ts";
+export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, OFFER_NAMES, OFFER_WORDS, capacity, health, load, offerRows, room, computedTransition, type OfferRow } from "./computed.ts";
 export { REACH_TRANSITIONS, reach } from "./observed.ts";
 export { INVARIANTS, checkInvariants, checkLoaded, checkTables } from "./invariants.ts";
 export { status, shownItems, history, historyQuery, RECENT_MS, RECENT_MAX, PAGE_MAX, type HistoryRow, type HistoryQuery, waitingFor, progressOf, progressText, reasonText, headline, peerHeadline, peerOffers, view, quitEnds, QUIT_SAYS, pairingGrant, spaced, unpairEnds, type Headline, type View, type Alarm, type NeedsYou } from "./view.ts";

@@ -80,7 +80,7 @@ test.serial("time: save() of 1,000 items takes at most 50 ms, and load() reads i
 // A turn's process spawns: the host's facts and the work executors' observe, run twice so what is cached
 // for minutes (sntp, fdesetup, the disk) is out of the second. Counted here, plus Tailscale's status where
 // the app is (a CI Mac has none). Today 2 here: Tailscale's status and the one ps for running VMs; the rest
-// (macOS version, RAM, sleep, pressure, tart list, vm_stat, plutil) is cached or read only when needed.
+// (macOS version, RAM, sleep, pressure, tart list, plutil) is cached or read only when needed.
 test.serial("count: an idle turn spawns at most 3 processes", async () => {
   let spawns = 0;
   const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });

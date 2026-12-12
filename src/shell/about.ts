@@ -3,7 +3,8 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { LABEL } from "./launchagent.ts";
 import type { Runner } from "./run.ts";
-import { parseVmStat } from "./work/guard.ts";
+import { vmBudgetGB } from "../engine/index.ts";
+import { type Pressure, PRESSURE_SYSCTL, pressureOf } from "./work/guard.ts";
 import { type Id, say } from "../copy/copy.ts";
 
 // What the agent knows of itself; the rest is read from the Mac.
@@ -42,7 +43,9 @@ export interface MacPart {
   softnet: boolean;
   macos?: string;
   disk: { freeGB?: number }; // as Finder counts it: what's free plus what macOS can purge for it
-  memory: { totalGB?: number; freeGB?: number; pressure?: "normal" | "high" | "very high" }; // not copy: macOS's own levels
+  // The VM budget (the RAM less the host's reserve) and macOS's pressure: what a start is admitted by (work/guard.ts).
+  // vmsGB, what running VMs and host work take of it, is the agent's own count (agent.ts about).
+  memory: { totalGB?: number; vmBudgetGB?: number; vmsGB?: number; pressure?: Pressure };
   tailscale: { state: string; address?: string };
 }
 
@@ -100,11 +103,9 @@ export const FINDER_FREE = [
   'ObjC.import("Foundation"); var v = Ref(); $.NSURL.fileURLWithPath("/").getResourceValueForKeyError(v, $.NSURLVolumeAvailableCapacityForImportantUsageKey, null); String(ObjC.unwrap(v[0]))',
 ];
 
-const PRESSURE = { 1: "normal", 2: "high", 4: "very high" } as const; // not copy: macOS's own levels
-
 export async function readMac(r: AboutReads): Promise<MacPart> {
   const run = r.run;
-  const [launchd, appVersion, cliVersion, pkg, macos, finder, memsize, vmstat, pressure, tailscale] = await Promise.all([
+  const [launchd, appVersion, cliVersion, pkg, macos, finder, memsize, pressure, tailscale] = await Promise.all([
     out(run, ["/bin/launchctl", "print", `gui/${r.uid}/${r.label}`]),
     out(run, ["/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", `${r.app}/Contents/Info.plist`]),
     existsSync(r.cli) ? out(run, [r.cli, "--version"]) : Promise.resolve(undefined),
@@ -112,8 +113,7 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
     out(run, ["/usr/bin/sw_vers", "-productVersion"]),
     out(run, FINDER_FREE),
     out(run, ["/usr/sbin/sysctl", "-n", "hw.memsize"]),
-    out(run, ["/usr/bin/vm_stat"]),
-    out(run, ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"]),
+    out(run, ["/usr/sbin/sysctl", "-n", PRESSURE_SYSCTL]),
     r.tailscale().catch(() => "unreadable"),
   ]);
   let target: string | undefined;
@@ -122,8 +122,8 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
   } catch {}
   const free = Number(finder);
   const total = Number(memsize);
-  const freeRam = vmstat ? parseVmStat(vmstat) : undefined;
-  const p = PRESSURE[Number(pressure) as keyof typeof PRESSURE];
+  const ramGB = Math.floor(total / 1024 ** 3); // whole GB, as the engine and the guard count it
+  const p = pressureOf(pressure);
   const address = r.address();
   let tart = false;
   try {
@@ -140,7 +140,7 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
     softnet: r.softnet(),
     ...(macos && /^[0-9.]{1,20}$/.test(macos) ? { macos } : {}),
     disk: Number.isFinite(free) && free > 0 ? { freeGB: gb(free) } : {},
-    memory: { ...(total > 0 ? { totalGB: gb(total) } : {}), ...(freeRam !== undefined ? { freeGB: Math.round(freeRam * 10) / 10 } : {}), ...(p ? { pressure: p } : {}) },
+    memory: { ...(total > 0 ? { totalGB: gb(total) } : {}), ...(ramGB > 0 ? { vmBudgetGB: vmBudgetGB(ramGB) } : {}), ...(p ? { pressure: p } : {}) },
     tailscale: { state: tailscale, ...(address ? { address } : {}) },
   };
 }
@@ -179,7 +179,7 @@ export function aboutLines(a: About): string[] {
     row("about.label-tart", `${a.tart.present ? say("about.at", { what: a.tart.version, path: a.tart.path }) : say("about.tart-missing")}; ${say(a.softnet ? "about.softnet" : "about.no-softnet")}`),
     row("about.label-macos", a.macos ?? unread),
     row("about.label-disk", a.disk.freeGB !== undefined ? say("about.disk-free", { n: a.disk.freeGB }) : unread),
-    row("about.label-memory", a.memory.totalGB !== undefined ? say("unit.gb", { n: a.memory.totalGB }) : unread, a.memory.freeGB !== undefined && say("about.gb-free", { n: a.memory.freeGB }), a.memory.pressure && say("about.pressure", { pressure: a.memory.pressure })),
+    row("about.label-memory", a.memory.totalGB !== undefined ? say("unit.gb", { n: a.memory.totalGB }) : unread, a.memory.vmBudgetGB !== undefined && say("about.vm-budget", { total: a.memory.vmBudgetGB, used: Math.round((a.memory.vmsGB ?? 0) * 10) / 10 }), a.memory.pressure && say("about.pressure", { pressure: a.memory.pressure })),
     row("about.label-tailscale", a.tailscale.state, a.tailscale.address),
     ...(a.updates ? [row("about.label-updates", !a.updates.open ? say("update.about-closed") : a.updates.said ? updateSaidText(a.updates.said, when(a.updates.said.at)) : say("update.about-none"))] : []),
   ];
