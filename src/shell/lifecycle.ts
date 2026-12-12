@@ -1,6 +1,7 @@
 // The install's own effects. Taskbox.app updates itself (Sparkle), so none of them updates. Removal ends the work here,
 // deletes taskbox's VMs and images when the person chose Remove everything (remove-data.ts), then the app's --remove (app/Sources/Remove.swift) removes this account's files and keys, and the pkg's root parts
 // (Softnet, the CLI link, the machine-wide binding) with one admin approval.
+import type { Log } from "./diagnose.ts";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Effect, Fact } from "../engine/index.ts";
@@ -12,7 +13,7 @@ import { say } from "../copy/copy.ts";
 export interface LifecycleDeps {
   paths: Paths;
   unregister(): Promise<void>; // the app unregisters its SMAppService agent (launchagent.ts)
-  log(line: string): void;
+  log: Log;
   notify(text: string): void;
   data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
   ending?(): number; // how many jobs and services are still ending
@@ -41,13 +42,13 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
           const r = await removeData(d.data, e.everything, (text) => report({ type: "removal-step", text }));
           writeFileSync(removedDataFile(d.paths), JSON.stringify(r), { mode: 0o600 });
           if (r.deleted.length) d.log(say("lifecycle.removed-data", { n: r.deleted.length, names: r.deleted.map((x) => x.name).join(", ") }));
-          for (const x of r.left) d.log(say("lifecycle.not-removed-data", { name: x.name, why: x.why ?? "" }));
+          for (const x of r.left) d.log(say("lifecycle.not-removed-data", { name: x.name, why: x.why ?? "" }), "error");
         }
         // The App's key goes with taskbox; the App itself stays on GitHub, and Remove names the page that deletes it.
         try {
           d.githubKey?.forget();
         } catch (x) {
-          d.log(say("lifecycle.github-key-left", { why: (x as Error).message }));
+          d.log(say("lifecycle.github-key-left", { why: (x as Error).message }), "error");
         }
         return report({ type: "removal-done" });
       }
@@ -58,7 +59,7 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
         rmSync(d.paths.binding, { force: true });
         return;
       default:
-        return d.log(say("lifecycle.no-handler", { effect: e.do }));
+        return d.log(say("lifecycle.no-handler", { effect: e.do }), "bug");
     }
   },
 });

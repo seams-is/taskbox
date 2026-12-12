@@ -81,7 +81,7 @@ export class HostExecutor implements Executor {
 
   // A private item's notes (its commit, what failed) go to its own log only, never the Mac's.
   private note(run: HostRun, line: string): void {
-    if (!run.ctx.item(run.id)?.private) run.ctx.log(`${run.id}: ${line}`);
+    if (!run.ctx.item(run.id)?.private) run.ctx.log(`${run.id}: ${line}`, "info", { item: run.id });
     appendLog(run.f, `taskbox: ${line}`, NOTE);
   }
 

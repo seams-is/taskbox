@@ -19,6 +19,8 @@ export interface AgentPart {
   updates?: { open: boolean; said?: UpdateSaid };
   // taskbox's own health since it started (telemetry.ts): OTel's names, for a person or an exporter. None from a Mac too old to say.
   telemetry?: Snapshot;
+  // Share health and logs: whether paired Macs may read its own log and telemetry. None from a Mac too old to say.
+  shares?: boolean;
 }
 
 // What Taskbox said of its last update check (the update-said op): newer one found and installing (or waiting for
@@ -184,6 +186,7 @@ export function aboutLines(a: About): string[] {
     row("about.label-disk", a.disk.freeGB !== undefined ? say("about.disk-free", { n: a.disk.freeGB }) : unread),
     row("about.label-memory", a.memory.totalGB !== undefined ? say("unit.gb", { n: a.memory.totalGB }) : unread, a.memory.freeGB !== undefined && say("about.gb-free", { n: a.memory.freeGB }), a.memory.pressure && say("about.pressure", { pressure: a.memory.pressure })),
     row("about.label-tailscale", a.tailscale.state, a.tailscale.address),
+    ...(a.shares !== undefined ? [row("about.label-sharing", say(a.shares ? "about.shared" : "about.not-shared"))] : []),
     ...(a.telemetry ? telemetryLines(a.telemetry).map(([label, text]) => row(label, text)) : []),
     ...(a.updates ? [row("about.label-updates", !a.updates.open ? say("update.about-closed") : a.updates.said ? updateSaidText(a.updates.said, when(a.updates.said.at)) : say("update.about-none"))] : []),
   ];

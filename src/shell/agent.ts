@@ -11,7 +11,7 @@ import {
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD, UPDATE_STATES, type UpdateSaid, updateSaidText } from "./about.ts";
 import { scrub } from "./secrets.ts";
-import { type LogRead, type LogWant, readLog } from "./diagnose.ts";
+import { type Log, logLines, type LogRead, type LogWant, readLog } from "./diagnose.ts";
 import { OWN_VM } from "./work/guard.ts";
 import type { Plan } from "./remove-data.ts";
 import type { DeviceKey } from "./keys.ts";
@@ -99,7 +99,7 @@ export interface AgentDeps {
   executors: Executor[];
   lifecycle: Lifecycle;
   notify(text: string): void;
-  log(line: string): void;
+  log: Log;
   // taskbox update here, or asked by a paired Mac: Taskbox's Sparkle checks now (update/restart.ts).
   update?(): Promise<Record<string, unknown>>;
   // taskbox about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
@@ -158,6 +158,9 @@ export class Agent {
   // Each open service's tunnel token, in memory only: never on disk, and gone with the process (a restart
   // fails the service as interrupted anyway). Dropped once the service ends.
   private tokens = new Map<string, string>();
+  // Each job's secret values while its order holds them (savePayload to dropSecrets), in memory only: cut out of
+  // the log as it is written, and of anything that leaves this Mac.
+  private jobSecrets = new Map<string, string[]>();
   // When and why this process started: boot, a restart after a crash, an update.
   started = { at: 0, why: "" };
   // A restart asked for while work runs: who asked. It happens at the first turn with none.
@@ -267,7 +270,7 @@ export class Agent {
   async quit(): Promise<void> {
     if (!this.model.facts.quitting) {
       const r = this.apply({ type: "quit", by: { mac: this.model.self.name, at: this.now } });
-      if (r.refused) this.d.log(say("agent.quit-refused", { why: r.refused.why }));
+      if (r.refused) this.d.log(say("agent.quit-refused", { why: r.refused.why }), "bug");
       this.d.log(say("agent.quitting"));
     }
     const busy = () =>
@@ -287,14 +290,14 @@ export class Agent {
     const m = this.model;
     const open = [...Object.values(m.items).filter((i) => ["starting", "running", "ending"].includes(i.state)).map((i) => i.id), ...Object.values(m.services).filter((s) => ["starting", "live", "closing"].includes(s.state)).map((s) => s.id)];
     this.d.log(open.length ? say("agent.halting", { why, open: open.join(", ") }) : say("agent.halting-idle", { why }));
-    await Promise.all(this.d.executors.map((x) => x.halt?.().catch((e) => this.d.log(say("agent.cant-stop", { executor: x.name, why: (e as Error).message })))));
+    await Promise.all(this.d.executors.map((x) => x.halt?.().catch((e) => this.d.log(say("agent.cant-stop", { executor: x.name, why: (e as Error).message }), "bug"))));
   }
 
   // What the person is told, once, in the activity feed, when the state file couldn't be read: what happened,
   // what it means, what to do, and where the kept copy is. taskbox deletes that copy itself after 30 days.
   private damaged(d: Damaged): void {
     const files = d.kept.join(" and ");
-    this.d.log(say(d.from === "previous" ? "agent.state-unread" : "agent.state-unread-fresh", { why: d.why, files }));
+    this.d.log(say(d.from === "previous" ? "agent.state-unread" : "agent.state-unread-fresh", { why: d.why, files }), "error");
     this.notice(d.from === "previous" ? say("state.damaged-previous", { files }) : say("state.damaged-fresh", { files }));
   }
 
@@ -304,7 +307,7 @@ export class Agent {
     this.wake();
     const r = step(this.model, e, this.now);
     if (r.refused) {
-      if (r.refused.bug) this.d.log(r.refused.from ? say("agent.refused-from", { type: e.type, from: r.refused.from, why: r.refused.why }) : say("agent.refused", { type: e.type, why: r.refused.why }));
+      if (r.refused.bug) this.d.log(r.refused.from ? say("agent.refused-from", { type: e.type, from: r.refused.from, why: r.refused.why }) : say("agent.refused", { type: e.type, why: r.refused.why }), "bug");
       // A fact that came after what it was about moved on: an expected race, said plainly.
       else if (r.refused.late) this.d.log(say("agent.late", { why: r.refused.why }));
       return r;
@@ -313,7 +316,7 @@ export class Agent {
       try {
         this.persist(r.model);
       } catch (x) {
-        this.d.log(say("agent.cant-save-log", { why: (x as Error).message }));
+        this.d.log(say("agent.cant-save-log", { why: (x as Error).message }), "bug");
         return { ...r, model: this.model, effects: [], refused: { why: say("agent.cant-save", { why: (x as Error).message }), bug: true } };
       }
     }
@@ -454,7 +457,7 @@ export class Agent {
     const mine = this.myPerson();
     if (h.state === "made" && !mine) return; // not read yet, or changed and not accepted: wait
     const bad = h.state === "made" ? handoverProblem(this.model.self.name, h.old, mine, h.sig) : undefined;
-    if (bad) this.d.log(say("agent.handover-bad", { why: bad }));
+    if (bad) this.d.log(say("agent.handover-bad", { why: bad }), "warn");
     const lost = h.state === "lost" || !!bad;
     const mark = lost ? "lost" : mine!;
     if (this.shell.handover !== mark) {
@@ -541,9 +544,10 @@ export class Agent {
       install: { state: i.state, version: i.version },
       updates: { open: this.appOpen > 0, ...(this.updateSaid ? { said: this.updateSaid } : {}) },
       telemetry: this.telemetry.snapshot(this.model, this.now),
+      shares: this.model.settings.offers.diagnostics === true,
       ...mac,
     };
-    return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;
+    return JSON.parse(this.secretless(JSON.stringify(about))) as About;
   }
 
   // Every VM of taskbox's here, and what it is for: a job, a service, a runner standing by for GitHub, or
@@ -676,7 +680,7 @@ export class Agent {
     if (line === undefined) return void this.failedWhy.delete(name);
     if (this.failedWhy.get(name) === line) return;
     this.failedWhy.set(name, line);
-    this.d.log(line);
+    this.d.log(line, "warn");
   }
 
   private async observe(): Promise<void> {
@@ -736,11 +740,11 @@ export class Agent {
       return d;
     },
     report: (f) => queueMicrotask(() => this.report(f)),
-    log: (l) => this.d.log(l),
+    log: (l, level, attrs) => this.d.log(l, level, attrs),
   };
 
   private report(f: WorkFact): void {
-    if (!(WORK_FACTS as readonly string[]).includes(f.type)) return this.d.log(say("agent.not-work-fact", { type: f.type }));
+    if (!(WORK_FACTS as readonly string[]).includes(f.type)) return this.d.log(say("agent.not-work-fact", { type: f.type }), "bug");
     // A job's step names are its own text: any key or token in them is cut out before anyone sees them.
     if (f.type === "item-progress") {
       const p = f.progress;
@@ -756,7 +760,7 @@ export class Agent {
         case "log":
           return this.d.log(e.text);
         case "log-bug":
-          return this.d.log(say("agent.engine-bug", { text: e.text }));
+          return this.d.log(say("agent.engine-bug", { text: e.text }), "bug");
         case "notify":
           return this.notice(e.text);
         case "ask-approval":
@@ -774,13 +778,13 @@ export class Agent {
         case "remove-folder":
           return rmSync(this.itemDir(e.id), { recursive: true, force: true });
         case "connect-github":
-          if (!this.d.connect) return this.d.log(say("agent.no-connect"));
+          if (!this.d.connect) return this.d.log(say("agent.no-connect"), "bug");
           return await this.d.connect(e, (f) => queueMicrotask(() => this.apply(f)));
         default:
           return await this.d.lifecycle.handle(e, (f) => queueMicrotask(() => this.apply(f)));
       }
     } catch (x) {
-      this.d.log(say("agent.effect-failed", { effect: e.do, why: (x as Error).message }));
+      this.d.log(say("agent.effect-failed", { effect: e.do, why: (x as Error).message }), "bug");
     }
   }
 
@@ -792,7 +796,7 @@ export class Agent {
     if (e.do === "clean-up") return this.report({ type: "cleaned-up", id: e.id });
     if (e.do === "start-service") return this.report({ type: "service-start-failed", id: e.id, reason: say("agent.no-services") });
     if (e.do === "close-service") return this.report({ type: "service-closed", id: e.id });
-    this.d.log(say("agent.no-taker", { effect: e.do }));
+    this.d.log(say("agent.no-taker", { effect: e.do }), "bug");
   }
 
   private itemDir(id: string): string {
@@ -819,6 +823,8 @@ export class Agent {
     mkdirSync(this.itemDir(id), { recursive: true, mode: 0o700 });
     if (staged) renameSync(staged, join(this.itemDir(id), SOURCE_FILE));
     writeFileSync(join(this.itemDir(id), "payload.json"), text, { mode: 0o600 });
+    const held = p.secrets;
+    if (held && typeof held === "object" && !Array.isArray(held)) this.jobSecrets.set(id, Object.values(held).filter((v): v is string => typeof v === "string"));
     return undefined;
   }
 
@@ -905,24 +911,32 @@ export class Agent {
     return { ok: false, why: say("outputs.none", { id }) };
   }
 
-  // Text with every key and token cut out, the open services' own tokens included.
+  // The secret values this Mac holds now: each open service's tunnel token, and the secrets of each job whose
+  // order still holds them. The log cuts them out as it writes (service.ts runAgent).
+  liveSecrets(): string[] {
+    return [...this.tokens.values(), ...[...this.jobSecrets.values()].flat()];
+  }
+
+  // Text with every key and token cut out, the open services' own tokens and jobs' secrets included.
   secretless(text: string): string {
-    return scrub(text, this.tokens.values());
+    return scrub(text, this.liveSecrets());
   }
 
-  // This Mac's log: its last lines, its lines since a time, or what came after an offset; any secret cut out.
-  ownLog(want: LogWant = { lines: 100 }): LogRead {
-    const r = readLog(this.d.paths.log, want);
-    return { ...r, text: this.secretless(r.text) };
+  // This Mac's log: its last lines, its lines since a time, or what came after an offset; any secret cut out. As
+  // a person reads it, or json: the lines as the file holds them, each a JSON line.
+  ownLog(want: LogWant = { lines: 100 }, json = false): LogRead {
+    const r = readLog(this.d.paths.log, want, this.liveSecrets());
+    return { ...r, text: logLines(r.text, json) };
   }
 
-  // A paired Mac's own log. Its last 100 lines work with any version; by time or from an offset needs log-since.
-  async peerLog(peer: string, want: LogWant = { lines: 100 }): Promise<({ ok: true } & LogRead) | { ok: false; why: string }> {
-    const a = "lines" in want ? await this.send(peer, "read-log", { offset: 0, lines: want.lines }) : await this.remoteOp(peer, "log-since", "since" in want ? { since: want.since } : { offset: want.offset, follow: true }, "read-log");
-    if (!a.ok) return { ok: false, why: a.why };
+  // A paired Mac's own log, if it shares it. Its last 100 lines work with any version; by time or from an offset
+  // needs log-since. Its lines come as its file holds them (an older Mac's as text) and are made text or JSON here.
+  async peerLog(peer: string, want: LogWant = { lines: 100 }, json = false): Promise<({ ok: true } & LogRead) | { ok: false; why: string; code?: Code }> {
+    const a = "lines" in want ? await this.send(peer, "read-log", { offset: 0, lines: want.lines, json: true }) : await this.remoteOp(peer, "log-since", { ...("since" in want ? { since: want.since } : { offset: want.offset, follow: true }), json: true }, "read-log");
+    if (!a.ok) return { ok: false, why: a.why, ...(a.code ? { code: a.code } : {}) };
     const b = a.body;
     if (!("lines" in want) && typeof b.end !== "number") return this.older(peer, "log-since");
-    return { ok: true, text: String(b.tail ?? ""), end: typeof b.end === "number" ? b.end : 0, ...(b.cut === true ? { cut: true } : {}) };
+    return { ok: true, text: logLines(String(b.tail ?? ""), json), end: typeof b.end === "number" ? b.end : 0, ...(b.cut === true ? { cut: true } : {}) };
   }
 
   // A paired Mac's item log; streams as for logOf.
@@ -972,6 +986,7 @@ export class Agent {
   // Once the work runs, or ends without running, its secrets have been delivered or never will be: they leave the
   // disk. A private item's command and variables go with them: what it runs is kept nowhere.
   private dropSecrets(id: string): void {
+    this.jobSecrets.delete(id);
     const p = this.readPayload(id);
     const priv = this.model.items[id]?.private === true;
     if (!p || (p.secrets === undefined && !(priv && ((Array.isArray(p.command) && p.command.length) || p.env !== undefined)))) return;
@@ -980,7 +995,7 @@ export class Agent {
     try {
       writeFileSync(join(this.itemDir(id), "payload.json"), JSON.stringify(rest), { mode: 0o600 });
     } catch (x) {
-      this.d.log(say("agent.secrets-left", { id, why: (x as Error).message }));
+      this.d.log(say("agent.secrets-left", { id, why: (x as Error).message }), "bug");
     }
   }
 

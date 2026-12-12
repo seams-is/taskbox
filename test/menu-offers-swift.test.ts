@@ -62,11 +62,11 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
     NSApplication.shared.setActivationPolicy(.accessory)
     // The settings a set-offers yes names, as the app signs them: the agent's offersId must say the same.
     print("ids " + [Person.offersId([:], caps: nil), Person.offersId(["vm": true, "noSecrets": true, "host": false], caps: nil),
-                    Person.offersId(["private": true, "ask": true, "github": true, "host": true, "vm": true, "noSecrets": true], caps: ["macos": 2, "linux": 3, "host": 4])].joined(separator: " "))
+                    Person.offersId(["diagnostics": true, "private": true, "ask": true, "github": true, "host": true, "vm": true, "noSecrets": true], caps: ["macos": 2, "linux": 3, "host": 4])].joined(separator: " "))
     // Never hangs a test: what it saw so far is printed as it goes.
     DispatchQueue.global().asyncAfter(deadline: .now() + 90) { print("gave up after 90 s"); exit(3) }
     setvbuf(stdout, nil, _IOLBF, 0)
-    let offers = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false, "private": false]
+    let offers = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false, "private": false, "diagnostics": false]
     let root = VStack(alignment: .leading) { SettingsSection(offers: offers, open: true) }.padding(14).frame(width: 360)
     let view = NSHostingView(rootView: root.background(Color(nsColor: .windowBackgroundColor)))
     view.frame.size = view.fittingSize
@@ -141,28 +141,28 @@ describeOnScreen("the menu's offer switches", () => {
     expect(ids).toEqual([
       offersId({ vm: false, host: false, github: false, noSecrets: false, ask: false }),
       offersId({ vm: true, host: false, github: false, noSecrets: true, ask: false }),
-      offersId({ vm: true, host: true, github: true, noSecrets: true, ask: true, private: true }, { macos: 2, linux: 3, host: 4 }),
+      offersId({ vm: true, host: true, github: true, noSecrets: true, ask: true, private: true, diagnostics: true }, { macos: 2, linux: 3, host: 4 }),
     ]);
     const got = Object.fromEntries(out.trim().split("\n").filter((l) => /^(before|after|red) /.test(l)).map((l) => [l.split(" ")[0], JSON.parse(l.slice(l.indexOf(" ") + 1)) as number[][]]));
 
-    // Six switches, one under another, each knob at the same x, inside the menu's 14-point margin.
+    // Seven switches, one under another, each knob at the same x, inside the menu's 14-point margin.
     const before = got.before!;
     expect({ before, out }).toMatchObject({ before: expect.any(Array) });
-    if (before.length !== 6) throw new Error(`the harness saw ${before.length} switches, not 6:\n${out}\n${err}`);
+    if (before.length !== 7) throw new Error(`the harness saw ${before.length} switches, not 7:\n${out}\n${err}`);
     for (const k of before) expect([k[2], k[3]]).toEqual([before[0]![2], before[0]![3]]);
     expect(before[0]![3]!).toBeLessThanOrEqual(360 - 14);
 
     // A click on each sends set-offers with only that offer turned on.
     const sent = asked.map((r) => (r.event as { type: string; offers: Record<string, boolean> }));
-    if (sent.length !== 6) throw new Error(`6 clicks sent ${sent.length} changes: ${JSON.stringify(sent)}\n${out}`);
-    expect(sent.map((e) => e.type)).toEqual(Array(6).fill("set-offers"));
-    expect(sent.map((e) => Object.keys(e.offers).filter((k) => e.offers[k]))).toEqual([["vm"], ["host"], ["github"], ["noSecrets"], ["ask"], ["private"]]);
+    if (sent.length !== 7) throw new Error(`7 clicks sent ${sent.length} changes: ${JSON.stringify(sent)}\n${out}`);
+    expect(sent.map((e) => e.type)).toEqual(Array(7).fill("set-offers"));
+    expect(sent.map((e) => Object.keys(e.offers).filter((k) => e.offers[k]))).toEqual([["vm"], ["host"], ["github"], ["noSecrets"], ["ask"], ["private"], ["diagnostics"]]);
     expect(asked.every((r) => r.op === "command" && r.on === undefined)).toBe(true);
 
     // The refusal: red text between Host jobs and GitHub jobs, and every switch back off (the engine holds
     // them off here), so the knobs are where they were, in the same column.
     const after = got.after!;
-    expect(after).toHaveLength(6);
+    expect(after).toHaveLength(7);
     for (const k of after) expect([k[2], k[3]]).toEqual([before[0]![2], before[0]![3]]);
     const red = got.red!;
     expect(red.length).toBeGreaterThan(0);
