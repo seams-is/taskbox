@@ -240,6 +240,7 @@ export interface StatusAnswer {
   pausedSince?: number;
   health: HealthState;
   failing: string[];
+  stuck?: string[]; // the jobs check job-stuck names. Older Macs leave it out.
   capacity: CapacityState;
   fullKinds: WorkKind[];
   outsideVms: number;
@@ -259,6 +260,7 @@ export interface StatusAnswer {
   offered?: { type: OfferType; state: OfferState }[];
   noSecrets?: boolean;
   private?: boolean; // every job it takes is private
+  diagnostics?: true; // it shares its health and logs with paired Macs. Older Macs leave it out.
 }
 
 export interface Peer {
@@ -292,6 +294,9 @@ export interface Offers {
   ask: boolean;
   // Every job this box takes is private, its GitHub jobs included. Older states and apps leave it out: off.
   private?: boolean;
+  // Share health and logs with paired Macs: its own log and about's telemetry (telemetry.md §6). Turning it on
+  // lowers privacy, so it takes the person here. Older states and apps leave it out: off.
+  diagnostics?: boolean;
 }
 
 export interface Settings {
@@ -304,7 +309,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export type Cut = "signed-out" | "no-network";
@@ -314,6 +319,7 @@ export interface Facts {
   vms: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
   ramGB: number;
   failing: CheckId[];
+  stuck?: string[]; // the running jobs check job-stuck names
   beat?: { until: number };
   restarts?: { count: number; since: number };
   // selfOnline: Tailscale is up here. linked: false while it is up with no working network under it (Wi-Fi down,

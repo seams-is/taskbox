@@ -4,6 +4,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { LABEL } from "./launchagent.ts";
 import type { Runner } from "./run.ts";
 import { parseVmStat } from "./work/guard.ts";
+import type { Snapshot } from "./telemetry.ts";
 import { type Id, say } from "../copy/copy.ts";
 
 // What the agent knows of itself; the rest is read from the Mac.
@@ -16,6 +17,10 @@ export interface AgentPart {
   // Taskbox.app checks for updates (Sparkle, app/Sources/Updates.swift): whether it is open here, and what it said
   // of its last check. None from a Mac too old to say.
   updates?: { open: boolean; said?: UpdateSaid };
+  // taskbox's own health since it started (telemetry.ts): OTel's names, for a person or an exporter. None from a Mac too old to say.
+  telemetry?: Snapshot;
+  // Share health and logs: whether paired Macs may read its own log and telemetry. None from a Mac too old to say.
+  shares?: boolean;
 }
 
 // What Taskbox said of its last update check (the update-said op): newer one found and installing (or waiting for
@@ -181,6 +186,33 @@ export function aboutLines(a: About): string[] {
     row("about.label-disk", a.disk.freeGB !== undefined ? say("about.disk-free", { n: a.disk.freeGB }) : unread),
     row("about.label-memory", a.memory.totalGB !== undefined ? say("unit.gb", { n: a.memory.totalGB }) : unread, a.memory.freeGB !== undefined && say("about.gb-free", { n: a.memory.freeGB }), a.memory.pressure && say("about.pressure", { pressure: a.memory.pressure })),
     row("about.label-tailscale", a.tailscale.state, a.tailscale.address),
+    ...(a.shares !== undefined ? [row("about.label-sharing", say(a.shares ? "about.shared" : "about.not-shared"))] : []),
+    ...(a.telemetry ? telemetryLines(a.telemetry).map(([label, text]) => row(label, text)) : []),
     ...(a.updates ? [row("about.label-updates", !a.updates.open ? say("update.about-closed") : a.updates.said ? updateSaidText(a.updates.said, when(a.updates.said.at)) : say("update.about-none"))] : []),
+  ];
+}
+
+const mb = (bytes: number) => say("unit.mb", { n: Math.round(bytes / 1e6) });
+// An uptime in seconds as about says it: minutes under an hour, then hours, then days.
+const span = (secs: number) => (secs < 3600 ? say("about.mins", { n: Math.floor(secs / 60) }) : secs < 86_400 ? say("about.hours", { n: Math.floor(secs / 3600) }) : say("about.days", { n: Math.floor(secs / 86_400) }));
+
+// A few plain rows of the snapshot: taskbox's and the app's memory, the work here, and the paired Macs.
+export function telemetryLines(t: Snapshot): [Extract<Id, `about.label-${string}`>, string][] {
+  const p = t.process;
+  const using = [
+    say("about.using", { memory: mb(p.memory), cpu: Math.round(p.cpu.user + p.cpu.system), up: span(p.uptime) }),
+    t.app ? say("about.using-app", { memory: mb(t.app.memory), up: span(t.app.uptime) }) : say("about.app-quiet"),
+  ].join("; ");
+  const active = Object.values(t.jobs.active);
+  const n = (k: "pending" | "executing" | "finalizing") => active.reduce((x, a) => x + (a?.[k] ?? 0), 0);
+  const e = t.jobs.ended;
+  const ended = Object.values(e).reduce((x, v) => x + (v ?? 0), 0);
+  const failed = (e.failure ?? 0) + (e.timeout ?? 0) + (e.error ?? 0);
+  const w = t.workers;
+  const paired = w.available + w.busy + w.offline;
+  return [
+    ["about.label-using", using],
+    ["about.label-jobs", say("about.jobs", { running: n("executing") + n("finalizing"), queued: n("pending"), ended, failed })],
+    ...(paired ? [["about.label-paired", say("about.paired", { reachable: w.available + w.busy, of: paired })] as [Extract<Id, `about.label-${string}`>, string]] : []),
   ];
 }

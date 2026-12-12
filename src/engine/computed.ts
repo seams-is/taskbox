@@ -1,6 +1,7 @@
 // The computed dimensions, Capacity and Health, worked out fresh from the model each turn and never stored,
 // so there is nothing to go stale. Their declared transitions cover every change between their states.
 import { say } from "../copy/copy.ts";
+import { ISSUES } from "./report.ts";
 import { BEAT_GRACE_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS } from "./time.ts";
 import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, Settings, WorkKind } from "./types.ts";
 import { CONNECTING, isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
@@ -28,11 +29,13 @@ export const offeredKinds = (o: Offers): WorkKind[] => [...(o.vm || o.github ? (
 // What a change of this Mac's settings lowers, each as a setting and which way: an offer turned on, No secrets, Ask
 // first or Private turned off, a cap raised. Only a person at this Mac may lower one (B.offers); raising safety
 // (turning an offer off, lowering a cap) needs no one, so a Mac can always be made safer, by anything here.
-export type Lowered = { what: OfferType | "noSecrets" | "ask" | "private"; to: "on" | "off" } | { what: "cap"; kind: WorkKind; to: number };
+// Share health and logs turned on lowers privacy, so it counts too.
+export type Lowered = { what: OfferType | "noSecrets" | "ask" | "private" | "diagnostics"; to: "on" | "off" } | { what: "cap"; kind: WorkKind; to: number };
 export function lowered(s: Settings, offers: Offers, caps?: Record<WorkKind, number>): Lowered[] {
   const out: Lowered[] = [];
   for (const t of OFFER_TYPES) if (offers[t] && !s.offers[t]) out.push({ what: t, to: "on" });
   for (const k of ["noSecrets", "ask", "private"] as const) if (s.offers[k] && !offers[k]) out.push({ what: k, to: "off" });
+  if (offers.diagnostics && !s.offers.diagnostics) out.push({ what: "diagnostics", to: "on" });
   if (caps) for (const kind of WORK_KINDS) if (caps[kind] > s.caps[kind]) out.push({ what: "cap", kind, to: caps[kind] });
   return out;
 }
@@ -52,6 +55,8 @@ const settingName = (l: Lowered): string => {
       return say("setting.ask");
     case "private":
       return say("setting.private");
+    case "diagnostics":
+      return say("setting.diagnostics");
     case "cap":
       return l.kind === "host" ? say("setting.cap-host") : l.kind === "macos" ? say("setting.cap-macos") : say("setting.cap-linux");
   }
@@ -147,6 +152,11 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   "person-key": { blocks: "none", fix: say("app.accept-key"), needsYou: true, text: say("check.person-key") },
   // Blocks no work: paired Macs refuse this Mac's approvals until the old key hands over to the new one.
   "person-handover": { blocks: "none", fix: say("app.hand-over-key"), needsYou: true, text: say("check.person-handover") },
+  // Blocks no work: taskbox, or its menu app, holds more memory than it ever should (src/shell/telemetry.ts).
+  "taskbox-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.taskbox-memory", { issues: ISSUES }) },
+  "app-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.app-memory", { issues: ISSUES }) },
+  // Blocks no work: a running job wrote nothing and moved no step for 60 min. Named where the Mac says which.
+  "job-stuck": { blocks: "none", fix: "", needsYou: true, text: say("check.job-stuck") },
 
 };
 
@@ -216,7 +226,15 @@ export function offerRows(m: Model): OfferRow[] {
 // A check's words, with this Mac's numbers where it has them.
 export function checkText(m: Model, c: CheckId): string {
   const d = m.facts.disk;
+  if (c === "job-stuck") return stuckText(m.facts.stuck);
   return c === "disk" && d ? say("check.disk-free", { need: d.need, free: d.free }) : CHECK_INFO[c].text;
+}
+
+// job-stuck's words, naming the first job a Mac says is stuck (older Macs say none).
+export function stuckText(ids: readonly string[] | undefined): string {
+  const [id, ...more] = ids ?? [];
+  if (!id) return CHECK_INFO["job-stuck"].text;
+  return more.length ? say("check.job-stuck-more", { id, n: more.length }) : say("check.job-stuck-named", { id });
 }
 
 export function failingNow(m: Model, now: number): boolean {

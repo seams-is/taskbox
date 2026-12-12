@@ -224,6 +224,12 @@ export const ENGINE = {
   "check.clock": { kind: "fix", text: "a clock is off by more than 5 min: on the Mac whose clock is wrong, open System Settings, General, Date & Time, and turn on Set time and date automatically" },
   "check.person-handover": { kind: "fix", text: "this Mac's approval key moved into Taskbox's protected keychain, and paired Macs still trust the old one: hand it over in Taskbox's menu, with Touch ID or the Mac's password, so they take approvals from here again" },
   "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one paired Macs know. If you didn't reset Taskbox's keys, don't accept it: unpair, then pair again. If you did, choose Accept new key in Taskbox's menu, with Touch ID or the Mac's password" },
+  // taskbox's own warnings (src/shell/telemetry.ts): neither holds any work.
+  "check.taskbox-memory": { kind: "fix", text: "taskbox's background process is using more than 250 MB of memory, which it never should: quit and reopen Taskbox, then run taskbox report and attach the file it saves to a new issue at {issues}" },
+  "check.app-memory": { kind: "fix", text: "Taskbox's menu app is using more than 200 MB of memory, which it never should: quit and reopen Taskbox, then run taskbox report and attach the file it saves to a new issue at {issues}" },
+  "check.job-stuck": { kind: "fix", text: "a running job has written no output and moved no step for 60 min: read its log with taskbox job logs ID, or cancel it with taskbox job cancel ID" },
+  "check.job-stuck-named": { kind: "fix", text: "{id} has written no output and moved no step for 60 min: read its log with taskbox job logs {id}, or cancel it with taskbox job cancel {id}" },
+  "check.job-stuck-more": { kind: "fix", text: "{id} and {n} more jobs have written no output and moved no step for 60 min: read {id}'s log with taskbox job logs {id}, or cancel it with taskbox job cancel {id}; taskbox status lists the others" },
   // What this Mac offers, each in its state (computed.ts offerRows), and a paired Mac's offers in words.
   "offer.vm": { kind: "label", text: "VM jobs" },
   "offer.host": { kind: "label", text: "Host jobs" },

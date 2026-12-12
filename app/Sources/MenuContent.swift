@@ -223,6 +223,7 @@ struct SettingsSection: View {
     ("noSecrets", Copy.settingNoSecrets, Copy.appSettingsNoSecretsHelp),
     ask,
     ("private", Copy.settingPrivate, Copy.appSettingsPrivateHelp),
+    ("diagnostics", Copy.settingDiagnostics, Copy.appSettingsDiagnosticsHelp),
   ]
   // The same words as the CLI's (cli.ask-help) and setup's.
   static let ask = (key: "ask", title: Copy.settingAsk, help: Copy.cliAskHelp)

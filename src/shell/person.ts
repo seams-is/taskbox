@@ -26,7 +26,7 @@ export const bothId = (o: Offers, account: string, caps?: Record<WorkKind, numbe
 
 // The settings a set-offers proof says yes to: what is on, and the caps when it sets them. The app makes the same
 // (Person.offersId in app/Sources/Actions.swift).
-export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private"] as const;
+export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private", "diagnostics"] as const;
 export const offersId = (o: Offers, caps?: Record<WorkKind, number>): string =>
   `${OFFER_KEYS.filter((k) => o[k]).join("+") || "none"}${caps ? `;${caps.macos},${caps.linux},${caps.host}` : ""}`;
 
