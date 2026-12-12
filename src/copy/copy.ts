@@ -91,7 +91,7 @@ export const COPY = {
   "setting.raise": { kind: "label", text: "raising {what} to {n}" },
   "setting.needs-person": { kind: "fix", text: "{changes} needs a person at {mac}: do it in Taskbox's menu there, with Touch ID or the Mac's password." },
   // The command line asks Taskbox for the person's yes to a change that lowers a safety setting.
-  "person.ask-only-offers": { kind: "bug", text: "only a change of what this Mac offers, or of its whole-Mac account, is asked of its person this way. This is {BUG}." },
+  "person.ask-only-offers": { kind: "bug", text: "only a change of what this Mac offers, of its whole-Mac account, or of where it sends its health and log, is asked of its person this way. This is {BUG}." },
   "person.ask-replaced": { kind: "fix", text: "another change was asked for after this one, so this one wasn't made: run it again if you still want it" },
   "person.no-answer": { kind: "fix", text: "nobody answered in Taskbox on {mac} within 2 minutes, so nothing changed: run it again and confirm in Taskbox, or change it in Taskbox's menu on {mac}" },
   "person.ask-gone": { kind: "fix", text: "that change isn't waiting any more (it was answered, replaced or timed out): run it again" },
@@ -175,6 +175,8 @@ export const COPY = {
   "app.setup-whole-mac-later": { kind: "label", text: "Choose later", app: true },
   "app.host-jobs": { kind: "label", text: "Host jobs at once", app: true },
   "app.host-jobs-help": { kind: "label", text: "how many host jobs run here together, each in its own folder; more needs Touch ID or the password", app: true },
+  // OTLP export (telemetry.md §7)
+  "app.person-export": { kind: "label", text: "taskbox export, on this Mac's command line, asks to send {mac}'s health and log (secrets cut out) to {url}", app: true },
 } as const satisfies Record<string, Entry>;
 
 export type Id = keyof typeof COPY;
@@ -191,6 +193,7 @@ const PLAIN_VERB: Record<string, string> = {
   "pause-now": "pause now",
   "set-offers": "change what this Mac offers",
   "set-whole-mac": "change the whole-Mac account",
+  "set-export": "change where this Mac sends its health and log",
   "confirm-code": "confirm a pairing",
 };
 const VERB_SLOT = new Set<string>(["engine.here-only", "engine.cant-while", "engine.cant-while-pairing", "item.only-sender", "service.only-starter", "service.only-starter-or"]);

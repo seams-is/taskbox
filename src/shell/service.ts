@@ -48,9 +48,10 @@ export const SHELL_VERSION = "4.0.0-rc.6";
 const githubOf = (g: NeedRec) => ({ state: g.state, ...(g.detail ? { detail: g.detail } : {}), ...(g.org ? { org: g.org } : {}) });
 
 // The requests only Taskbox.app sends: a person's yes (a proof, which only the app makes, after Touch ID or the
-// password), its answer to an ask from the command line, and how its update check went. The socket takes them only
+// password), its answer to an ask from the command line, how its update check went, and its own figures. The socket takes them only
 // from Taskbox.app, by code signature (socket.ts Gate); every other request, from any process of this user.
-export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said";
+// app-said: its own memory and uptime, every 60 s while it is open (AppFigures.swift).
+export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said" || req.op === "app-said";
 
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
   const viewOf = () => {
@@ -126,6 +127,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       // Taskbox says how its update check went (Updates.swift).
       case "update-said":
         write(a.saidUpdate(req));
+        return end();
+      // Taskbox's own memory and uptime (AppFigures.swift), for taskbox about and check taskbox-memory.
+      case "app-said":
+        write(a.saidApp(req));
         return end();
       case "command": {
         const event = req.event as CommandBody;
@@ -264,7 +269,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       return (on ? a.remoteOp(on, "outputs-got", { id }) : Promise.resolve(a.outputsGot(id))).then((r) => done(r.ok ? { ok: true } : r));
     }
     case "checks":
-      return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered, r.fileVault) } : r));
+      return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered, r.fileVault, {}, r.stuck) } : r));
     // This Mac's own log, or a paired Mac's: its last lines, since sinceMs ago, or after offset (a follow).
     case "log": {
       const want: LogWant = typeof req.sinceMs === "number" ? { since: a.now - req.sinceMs } : typeof req.offset === "number" ? { offset: req.offset } : { lines: 100 };
@@ -320,13 +325,14 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
 }
 
 // taskbox check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
-async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[]; fileVault?: boolean } | { ok: false; why: string; code?: Code }> {
-  if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model), ...(a.model.facts.fileVault ? { fileVault: true } : {}) };
+async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[]; fileVault?: boolean; stuck?: string[] } | { ok: false; why: string; code?: Code }> {
+  const stuck = (s: string[] | undefined) => (s?.length ? { stuck: s } : {});
+  if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model), ...(a.model.facts.fileVault ? { fileVault: true } : {}), ...stuck(a.model.facts.failing.includes("job-stuck") ? a.model.facts.stuck : undefined) };
   if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: a.model.self.name, peer: on }), code: "not-paired" };
   const why = await a.readPeer(on);
   const read = a.model.peers[on]?.read;
   if (why || !read) return { ok: false, why: say("service.didnt-answer", { mac: on, why: why ?? say("service.no-reply") }) };
-  return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}) };
+  return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}), ...stuck(read.status.stuck) };
 }
 
 // taskbox report: about, check, vm list, the log's last lines and the versions, for this Mac or a paired one,
@@ -339,9 +345,9 @@ async function report(a: Agent, on: string | undefined, by?: string): Promise<Re
     (on ? a.remoteOp(on, "about") : a.about().then((x) => ({ ok: true as const, body: { about: x } }))).then((r) => {
       if (!r.ok) return part(r);
       const x = r.body.about as About | undefined;
-      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: aboutLines(x) } : { why: say("service.about-unread", { mac }) };
+      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: [...aboutLines(x), ...(x.telemetry ? [JSON.stringify({ telemetry: x.telemetry })] : [])] } : { why: say("service.about-unread", { mac }) };
     }),
-    checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault) } : r)),
+    checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault, {}, r.stuck) } : r)),
     (on ? a.remoteOp(on, "vm-list") : a.vms().then((v) => ({ ok: true as const, body: { vms: v } }))).then((r) => part(r.ok ? { ok: true, lines: vmLines(mac, Array.isArray(r.body.vms) ? (r.body.vms as VmLine[]) : []) } : r)),
     (on ? a.peerLog(on, { lines: 300 }) : Promise.resolve({ ok: true as const, ...a.ownLog({ lines: 300 }) })).then((r) => part(r.ok ? { ok: true, lines: r.text ? r.text.split("\n") : [say("report.empty")] } : r)),
   ]);

@@ -208,6 +208,12 @@ export const ENGINE = {
   "box.bad-caps": { kind: "fix", text: "each cap is a whole number from what runs now up to {max}" },
   "box.no-secrets-now": { kind: "label", text: "this Mac now takes no secrets" },
   "box.whole-mac-here": { kind: "fix", text: "the account for whole-Mac work is chosen at that Mac, in its Taskbox setup" },
+  // OTLP export (telemetry.md §7)
+  "box.export-here": { kind: "fix", text: "where a Mac sends its health and log is set at that Mac: taskbox export URL there" },
+  "export.bad-url": { kind: "fix", text: "\"{url}\" isn't a collector taskbox can send to: give its base http or https URL, such as http://127.0.0.1:4318 (taskbox adds /v1/metrics and /v1/logs)" },
+  "export.userinfo": { kind: "fix", text: "taskbox keeps no name or password in the collector's URL, as its state holds no secret: give the URL without them, and let the collector check who sends (run it on this Mac or reach it over Tailscale)" },
+  "export.query": { kind: "fix", text: "taskbox takes the collector's URL with no ?query or #fragment, as one often holds a key and its state holds no secret: give the base URL alone" },
+  "export.needs-person": { kind: "fix", text: "Sending {mac}'s health and log to {url} needs a person at {mac}: run taskbox export there and say yes in Taskbox, with Touch ID or the Mac's password." },
   // Room (computed.ts room), and the checks: what each says when it fails.
   "room.whole-mac": { kind: "progress", text: "a whole-Mac workspace is running" },
   "room.alone": { kind: "progress", text: "whole-Mac work runs alone" },
@@ -224,6 +230,11 @@ export const ENGINE = {
   "check.clock": { kind: "fix", text: "a clock is off by more than 5 min: on the Mac whose clock is wrong, open System Settings, General, Date & Time, and turn on Set time and date automatically" },
   "check.person-handover": { kind: "fix", text: "this Mac's approval key moved into Taskbox's protected keychain, and paired Macs still trust the old one: hand it over in Taskbox's menu, with Touch ID or the Mac's password, so they take approvals from here again" },
   "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one paired Macs know. If you didn't reset Taskbox's keys, don't accept it: unpair, then pair again. If you did, choose Accept new key in Taskbox's menu, with Touch ID or the Mac's password" },
+  // taskbox's own warnings (src/shell/telemetry.ts): neither holds any work.
+  "check.taskbox-memory": { kind: "fix", text: "Taskbox is using more than 1 GB of memory, which it never should: quit and reopen Taskbox, then run taskbox report and attach the file it saves to a new issue at {issues}" },
+  "check.job-stuck": { kind: "fix", text: "a running job has written no output and moved no step for 60 min: read its log with taskbox job logs ID, or cancel it with taskbox job cancel ID" },
+  "check.job-stuck-named": { kind: "fix", text: "{id} has written no output and moved no step for 60 min: read its log with taskbox job logs {id}, or cancel it with taskbox job cancel {id}" },
+  "check.job-stuck-more": { kind: "fix", text: "{id} and {n} more jobs have written no output and moved no step for 60 min: read {id}'s log with taskbox job logs {id}, or cancel it with taskbox job cancel {id}; taskbox status lists the others" },
   // What this Mac offers, each in its state (computed.ts offerRows), and a paired Mac's offers in words.
   "offer.vm": { kind: "label", text: "VM jobs" },
   "offer.host": { kind: "label", text: "Host jobs" },

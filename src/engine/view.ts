@@ -1,6 +1,6 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
 // the headline (one of ten words, first rule that matches wins), what needs a person, and the alarms.
-import { capacity, CHECK_INFO, reasonText, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
+import { capacity, CHECK_INFO, reasonText, stuckText, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { awakeSince, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
@@ -53,6 +53,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     ...(m.admission.state === "paused" ? { pausedBy: m.admission.by, pausedSince: m.admission.since } : {}),
     health: m.install.state === "installed" ? health(m, now) : "ok",
     failing: [...m.facts.failing],
+    ...(m.facts.failing.includes("job-stuck") && m.facts.stuck?.length ? { stuck: [...m.facts.stuck] } : {}),
     capacity: c.state,
     fullKinds: c.full,
     outsideVms: load(m).outside.length,
@@ -203,8 +204,9 @@ export function headline(s: StatusAnswer): Headline {
   if (s.install === "removing") return { word: "Removing", detail: s.removing ?? "" };
   if (s.health === "failing") return { word: "Needs you", detail: say("headline.failing"), action: "Report a bug" };
   if (s.health === "needs-you") {
-    const c = s.failing.map((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]).find((i) => i?.needsYou && !i.row);
-    if (c) return { word: "Needs you", detail: c.text, ...(c.fix ? { action: c.fix } : {}) };
+    const id = s.failing.find((f) => CHECK_INFO[f as keyof typeof CHECK_INFO]?.needsYou && !CHECK_INFO[f as keyof typeof CHECK_INFO].row);
+    const c = id ? CHECK_INFO[id as keyof typeof CHECK_INFO] : undefined;
+    if (c) return { word: "Needs you", detail: id === "job-stuck" ? stuckText(s.stuck) : c.text, ...(c.fix ? { action: c.fix } : {}) };
     // A check from an older Mac that this version doesn't have: v4.0.0-rc.5's admin, for its last hop, said
     // with what to do; any other, by its id, rather than "a check failed".
     const old = s.failing.find((f) => !(f in CHECK_INFO));

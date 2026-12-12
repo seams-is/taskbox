@@ -13,7 +13,7 @@ import { pathsFor } from "../src/shell/store.ts";
 import { Guard } from "../src/shell/work/guard.ts";
 import { GITHUB_MAX_MINUTES, jobHasSecrets, RUNNER_POLL_MS, VmExecutor } from "../src/shell/work/vm.ts";
 import { Tart } from "../src/shell/work/tart.ts";
-import { FakeClock, FakeHost, installed, memoryKey, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
+import { FakeClock, FakeHost, fakeStats, installed, memoryKey, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -102,7 +102,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   const host = new FakeHost();
   const agent = new Agent({
     paths, clock, self: { name: "the-box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("the-box"), executors: [vm],
-    lifecycle: lifecycle({ paths, unregister: async () => {}, log: (l) => logs.push(l), notify: () => {} }), notify: () => {}, log: (l) => logs.push(l),
+    lifecycle: lifecycle({ paths, unregister: async () => {}, log: (l) => logs.push(l), notify: () => {} }), notify: () => {}, log: (l) => logs.push(l), stats: fakeStats,
   });
   await agent.start({ loop: false });
   installed(agent, offers);
