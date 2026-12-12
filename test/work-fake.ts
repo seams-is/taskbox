@@ -70,7 +70,9 @@ export class FakeMac implements Procs {
   vms = new Map<string, FakeVm>();
   // Tart processes this account's Tart doesn't know: the person's own, or another account's.
   foreign: { name: string; uid: number }[] = [];
-  freeGB = 40;
+  ramGB = 64; // hw.memsize, in GB
+  pressure = "1"; // kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
+  unreadable = new Set<string>(); // sysctl names that fail to read
   hostRssKB = 1_000_000;
   // How a job's command behaves, by the command's first word. Default: starts, prints, exits 0.
   commands = new Map<string, Behave>();
@@ -137,9 +139,10 @@ export class FakeMac implements Procs {
     const [cmd, ...a] = argv;
     const err = (s: string) => (c as { stderr?: string[] }).stderr?.push(s) ?? c.line(s);
     if (cmd === TART) return this.tart(a, c, err);
-    if (cmd === "/usr/bin/vm_stat") {
-      c.line("Mach Virtual Memory Statistics: (page size of 16384 bytes)");
-      for (const k of ["Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"]) c.line(`${k}: ${k === "Pages free" ? Math.round((this.freeGB * 1e9) / 16384) : 0}.`);
+    if (cmd === "/usr/sbin/sysctl" && a[0] === "-n") {
+      const value = { "hw.memsize": String(this.ramGB * 1024 ** 3), "kern.memorystatus_vm_pressure_level": this.pressure }[a[1]!];
+      if (value === undefined || this.unreadable.has(a[1]!)) return c.exit({ code: 1 });
+      c.line(value);
       return c.exit();
     }
     if (cmd === "/bin/ps" && a.includes("pid=,uid=,command=")) {

@@ -38,6 +38,7 @@ export interface ShellRecord {
   running: boolean; // set while the agent runs; still set at the next start means it crashed
   boot: string; // the boot it ran in (kern.boottime), so a reboot isn't counted as a crash
   handover?: string; // the person key paired Macs were marked to be handed over to, or "lost" (handover.ts)
+  instance?: string; // OTel's service.instance.id for this Mac's taskbox (otlp.ts): a random UUID, made once
 }
 
 export interface Saved {

@@ -1,0 +1,13 @@
+Name:	taskbox
+Umask:	0022
+State:	S (sleeping)
+Tgid:	1234
+Pid:	1234
+PPid:	1
+VmPeak:	  912340 kB
+VmSize:	  904112 kB
+VmHWM:	   52044 kB
+VmRSS:	   48212 kB
+RssAnon:	   30112 kB
+RssFile:	   18100 kB
+Threads:	9

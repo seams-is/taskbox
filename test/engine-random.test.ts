@@ -143,7 +143,8 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     // Now and then the clock leaps days on (a Mac asleep or off for a week or a month): finished work and its
     // folders go (W.files, B.prune), and an id pruned may be used again.
     now += r() < 0.01 ? pick([8 * 24 * H, 31 * 24 * H]) : pick([0, 0, S, S, 15 * S, 15 * S, 41 * S, M, 2 * M, 4 * M, 20 * M]);
-    const e = pick(events)();
+    // Every 300 steps the person sets or clears the OTLP export (B.export), outside the draw of events.
+    const e = i % 300 === 150 ? ({ type: "set-export", by: by(), ...(i % 600 === 150 ? { endpoint: "http://127.0.0.1:4318" } : {}) } as Event) : pick(events)();
     const res = step(freeze(m), e, now);
     // What the shell saves on: exactly when what stored() gives changed.
     expect([e.type, res.storedChanged]).toEqual([e.type, JSON.stringify(stored(res.model)) !== JSON.stringify(stored(m))]);

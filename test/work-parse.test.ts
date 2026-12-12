@@ -1,23 +1,22 @@
-// What the work executors read from other programs' output: vm_stat's free memory, and the runner's
-// end-of-job line.
+// What the work executors read from other programs' output: macOS's memory pressure, and the runner's
+// end-of-job line; and the memory budget the guard admits VMs by.
 import { describe, expect, test } from "bun:test";
-import { parseVmStat } from "../src/shell/work/guard.ts";
+import { hostReserveGB, vmBudgetGB } from "../src/engine/index.ts";
+import { pressureOf } from "../src/shell/work/guard.ts";
 import { runnerResult } from "../src/shell/work/vm.ts";
 
-const VM_STAT = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
-Pages free:                               12000.
-Pages active:                            900000.
-Pages inactive:                          500000.
-Pages speculative:                        10000.
-Pages throttled:                              0.
-Pages wired down:                        200000.
-Pages purgeable:                          50000.
-`;
+describe("memory pressure", () => {
+  test("XNU's dispatch levels: 1 normal, 2 warning, 4 critical; anything else is unread", () => {
+    expect(["1", "2", "4\n"].map(pressureOf)).toEqual(["normal", "warning", "critical"]);
+    for (const x of ["0", "3", "", "high", undefined]) expect(pressureOf(x)).toBeUndefined();
+  });
+});
 
-describe("vm_stat", () => {
-  test("available is free, inactive, speculative and purgeable pages, in decimal GB", () => {
-    expect(parseVmStat(VM_STAT)!.toFixed(2)).toBe(((572000 * 16384) / 1e9).toFixed(2));
-    expect(parseVmStat("nothing")).toBeUndefined();
+describe("the host's reserve", () => {
+  test("a quarter of the RAM, at least 4 GB; VMs budget the rest", () => {
+    expect([8, 16, 32, 64, 128].map(hostReserveGB)).toEqual([4, 4, 8, 16, 32]);
+    expect([8, 16, 32, 64, 128].map(vmBudgetGB)).toEqual([4, 12, 24, 48, 96]);
+    expect(vmBudgetGB(2)).toBe(0);
   });
 });
 

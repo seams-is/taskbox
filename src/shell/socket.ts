@@ -3,6 +3,7 @@
 // (getpeereid) must show this process's own uid, or it is closed unanswered. A request only Taskbox.app sends
 // (Gate) is taken only from Taskbox.app, by the code signature of the process that connected (its audit
 // token, read as it connects: security.ts). One JSON line in, JSON lines out; an upload's bytes follow its line (take).
+import type { Log } from "./diagnose.ts";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { chmodSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
@@ -85,6 +86,16 @@ export function peerToken(fd: number | undefined): Uint8Array | undefined {
   return sys().symbols.getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, ptr(token), ptr(len)) === 0 && len[0] === token.length ? token : undefined;
 }
 
+// The pid of the process at the other end, as the kernel kept it when it connected (getsockopt SOL_LOCAL
+// LOCAL_PEERPID, sys/un.h), or undefined if it can't be read.
+const LOCAL_PEERPID = 2;
+export function peerPid(fd: number | undefined): number | undefined {
+  if (typeof fd !== "number" || fd < 0) return undefined;
+  const pid = new Int32Array(1);
+  const len = new Uint32Array([4]);
+  return sys().symbols.getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, ptr(pid), ptr(len)) === 0 && len[0] === 4 && pid[0]! > 0 ? pid[0] : undefined;
+}
+
 // The requests only Taskbox.app sends (needs), and who may send them: check says why the process that connected,
 // by its audit token, isn't Taskbox.app, or undefined when it is (security.ts callerCheck).
 export interface Gate {
@@ -95,10 +106,17 @@ export interface Gate {
 export type Write = (v: unknown) => void;
 // Answers a request; returns a function to call when the connection closes, for a stream (watch). take, called
 // before the handler's first await, gets every byte after the request's line, as it comes: an upload.
-export type Handler = (req: Record<string, unknown>, write: Write, end: () => void, take: (sink: (b: Uint8Array) => void) => void) => Promise<(() => void) | void>;
+// peer: the process that connected: its pid, and whether it is Taskbox.app (the Gate's check, run once a
+// connection). None where nothing listens with a Gate (tests calling a handler directly).
+export interface Peer {
+  pid?: number;
+  app(): boolean;
+}
+export type Handler = (req: Record<string, unknown>, write: Write, end: () => void, take: (sink: (b: Uint8Array) => void) => void, peer?: Peer) => Promise<(() => void) | void>;
 
 interface Conn extends Out {
   token?: Uint8Array;
+  pid?: number;
   caller?: string | null; // why the caller isn't Taskbox.app, once checked; null: it is
   buf?: Buffer;
   sink?: (b: Uint8Array) => void;
@@ -106,7 +124,7 @@ interface Conn extends Out {
   closed: boolean;
 }
 
-export function listen(path: string, uid: number, handle: Handler, log: (l: string) => void, gate?: Gate) {
+export function listen(path: string, uid: number, handle: Handler, log: Log, gate?: Gate) {
   if (path.length > SUN_PATH_MAX) throw new Error(say("socket.path-long", { length: path.length, max: SUN_PATH_MAX, path }));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   chmodSync(dirname(path), 0o700);
@@ -119,10 +137,10 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
         const fd = (s as unknown as { fd?: number }).fd;
         const who = peerUid(fd);
         if (who !== uid) {
-          log(say("socket.other-user", { uid: who ?? "unknown" }));
+          log(say("socket.other-user", { uid: who ?? "unknown" }), "warn");
           return void s.end();
         }
-        if (gate) s.data.token = peerToken(fd);
+        if (gate) (s.data.token = peerToken(fd)), (s.data.pid = peerPid(fd));
       },
       drain(s) {
         flush(s, s.data);
@@ -150,18 +168,22 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
           return end();
         }
         c.done = () => {};
-        if (gate?.needs(req)) {
-          // Checked once a connection; a check that fails to run refuses, as one that says no does.
+        // Checked once a connection; a check that fails to run refuses, as one that says no does.
+        const caller = (): string | null => {
           if (c.caller === undefined) {
             try {
-              c.caller = gate.check(c.token) ?? null;
+              c.caller = gate!.check(c.token) ?? null;
             } catch (e) {
               c.caller = (e as Error).message;
             }
           }
-          if (c.caller !== null) {
-            log(say("socket.not-taskbox-log", { op: String(req.op), why: c.caller }));
-            write({ ok: false, why: say("socket.not-taskbox", { why: c.caller }) });
+          return c.caller;
+        };
+        if (gate?.needs(req)) {
+          const why = caller();
+          if (why !== null) {
+            log(say("socket.not-taskbox-log", { op: String(req.op), why }), "warn");
+            write({ ok: false, why: say("socket.not-taskbox", { why }) });
             return end();
           }
         }
@@ -169,7 +191,8 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
           c.sink = sink;
           if (rest.length) sink(rest);
         };
-        handle(req, write, end, take)
+        const peer: Peer | undefined = gate ? { ...(c.pid ? { pid: c.pid } : {}), app: () => caller() === null } : undefined;
+        handle(req, write, end, take, peer)
           .then((d) => {
             if (d) c.done = d;
           })

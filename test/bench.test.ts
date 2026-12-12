@@ -23,6 +23,7 @@ import { appendLog, closeLog, freshFolder } from "../src/shell/work/folder.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { FakeClock, installed as installShell, mac, settle } from "./shell-kit.ts";
 import { rig } from "./work-fake.ts";
+import { read as readStats } from "../src/shell/procstats.ts";
 import { tmp } from "./tmpclean.ts";
 import { quietJob } from "./quiet-job.ts";
 import { type Io, main } from "../src/shell/main.ts";
@@ -82,7 +83,7 @@ test.serial("time: save() of 1,000 items takes at most 50 ms, and load() reads i
 // A turn's process spawns: the host's facts and the work executors' observe, run twice so what is cached
 // for minutes (sntp, fdesetup, the disk) is out of the second. Counted here, plus Tailscale's status where
 // the app is (a CI Mac has none). Today 2 here: Tailscale's status and the one ps for running VMs; the rest
-// (macOS version, RAM, sleep, pressure, tart list, vm_stat, plutil) is cached or read only when needed.
+// (macOS version, RAM, sleep, pressure, tart list, plutil) is cached or read only when needed.
 test.serial("count: an idle turn spawns at most 3 processes", async () => {
   let spawns = 0;
   const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
@@ -109,6 +110,27 @@ test.serial("count: an idle turn spawns at most 3 processes", async () => {
   console.log(`bench: ${per} spawns in an idle turn`);
   expect(per).toBeGreaterThan(0);
   expect(per).toBeLessThanOrEqual(3);
+}, LONG);
+
+// The recorder's part of a turn (telemetry.ts): taskbox's own memory and CPU read in process (procstats.ts), the
+// warnings and the snapshot worked out from the model. With a fake host and executor, a turn starts no process.
+test.serial("count: the recorder adds no spawns to an idle turn", async () => {
+  let spawns = 0;
+  const b = Bun as unknown as Record<"spawn" | "spawnSync", (...a: unknown[]) => unknown>;
+  const [spawn, spawnSync] = [b.spawn, b.spawnSync];
+  b.spawn = (...a) => (spawns++, spawn(...a));
+  b.spawnSync = (...a) => (spawns++, spawnSync(...a));
+  try {
+    const a = mac(BOX, { clock: new FakeClock(), stats: () => readStats() });
+    await a.agent.start({ loop: false });
+    installShell(a.agent);
+    await a.agent.turn();
+    await a.agent.turn();
+    expect((await a.agent.about()).telemetry!.process.memory).toBeGreaterThan(0);
+  } finally {
+    [b.spawn, b.spawnSync] = [spawn, spawnSync];
+  }
+  expect(spawns).toBe(0);
 }, LONG);
 
 // The person key's part of a turn (service.ts host.facts): while the key is changed and not accepted, or its

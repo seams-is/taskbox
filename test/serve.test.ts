@@ -174,11 +174,11 @@ describe("the service executor", () => {
     expect(of(r, "service-start-failed")).toEqual([{ type: "service-start-failed", id: "s", reason: "the server didn't start (exit 127): taskbox: bun: command not found" }]);
     await r.work.handle({ do: "close-service", id: "s" });
     expect(r.mac.vms.size).toBe(0);
-    r.mac.freeGB = 3;
+    r.mac.pressure = "2";
     r.services.set("t", service("t"));
     r.orders.set("t", { image: "ghcr.io/cirruslabs/ubuntu:latest" } as never);
     await r.work.handle({ do: "start-service", id: "t", vm: "tb-t" });
-    expect(of(r, "service-start-failed").at(-1)!.reason).toMatch(/^no room on this Mac: memory full/);
+    expect(of(r, "service-start-failed").at(-1)!.reason).toMatch(/^no room on this Mac: the Mac is under memory pressure \(warning\)/);
   });
 
   test("its VM or tunnel ending by itself loses the service at once, and the checks stop", async () => {
