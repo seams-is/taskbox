@@ -1,5 +1,5 @@
 // taskbox's own health, kept by the agent from its start: how much memory and CPU it uses, the menu app's memory
-// (the app-said op), the jobs that ended and how long they took, the work here now and the paired Macs by reach.
+// (read by its pid, procstats.ts other), the jobs that ended and how long they took, the work here now and the paired Macs by reach.
 // Counters run from this process's start; gauges are read from the model when asked. Names, units and attributes
 // are OpenTelemetry's (semconv 1.45: process and CI/CD metrics), in METRICS, so an OTLP exporter maps a snapshot
 // one to one. Nothing here is sent anywhere: taskbox about and the report show it.
@@ -28,10 +28,8 @@ export type RunResult = (typeof RESULTS)[number];
 export type RunState = "pending" | "executing" | "finalizing";
 export type Histogram = { count: number; sum: number; buckets: number[] };
 
-// What Taskbox.app last said of itself (the app-said op), and when this Mac heard it.
-export type AppSaid = { at: number; pid: number; uptime: number; footprint: number };
-// The app tells every 60 s while it is open: older than this, it is closed (or stuck), and isn't shown.
-export const APP_STALE_MS = 3 * 60_000;
+// Taskbox.app as read now: its pid (from its watch's connection) and its own figures.
+export type AppNow = { pid: number; uptime: number; footprint: number };
 
 export interface Snapshot {
   at: number;
@@ -47,8 +45,10 @@ export interface Snapshot {
   workers: { available: number; busy: number; offline: number };
 }
 
-// Past this, the engine or the app warns (check taskbox-memory): about 75 MB holds 5,000 items today.
-export const MEMORY_WARN_BYTES = 1024 ** 3;
+// Past these, the engine warns (check taskbox-memory; about 75 MB holds 5,000 items today) or the menu app does
+// (check app-memory).
+export const ENGINE_WARN_BYTES = 250e6;
+export const APP_WARN_BYTES = 200e6;
 // A running job that wrote nothing and moved no step for this long of the Mac's awake time is stuck (check job-stuck).
 export const STUCK_MS = 60 * 60_000;
 
@@ -75,11 +75,11 @@ export class Recorder {
   private ended: Partial<Record<RunResult, number>> = {};
   private durations: Partial<Record<WorkKind, Histogram>> = {};
   private errors: Record<string, number> = {};
-  app?: AppSaid;
 
   constructor(
     readonly start: number,
     private stats: () => ProcStats,
+    private app: () => AppNow | undefined = () => undefined, // none while Taskbox.app isn't open here
   ) {}
 
   // An item reached a final state at now: counted once, by the agent as it applies the step that ended it.
@@ -94,11 +94,6 @@ export class Recorder {
     h.sum += s;
     const i = BUCKETS_S.findIndex((edge) => s <= edge);
     h.buckets[i < 0 ? BUCKETS_S.length : i]!++;
-  }
-
-  // The app's last word, while it is fresh.
-  appNow(now: number): AppSaid | undefined {
-    return this.app && now - this.app.at <= APP_STALE_MS ? this.app : undefined;
   }
 
   snapshot(m: Model, now: number, pid = process.pid): Snapshot {
@@ -116,22 +111,23 @@ export class Recorder {
       if ((r === "fresh" || r === "stale") && read && !read.stopped) workers[read.capacity === "idle" ? "available" : "busy"]++;
       else workers.offline++;
     }
-    const app = this.appNow(now);
+    const app = this.app();
     return {
       at: now,
       start: this.start,
       process: { pid, uptime: p.uptime, memory: memoryOf(p), cpu: p.cpu },
-      ...(app ? { app: { at: app.at, pid: app.pid, uptime: app.uptime, memory: app.footprint } } : {}),
+      ...(app ? { app: { at: now, pid: app.pid, uptime: app.uptime, memory: app.footprint } } : {}),
       jobs: { active: sortKinds(active), ended: { ...this.ended }, durations: structuredClone(sortKinds(this.durations)), errors: { ...this.errors } },
       workers,
     };
   }
 
-  // Over MEMORY_WARN_BYTES: the engine's own footprint, or the app's while it is fresh.
-  memoryHigh(now: number): boolean {
-    const app = this.appNow(now);
-    return memoryOf(this.stats()) > MEMORY_WARN_BYTES || (!!app && app.footprint > MEMORY_WARN_BYTES);
+  // Which process is over its line: taskbox's own footprint, and Taskbox.app's while it is open.
+  memoryHigh(): { engine: boolean; app: boolean } {
+    const app = this.app();
+    return { engine: memoryOf(this.stats()) > ENGINE_WARN_BYTES, app: !!app && app.footprint > APP_WARN_BYTES };
   }
+
 }
 
 const sortKinds = <T>(r: Partial<Record<WorkKind, T>>) => Object.fromEntries(WORK_KINDS.filter((k) => r[k] !== undefined).map((k) => [k, r[k]])) as Partial<Record<WorkKind, T>>;

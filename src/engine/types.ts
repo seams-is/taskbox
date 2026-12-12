@@ -305,7 +305,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "job-stuck"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export type Cut = "signed-out" | "no-network";

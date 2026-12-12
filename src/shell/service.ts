@@ -48,10 +48,9 @@ export const SHELL_VERSION = "4.0.0-rc.6";
 const githubOf = (g: NeedRec) => ({ state: g.state, ...(g.detail ? { detail: g.detail } : {}), ...(g.org ? { org: g.org } : {}) });
 
 // The requests only Taskbox.app sends: a person's yes (a proof, which only the app makes, after Touch ID or the
-// password), its answer to an ask from the command line, how its update check went, and its own figures. The socket takes them only
+// password), its answer to an ask from the command line, and how its update check went. The socket takes them only
 // from Taskbox.app, by code signature (socket.ts Gate); every other request, from any process of this user.
-// app-said: its own memory and uptime, every 60 s while it is open (AppFigures.swift).
-export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said" || req.op === "app-said";
+export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said";
 
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
   const viewOf = () => {
@@ -92,7 +91,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     };
   };
   let watched: { n: number; v: ReturnType<typeof viewOf>; text: string } | undefined;
-  return async (req, said, end, take) => {
+  return async (req, said, end, take, peer) => {
     // Every answer says which version of the agent gave it: the app and the CLI tell a person when it isn't theirs.
     // restartDue: the app here was replaced, and this agent restarts on that version once no work runs.
     const due = () => u?.restartDue();
@@ -118,19 +117,19 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         // Taskbox.app's own watch says so: while one is open, Taskbox is, and it checks for updates.
         const app = req.app === true;
         if (app) a.appOpen++;
+        // Its pid, from the connection, once the caller check says it is Taskbox.app: taskbox reads its memory
+        // and uptime by it (telemetry.ts), so the app needs no timer of its own.
+        const counted = app && peer?.pid && peer.app() ? a.appWatch(peer.pid) : undefined;
         const stop = a.watch(() => send());
         return () => {
           stop();
+          counted?.();
           if (app) a.appOpen--;
         };
       }
       // Taskbox says how its update check went (Updates.swift).
       case "update-said":
         write(a.saidUpdate(req));
-        return end();
-      // Taskbox's own memory and uptime (AppFigures.swift), for taskbox about and check taskbox-memory.
-      case "app-said":
-        write(a.saidApp(req));
         return end();
       case "command": {
         const event = req.event as CommandBody;

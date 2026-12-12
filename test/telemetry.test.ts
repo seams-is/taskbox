@@ -1,12 +1,15 @@
 // taskbox's own health (src/shell/telemetry.ts, procstats.ts): its memory and CPU read in process, the jobs that
-// ended counted once each by how they ended, the work and paired Macs read from the model, the app's own figures
-// (app-said), taskbox about's rows, and the two warnings: taskbox-memory and job-stuck, raised and cleared.
+// ended counted once each by how they ended, the work and paired Macs read from the model, the menu app's memory
+// read by the pid of its watch, taskbox about's rows, and the warnings (taskbox-memory, app-memory, job-stuck).
 import { describe, expect, test } from "bun:test";
-import { readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { aboutLines } from "../src/shell/about.ts";
-import { footprint, read, vmRss } from "../src/shell/procstats.ts";
-import { APP_STALE_MS, BUCKETS_S, METRICS, Recorder, resultOf, STUCK_MS } from "../src/shell/telemetry.ts";
+import { footprint, other, read, vmRss } from "../src/shell/procstats.ts";
+import { APP_WARN_BYTES, BUCKETS_S, ENGINE_WARN_BYTES, METRICS, Recorder, resultOf, STUCK_MS } from "../src/shell/telemetry.ts";
+import { fromAppOnly, localHandler } from "../src/shell/service.ts";
+import { listen, request } from "../src/shell/socket.ts";
+import { fileBinding } from "../src/shell/setup.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 import { answer, installed as engineInstalled, MAC_B, MAC_C, paired } from "./engine-kit.ts";
 import { cliFor } from "./cli-kit.ts";
@@ -37,6 +40,22 @@ describe("this process's own figures", () => {
     }
     // Elsewhere, RSS only.
     expect(read("win32")).not.toHaveProperty("footprint");
+  });
+
+  test("another process of this user's: a child this test starts, by its pid", async () => {
+    const child = Bun.spawn(["/bin/sleep", "5"]);
+    try {
+      await Bun.sleep(200);
+      const o = other(child.pid);
+      if (process.platform !== "darwin") return void expect(o).toBeUndefined();
+      expect(o!.footprint).toBeGreaterThan(100_000);
+      expect(o!.uptime).toBeGreaterThan(0.1);
+      expect(o!.uptime).toBeLessThan(30);
+      expect(other(0)).toBeUndefined();
+    } finally {
+      child.kill();
+      await child.exited;
+    }
   });
 });
 
@@ -116,64 +135,84 @@ describe("the recorder", () => {
 describe("taskbox about", () => {
   test("says taskbox's memory and CPU, the app's, the work here and the paired Macs answering", async () => {
     const clock = new FakeClock();
-    const a = mac("box", { clock });
+    const a = mac("box", { clock, appStats: (pid) => (pid === 4242 ? { footprint: 150e6, uptime: 3 * 3600 + 60 } : undefined) });
     await a.agent.start({ loop: false });
     installed(a.agent);
     const rows = async () => aboutLines(await a.agent.about()).filter((l) => /^ {2}(using|jobs|paired) /.test(l));
     expect(await rows()).toEqual([
-      "  using      taskbox 50 MB of memory, 2 s of CPU in 10 min; Taskbox.app said nothing in the last 3 min (closed, or older than this taskbox)",
+      "  using      taskbox 50 MB of memory, 2 s of CPU in 10 min; Taskbox.app isn't open",
       "  jobs       0 running, 0 queued; since taskbox started, 0 ended, 0 of them failed",
     ]);
-    const c = cliFor(a.agent);
-    expect(await c.io.call({ op: "app-said", footprint: 210e6, uptime: 3 * 3600 + 60, pid: 4242 })).toMatchObject({ ok: true });
-    expect((await rows())[0]).toBe("  using      taskbox 50 MB of memory, 2 s of CPU in 10 min; Taskbox.app 210 MB, open 3 h");
-    expect((await a.agent.about()).telemetry!.app).toEqual({ at: clock.t, pid: 4242, uptime: 3 * 3600 + 60, memory: 210e6 });
-    // Older than 3 min: closed, or stuck, so not shown.
-    clock.t += APP_STALE_MS + 1;
+    // Taskbox.app's watch, as the socket hands it over: its pid, and the caller check's word that it is the app.
+    const handle = localHandler(a.agent, {} as never, fileBinding(join(a.dir, "b.json"), join(a.dir, "none")), "4.0.0");
+    const watch = (pid: number, app: boolean) => handle({ op: "watch", app: true }, () => {}, () => {}, () => {}, { pid, app: () => app });
+    const close = await watch(4242, true);
+    expect((await rows())[0]).toBe("  using      taskbox 50 MB of memory, 2 s of CPU in 10 min; Taskbox.app 150 MB, open 3 h");
+    expect((await a.agent.about()).telemetry!.app).toEqual({ at: clock.t, pid: 4242, uptime: 3 * 3600 + 60, memory: 150e6 });
+    // A watch that only says it is the app isn't read.
+    const other = await watch(999, false);
+    expect((await a.agent.about()).telemetry!.app!.pid).toBe(4242);
+    // Closed: not shown.
+    (close as () => void)();
+    (other as () => void)();
     expect((await a.agent.about()).telemetry).not.toHaveProperty("app");
     // An older Mac's about has none: no rows.
     const { telemetry: _t, ...old } = await a.agent.about();
     expect(aboutLines(old).some((l) => l.startsWith("  using"))).toBe(false);
   });
 
-  test("app-said takes only numbers it can believe", async () => {
-    const a = mac("box", { clock: new FakeClock() });
+  test("the app's pid comes from its connection, once the caller check says it is Taskbox.app", async () => {
+    const a = mac("box", { clock: new FakeClock(), appStats: (pid) => ({ footprint: 1e6, uptime: pid }) });
     await a.agent.start({ loop: false });
-    const c = cliFor(a.agent);
-    for (const bad of [{}, { footprint: "1", uptime: 1, pid: 1 }, { footprint: -1, uptime: 1, pid: 1 }, { footprint: 1, uptime: Infinity, pid: 1 }, { footprint: 1, uptime: 1, pid: 0 }, { footprint: 1, uptime: 1, pid: 1.5 }, { footprint: 2 ** 51, uptime: 1, pid: 1 }]) {
-      const r = await c.io.call({ op: "app-said", ...bad });
-      expect(r).toMatchObject({ ok: false });
-      expect(String(r.why)).toContain("Taskbox.app sent figures of itself that taskbox can't take");
+    const short = mkdtempSync("/tmp/tb-tel-"); // short: the socket's path has a length limit
+    const sock = join(short, "a.sock");
+    const srv = listen(sock, process.getuid!(), localHandler(a.agent, {} as never, {} as never, "x"), () => {}, { needs: fromAppOnly, check: () => undefined });
+    try {
+      let seen: unknown;
+      await request(sock, { op: "watch", app: true }, () => {
+        seen = a.agent.telemetry.snapshot(a.agent.model, a.agent.now).app?.pid;
+        return false;
+      });
+      expect(seen).toBe(process.pid);
+    } finally {
+      srv.stop(true);
+      rmSync(short, { recursive: true, force: true });
     }
-    expect(a.agent.telemetry.app).toBeUndefined();
   });
 });
 
 describe("the warnings", () => {
-  test("taskbox-memory: the engine's or the app's footprint over 1 GB, raised and cleared each turn", async () => {
+  test("taskbox-memory over 250 MB and app-memory over 200 MB, each naming its process, raised and cleared each turn", async () => {
     const clock = new FakeClock();
     let mem = 80e6;
-    const a = mac("box", { clock, stats: () => ({ ...fakeStats(), footprint: mem }) });
+    let appMem: number | undefined;
+    const a = mac("box", { clock, stats: () => ({ ...fakeStats(), footprint: mem }), appStats: () => (appMem ? { footprint: appMem, uptime: 60 } : undefined) });
     await a.agent.start({ loop: false });
     installed(a.agent);
     await a.agent.turn();
     expect(a.agent.model.facts.failing).not.toContain("taskbox-memory");
-    mem = 1.2e9;
+    mem = ENGINE_WARN_BYTES + 1;
     await a.agent.turn();
     expect(a.agent.model.facts.failing).toContain("taskbox-memory");
     expect(a.agent.view().self).toMatchObject({ word: "Needs you", detail: say("check.taskbox-memory", { issues: "https://github.com/seams-is/taskbox/issues" }) });
+    expect(a.agent.view().self.detail).toContain("background process is using more than 250 MB");
     expect(a.agent.view().self).not.toHaveProperty("action");
     mem = 80e6;
     await a.agent.turn();
     expect(a.agent.model.facts.failing).not.toContain("taskbox-memory");
     expect(a.agent.view().self.word).toBe("Ready");
-    // The app's, while it is fresh: a stale figure no longer warns.
-    expect(a.agent.saidApp({ footprint: 2e9, uptime: 60, pid: 7 })).toEqual({ ok: true });
+    // The menu app's, while it is open.
+    const closeApp = a.agent.appWatch(7);
+    appMem = 150e6;
     await a.agent.turn();
-    expect(a.agent.model.facts.failing).toContain("taskbox-memory");
-    clock.t += APP_STALE_MS + 1;
+    expect(a.agent.model.facts.failing).not.toContain("app-memory");
+    appMem = APP_WARN_BYTES + 1;
     await a.agent.turn();
-    expect(a.agent.model.facts.failing).not.toContain("taskbox-memory");
+    expect(a.agent.model.facts.failing).toEqual(["app-memory"]);
+    expect(a.agent.view().self.detail).toContain("menu app is using more than 200 MB");
+    closeApp();
+    await a.agent.turn();
+    expect(a.agent.model.facts.failing).not.toContain("app-memory");
   });
 
   test("job-stuck: a running job with no output and no step for 60 min, named, cleared by new output", async () => {

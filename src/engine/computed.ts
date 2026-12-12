@@ -148,8 +148,9 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   "person-key": { blocks: "none", fix: say("app.accept-key"), needsYou: true, text: say("check.person-key") },
   // Blocks no work: paired Macs refuse this Mac's approvals until the old key hands over to the new one.
   "person-handover": { blocks: "none", fix: say("app.hand-over-key"), needsYou: true, text: say("check.person-handover") },
-  // Blocks no work: taskbox or its menu app holds more memory than it ever should (src/shell/telemetry.ts).
+  // Blocks no work: taskbox, or its menu app, holds more memory than it ever should (src/shell/telemetry.ts).
   "taskbox-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.taskbox-memory", { issues: ISSUES }) },
+  "app-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.app-memory", { issues: ISSUES }) },
   // Blocks no work: a running job wrote nothing and moved no step for 60 min. Named where the Mac says which.
   "job-stuck": { blocks: "none", fix: "", needsYou: true, text: say("check.job-stuck") },
 

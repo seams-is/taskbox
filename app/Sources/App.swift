@@ -26,8 +26,6 @@ struct TaskboxApp: App {
     DockIcon.start()
     Feed.shared.start()
     Updates.shared.start()
-    // Its own memory and uptime, every 60 s, for taskbox about (AppFigures.swift).
-    AppFigures.start()
     DispatchQueue.main.async { MovedNote.showOnce() }
   }
 
