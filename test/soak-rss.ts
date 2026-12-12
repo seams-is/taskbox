@@ -62,6 +62,7 @@ for (const p of peers) seeded(p, PEER_ITEMS);
 await box.agent.readPeers();
 
 const dir = mkdtempSync("/tmp/tb-soak-"); // short: the socket's path has a length limit
+process.on("exit", () => rmSync(dir, { recursive: true, force: true })); // also when a turn throws
 const sock = join(dir, "a.sock");
 const server = listen(sock, process.getuid!(), localHandler(box.agent, {} as never, fileBinding(join(box.dir, "binding.json"), join(box.dir, "none")), "4.0.0"), () => {});
 let lines = 0;
@@ -114,5 +115,4 @@ stopped = true;
 server.stop(true);
 for (const m of [box, ...peers]) m.agent.stop();
 await Promise.race([Promise.all(watchers), new Promise((r) => setTimeout(r, 1000))]);
-rmSync(dir, { recursive: true, force: true });
 process.exit(0);
