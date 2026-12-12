@@ -5,6 +5,9 @@ const H = 60 * M;
 const D = 24 * H;
 
 export const READ_EVERY_MS = 15 * S; // each Mac reads each paired Mac's status (peers.ts)
+// A log read with nothing new is held at most this long (agent.ts logWhen), for a follow here or from a paired
+// Mac: under the 10 s a peer listener's connection may stay quiet (Bun.serve's idleTimeout, net.ts).
+export const LOG_WAIT_MS = 8 * S;
 export const STALE_MS = 40 * S; // no answer for 40 s: Stale, greyed with its age (peers.ts STALE_MS)
 export const LOST_MS = 3 * M; // no answer for 3 min: Offline or Waiting for login; items "lost contact"
 export const ASK_MS = 24 * H; // an Asking item nobody answers is Denied
