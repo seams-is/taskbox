@@ -81,7 +81,7 @@ enum Person {
   }
 
   // The settings a set-offers yes names, as the agent reads them (offersId in src/shell/person.ts).
-  static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private"]
+  static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private", "diagnostics"]
   static func offersId(_ offers: [String: Bool], caps: [String: Int]?) -> String {
     let on = offerKeys.filter { offers[$0] == true }.joined(separator: "+")
     let tail = caps.map { ";\($0["macos"] ?? 0),\($0["linux"] ?? 0),\($0["host"] ?? 0)" } ?? ""

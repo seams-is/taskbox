@@ -260,6 +260,7 @@ export interface StatusAnswer {
   offered?: { type: OfferType; state: OfferState }[];
   noSecrets?: boolean;
   private?: boolean; // every job it takes is private
+  diagnostics?: true; // it shares its health and logs with paired Macs. Older Macs leave it out.
 }
 
 export interface Peer {
@@ -293,6 +294,9 @@ export interface Offers {
   ask: boolean;
   // Every job this box takes is private, its GitHub jobs included. Older states and apps leave it out: off.
   private?: boolean;
+  // Share health and logs with paired Macs: its own log and about's telemetry (telemetry.md §6). Turning it on
+  // lowers privacy, so it takes the person here. Older states and apps leave it out: off.
+  diagnostics?: boolean;
 }
 
 export interface Settings {

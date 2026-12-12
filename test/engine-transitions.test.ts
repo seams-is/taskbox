@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, step, capacity, health,
-  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
+  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, peerOffers, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S, T0 } from "./engine-kit.ts";
 import { say } from "../src/copy/copy.ts";
@@ -1124,6 +1124,30 @@ describe("security review fixes", () => {
     ] as const)
       b.no({ type: "set-export", by: b.me(), endpoint: bad }, why);
     b.no({ type: "set-export", by: b.me(), endpoint: 42 as unknown as string }, /isn't a collector/);
+  });
+
+  test("B.offers: Share health and logs on needs the person here; off needs no one; a Mac that left it out shares nothing", () => {
+    const b = paired(installed({ vm: true, host: false, github: false, noSecrets: false, ask: false }));
+    expect(b.m.settings.offers.diagnostics).toBeUndefined();
+    expect(status(b.m, b.now).diagnostics).toBeUndefined();
+    const on = { ...b.m.settings.offers, diagnostics: true };
+    const r = b.no({ type: "set-offers", by: b.me(false), offers: on }, /^Turning on Share health and logs needs a person at the-box/);
+    expect(r.refused?.code).toBe("needs-person");
+    // Never from a paired Mac.
+    b.no({ type: "set-offers", by: b.from(MAC_B), offers: on }, /another Mac can't ask for it/);
+    b.ok({ type: "set-offers", by: b.me(), offers: on });
+    expect(b.m.settings.offers.diagnostics).toBe(true);
+    // Its paired Macs read it in its status, and say it beside what it offers.
+    expect(status(b.m, b.now).diagnostics).toBe(true);
+    expect(peerOffers(status(b.m, b.now))).toBe("Offers: VM jobs; Shares health and logs");
+    // Kept by a newer version; off again needs no one, and an older app's set-offers, which leaves it out, is off.
+    expect(migrate(stored(b.m) as Parameters<typeof migrate>[0], create(b.m.self, "4.0.0")).settings.offers.diagnostics).toBe(true);
+    b.ok({ type: "set-offers", by: b.me(false), offers: { ...on, diagnostics: false } });
+    expect(status(b.m, b.now).diagnostics).toBeUndefined();
+    b.ok({ type: "set-offers", by: b.me(), offers: on });
+    b.ok({ type: "set-offers", by: b.me(false), offers: { vm: true, host: false, github: false, noSecrets: false, ask: false } });
+    expect(b.m.settings.offers.diagnostics).toBeUndefined();
+    expect(migrate(stored(b.m) as Parameters<typeof migrate>[0], create(b.m.self, "4.0.0")).settings.offers).toEqual({ vm: true, host: false, github: false, noSecrets: false, ask: false });
   });
 
   test("host jobs at once: 1 by default, so a second waits; raised to 2 by the person, two run", () => {

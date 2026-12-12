@@ -3,6 +3,7 @@
 // (getpeereid) must show this process's own uid, or it is closed unanswered. A request only Taskbox.app sends
 // (Gate) is taken only from Taskbox.app, by the code signature of the process that connected (its audit
 // token, read as it connects: security.ts). One JSON line in, JSON lines out; an upload's bytes follow its line (take).
+import type { Log } from "./diagnose.ts";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { chmodSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
@@ -123,7 +124,7 @@ interface Conn extends Out {
   closed: boolean;
 }
 
-export function listen(path: string, uid: number, handle: Handler, log: (l: string) => void, gate?: Gate) {
+export function listen(path: string, uid: number, handle: Handler, log: Log, gate?: Gate) {
   if (path.length > SUN_PATH_MAX) throw new Error(say("socket.path-long", { length: path.length, max: SUN_PATH_MAX, path }));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   chmodSync(dirname(path), 0o700);
@@ -136,7 +137,7 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
         const fd = (s as unknown as { fd?: number }).fd;
         const who = peerUid(fd);
         if (who !== uid) {
-          log(say("socket.other-user", { uid: who ?? "unknown" }));
+          log(say("socket.other-user", { uid: who ?? "unknown" }), "warn");
           return void s.end();
         }
         if (gate) (s.data.token = peerToken(fd)), (s.data.pid = peerPid(fd));
@@ -181,7 +182,7 @@ export function listen(path: string, uid: number, handle: Handler, log: (l: stri
         if (gate?.needs(req)) {
           const why = caller();
           if (why !== null) {
-            log(say("socket.not-taskbox-log", { op: String(req.op), why }));
+            log(say("socket.not-taskbox-log", { op: String(req.op), why }), "warn");
             write({ ok: false, why: say("socket.not-taskbox", { why }) });
             return end();
           }

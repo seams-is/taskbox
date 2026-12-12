@@ -17,7 +17,7 @@ const older = (peer: string, what: string) => new RegExp(`^${peer} runs taskbox 
 
 describe("taskbox report", () => {
   e2e("for a paired Mac: one file here with its about, check, VMs, log and the versions; no token; audited there", async (fm) => {
-    const { here, box } = await twoMacs(fm);
+    const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     write(box.agent.d.paths.log, `box's own line\ngithub said ${GH}\n`);
     expect(await cli(fm, here, ["report", "box"])).toBe(0);
     const path = /^Saved box's report: (.+)$/.exec(here.out[0]!)![1]!;
@@ -39,7 +39,7 @@ describe("taskbox report", () => {
   }, 30_000);
 
   e2e("a part that can't be read says why, and the rest is still there", async (fm) => {
-    const { here, box } = await twoMacs(fm);
+    const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     here.agent.peers.ops.set("box", ["vm-list"]);
     expect(await cli(fm, here, ["report", "box"])).toBe(0);
     const text = readFileSync(/^Saved box's report: (.+)$/.exec(here.out[0]!)![1]!, "utf8");
@@ -113,7 +113,7 @@ describe("taskbox restart", () => {
 
 describe("taskbox log --since and --follow", () => {
   e2e("--since keeps the lines in the window, a line without a time with the one before; here and from a paired Mac", async (fm) => {
-    const { here, box } = await twoMacs(fm);
+    const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     const t = fm.now();
     for (const m of [here, box]) write(m.agent.d.paths.log, at(t - 2 * 3_600_000, "two hours ago") + at(t - 1_800_000, "half an hour ago") + "  its second line\n" + at(t - 60_000, "a minute ago"));
     expect(await cli(fm, here, ["log", "box", "--since", "1h"])).toBe(0);
@@ -131,7 +131,7 @@ describe("taskbox log --since and --follow", () => {
   }, 30_000);
 
   e2e("--follow prints each new line from a paired Mac as it comes, logged there once, until it stops answering", async (fm) => {
-    const { here, box } = await twoMacs(fm);
+    const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     write(box.agent.d.paths.log, "before\n");
     let code: number | undefined;
     const p = here.cli(["log", "box", "--follow"]).then((c) => void (code = c));
@@ -152,7 +152,7 @@ describe("taskbox log --since and --follow", () => {
   // answers or after. Its network answered (the connection was reset), so it says so, never "couldn't be reached".
   for (const when of ["before", "after"] as const)
     e2e(`--follow ends the same when that Mac quits with a read open, ${when} it answers`, async (fm) => {
-      const { here, box } = await twoMacs(fm);
+      const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
       write(box.agent.d.paths.log, "before\n");
       let code: number | undefined;
       const p = here.cli(["log", "box", "--follow"]).then((c) => void (code = c));
@@ -178,7 +178,7 @@ describe("taskbox log --since and --follow", () => {
     }, 30_000);
 
   e2e("a Mac whose version reads only its last lines says so", async (fm) => {
-    const { here } = await twoMacs(fm);
+    const { here } = await twoMacs(fm, "vm,host,diagnostics");
     here.agent.peers.ops.set("box", ["about"]);
     expect(await cli(fm, here, ["log", "box", "--since", "1h"])).toBe(1);
     expect(here.out.at(-1)).toMatch(older("box", "read its log by time or follow it"));
