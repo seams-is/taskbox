@@ -55,6 +55,27 @@ jobs:
         env:
           TASKBOX_BENCH: "1"
 
+  # The memory-flat soak, long (test/soak.test.ts): the agent and five watchers for 1,000 turns, with a leak
+  # put in on purpose to show the check fails. Beside it, the app's side of the watch, once #207's test is in.
+  soak:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bun
+      - run: bun install --frozen-lockfile
+      - name: Soak the agent and its watchers
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(test/soak.test.ts)
+          if [ -f test/feed-memory-swift.test.ts ]; then files+=(test/feed-memory-swift.test.ts); fi
+          bun test "${files[@]}"
+        env:
+          TASKBOX_SOAK: "1"
+
   # The engine compiled to one binary, as v4.0.0's app carries it. test/compiled.test.ts keeps src
   # from reading its own tree.
   compiled:
