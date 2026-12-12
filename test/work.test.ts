@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installed } from "./engine-kit.ts";
-import { FakeClock, FakeHost, installed as installShell, Net, personDep, testKey } from "./shell-kit.ts";
+import { FakeClock, FakeHost, fakeStats, installed as installShell, Net, personDep, testKey } from "./shell-kit.ts";
 import { Agent } from "../src/shell/agent.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
 import { pathsFor } from "../src/shell/store.ts";
@@ -481,7 +481,7 @@ describe("in the shell's agent", () => {
     const paths = pathsFor(dir, join(dir, "state"));
     const agent = new Agent({
       paths, clock, self: { name: "box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host: new FakeHost(), transport: new Net().transportFor("box"),
-      executors: [r.work.host, r.work.vm], lifecycle: lifecycle({ paths, unregister: async () => {}, log: () => {}, notify: () => {} }), notify: () => {}, log: (l) => r.logs.push(l),
+      executors: [r.work.host, r.work.vm], lifecycle: lifecycle({ paths, unregister: async () => {}, log: () => {}, notify: () => {} }), notify: () => {}, log: (l) => r.logs.push(l), stats: fakeStats,
     });
     await agent.start();
     installShell(agent);
