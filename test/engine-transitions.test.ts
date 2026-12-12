@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, step, capacity, health,
-  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
+  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, peerOffers, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S, T0 } from "./engine-kit.ts";
 import { say } from "../src/copy/copy.ts";
@@ -376,7 +376,7 @@ describe("Item", () => {
 
   test("W15: a job that never fits is held, tried again after 15 s, doubling to 2 min, logged once per reason; room freed by an ending lets it try at once", () => {
     const b = installed();
-    const full = "memory full: 2.0 GB free, 12.0 GB needed";
+    const full = "VM budget full: 40 of 48 GB used by running VMs";
     b.submit({ id: "big" });
     b.submit({ id: "other", memoryGB: 2 });
     expect(b.item("big").state).toBe("starting");
@@ -850,7 +850,7 @@ describe("Service", () => {
     no({ id: "web" }, /web is starting/);
     b.submit({ id: "job-1" });
     no({ id: "job-1" }, /item's id/);
-    no({ memoryGB: 100 }, /memory full/);
+    no({ memoryGB: 100 }, /VM budget full/);
     b.ok({ type: "pause", by: b.me() });
     no({}, /can't start a service now: paused/);
     const n = installed({ ...ALL_OFFERS, noSecrets: true }, MANY);
@@ -1091,6 +1091,63 @@ describe("security review fixes", () => {
     // A cap is whole, at least what runs now, at most 64.
     b.no({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { macos: 2, linux: 4, host: 65 } }, /up to 64/);
     b.no({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { macos: 2, linux: 4, host: 1.5 } }, /whole number/);
+  });
+
+  test("B.export: sending health and log off the Mac needs the person here; turning it off, no one", () => {
+    const b = installed();
+    const url = "http://127.0.0.1:4318";
+    expect(b.m.settings.export).toBeUndefined(); // off by default
+    // On, without the person: refused, coded, saying what and where.
+    const r = b.no({ type: "set-export", by: b.me(false), endpoint: url }, /Sending the-box's health and log to http:\/\/127\.0\.0\.1:4318 needs a person at the-box/);
+    expect(r.refused?.code).toBe("needs-person");
+    b.ok({ type: "set-export", by: b.me(), endpoint: url });
+    expect(b.m.settings.export).toEqual({ endpoint: url });
+    // The same again needs no one; another collector does.
+    b.ok({ type: "set-export", by: b.me(false), endpoint: url });
+    b.no({ type: "set-export", by: b.me(false), endpoint: "https://otel.example.net" }, /needs a person/);
+    // Only from this Mac, even with a person on the other.
+    b.no({ type: "set-export", by: b.from(MAC_B), endpoint: url }, /another Mac can't ask for it/);
+    b.no({ type: "set-export", by: b.from(MAC_B) }, /another Mac can't ask for it/);
+    // Off: anything here, no person.
+    b.ok({ type: "set-export", by: b.me(false) });
+    expect(b.m.settings.export).toBeUndefined();
+    // Only an http(s) base URL, with no secret in it: said with what to do, even with the person.
+    for (const [bad, why] of [
+      ["ftp://127.0.0.1:4318", /isn't a collector taskbox can send to: give its base http or https URL/],
+      ["127.0.0.1:4318", /isn't a collector/],
+      ["not a url", /isn't a collector/],
+      ["https://user:pass@example.net", /no name or password/],
+      ["https://token@example.net", /no name or password/],
+      ["https://otel.example.net/?api_key=abc", /no \?query or #fragment/],
+      ["https://otel.example.net/#k", /no \?query or #fragment/],
+      [`https://otel.example.net/${"a".repeat(2100)}`, /isn't a collector/],
+    ] as const)
+      b.no({ type: "set-export", by: b.me(), endpoint: bad }, why);
+    b.no({ type: "set-export", by: b.me(), endpoint: 42 as unknown as string }, /isn't a collector/);
+  });
+
+  test("B.offers: Share health and logs on needs the person here; off needs no one; a Mac that left it out shares nothing", () => {
+    const b = paired(installed({ vm: true, host: false, github: false, noSecrets: false, ask: false }));
+    expect(b.m.settings.offers.diagnostics).toBeUndefined();
+    expect(status(b.m, b.now).diagnostics).toBeUndefined();
+    const on = { ...b.m.settings.offers, diagnostics: true };
+    const r = b.no({ type: "set-offers", by: b.me(false), offers: on }, /^Turning on Share health and logs needs a person at the-box/);
+    expect(r.refused?.code).toBe("needs-person");
+    // Never from a paired Mac.
+    b.no({ type: "set-offers", by: b.from(MAC_B), offers: on }, /another Mac can't ask for it/);
+    b.ok({ type: "set-offers", by: b.me(), offers: on });
+    expect(b.m.settings.offers.diagnostics).toBe(true);
+    // Its paired Macs read it in its status, and say it beside what it offers.
+    expect(status(b.m, b.now).diagnostics).toBe(true);
+    expect(peerOffers(status(b.m, b.now))).toBe("Offers: VM jobs; Shares health and logs");
+    // Kept by a newer version; off again needs no one, and an older app's set-offers, which leaves it out, is off.
+    expect(migrate(stored(b.m) as Parameters<typeof migrate>[0], create(b.m.self, "4.0.0")).settings.offers.diagnostics).toBe(true);
+    b.ok({ type: "set-offers", by: b.me(false), offers: { ...on, diagnostics: false } });
+    expect(status(b.m, b.now).diagnostics).toBeUndefined();
+    b.ok({ type: "set-offers", by: b.me(), offers: on });
+    b.ok({ type: "set-offers", by: b.me(false), offers: { vm: true, host: false, github: false, noSecrets: false, ask: false } });
+    expect(b.m.settings.offers.diagnostics).toBeUndefined();
+    expect(migrate(stored(b.m) as Parameters<typeof migrate>[0], create(b.m.self, "4.0.0")).settings.offers).toEqual({ vm: true, host: false, github: false, noSecrets: false, ask: false });
   });
 
   test("host jobs at once: 1 by default, so a second waits; raised to 2 by the person, two run", () => {

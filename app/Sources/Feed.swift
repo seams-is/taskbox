@@ -62,34 +62,38 @@ final class Feed {
     // app: this is Taskbox's own watch, so the agent knows Taskbox is open here, and with it Sparkle's checks.
     let watch = try! JSONSerialization.data(withJSONObject: ["op": "watch", "app": true])
     var outage = Background.Outage()
+    // Each turn in an autorelease pool of its own: this thread never ends, so its own pool never drains, and what
+    // Foundation leaves there each turn (asking launchd, macOS's background item) would stay for the app's life.
     while true {
-      var why = Copy.appFeedNotRunning
-      var answered = false
-      do {
-        try Agent.exchange(watch) { line in
-          answered = true
-          if let s = try? JSONDecoder().decode(Snapshot.self, from: line) {
-            DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.show(s) } }
+      autoreleasepool {
+        var why = Copy.appFeedNotRunning
+        var answered = false
+        do {
+          try Agent.exchange(watch) { line in
+            answered = true
+            if let s = try? JSONDecoder().decode(Snapshot.self, from: line) {
+              DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.show(s) } }
+            }
+            return true
           }
-          return true
+          why = Copy.appFeedStoppedAnswering
+        } catch let e as Agent.Failure {
+          why = e.why
+        } catch {
+          why = error.localizedDescription
         }
-        why = Copy.appFeedStoppedAnswering
-      } catch let e as Agent.Failure {
-        why = e.why
-      } catch {
-        why = error.localizedDescription
+        if answered { outage = Background.Outage() }
+        // Said before macOS is asked: with its record of the background item broken, the asking can hang, and
+        // the menu shows this meanwhile rather than nothing.
+        if outage.since == nil {
+          outage.since = Date()
+          let first = Feed.Problem(text: Copy.appFeedChecking(why: why), action: .showLog)
+          DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(first) } }
+        }
+        let problem = Background.ensure(why: why, outage: &outage)
+        DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(problem) } }
+        Thread.sleep(forTimeInterval: 2)
       }
-      if answered { outage = Background.Outage() }
-      // Said before macOS is asked: with its record of the background item broken, the asking can hang, and
-      // the menu shows this meanwhile rather than nothing.
-      if outage.since == nil {
-        outage.since = Date()
-        let first = Feed.Problem(text: Copy.appFeedChecking(why: why), action: .showLog)
-        DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(first) } }
-      }
-      let problem = Background.ensure(why: why, outage: &outage)
-      DispatchQueue.main.async { MainActor.assumeIsolated { Feed.shared.lost(problem) } }
-      Thread.sleep(forTimeInterval: 2)
     }
   }
 }

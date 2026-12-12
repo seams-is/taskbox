@@ -5,11 +5,11 @@
 // Today's numbers are in each comment. A budget that fails is a regression to fix, not a number to raise
 // without saying why. CLI cold start and binary size are in .github/workflows/ci.yml (the compiled job).
 // Every test here is serial, with room for a loaded machine (test/setup.ts).
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { status, step, stored } from "../src/engine/index.ts";
+import { LOG_WAIT_MS, status, step, stored } from "../src/engine/index.ts";
 import { realHost } from "../src/shell/host.ts";
 import { appPersonKey, PersonReader, personFailing } from "../src/shell/keys.ts";
 import { CODESIGN } from "../src/shell/update/app.ts";
@@ -21,9 +21,12 @@ import { ALL_OFFERS, BOX, installed } from "./engine-kit.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { appendLog, closeLog, freshFolder } from "../src/shell/work/folder.ts";
 import { fileBinding } from "../src/shell/setup.ts";
-import { FakeClock, installed as installShell, mac } from "./shell-kit.ts";
+import { FakeClock, installed as installShell, mac, settle } from "./shell-kit.ts";
 import { rig } from "./work-fake.ts";
+import { read as readStats } from "../src/shell/procstats.ts";
 import { tmp } from "./tmpclean.ts";
+import { quietJob } from "./quiet-job.ts";
+import { type Io, main } from "../src/shell/main.ts";
 
 const TIMED = process.env.TASKBOX_BENCH === "1";
 // A timing budget, checked only with TASKBOX_BENCH=1.
@@ -80,7 +83,7 @@ test.serial("time: save() of 1,000 items takes at most 50 ms, and load() reads i
 // A turn's process spawns: the host's facts and the work executors' observe, run twice so what is cached
 // for minutes (sntp, fdesetup, the disk) is out of the second. Counted here, plus Tailscale's status where
 // the app is (a CI Mac has none). Today 2 here: Tailscale's status and the one ps for running VMs; the rest
-// (macOS version, RAM, sleep, pressure, tart list, vm_stat, plutil) is cached or read only when needed.
+// (macOS version, RAM, sleep, pressure, tart list, plutil) is cached or read only when needed.
 test.serial("count: an idle turn spawns at most 3 processes", async () => {
   let spawns = 0;
   const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
@@ -107,6 +110,27 @@ test.serial("count: an idle turn spawns at most 3 processes", async () => {
   console.log(`bench: ${per} spawns in an idle turn`);
   expect(per).toBeGreaterThan(0);
   expect(per).toBeLessThanOrEqual(3);
+}, LONG);
+
+// The recorder's part of a turn (telemetry.ts): taskbox's own memory and CPU read in process (procstats.ts), the
+// warnings and the snapshot worked out from the model. With a fake host and executor, a turn starts no process.
+test.serial("count: the recorder adds no spawns to an idle turn", async () => {
+  let spawns = 0;
+  const b = Bun as unknown as Record<"spawn" | "spawnSync", (...a: unknown[]) => unknown>;
+  const [spawn, spawnSync] = [b.spawn, b.spawnSync];
+  b.spawn = (...a) => (spawns++, spawn(...a));
+  b.spawnSync = (...a) => (spawns++, spawnSync(...a));
+  try {
+    const a = mac(BOX, { clock: new FakeClock(), stats: () => readStats() });
+    await a.agent.start({ loop: false });
+    installShell(a.agent);
+    await a.agent.turn();
+    await a.agent.turn();
+    expect((await a.agent.about()).telemetry!.process.memory).toBeGreaterThan(0);
+  } finally {
+    [b.spawn, b.spawnSync] = [spawn, spawnSync];
+  }
+  expect(spawns).toBe(0);
 }, LONG);
 
 // The person key's part of a turn (service.ts host.facts): while the key is changed and not accepted, or its
@@ -196,3 +220,49 @@ test.serial("count: a step and a save use no structuredClone of the model", () =
   }
   expect(n).toBe(0);
 }, LONG);
+
+// taskbox job logs, following a job that prints nothing for a minute: how often it asks, and what each Mac signs.
+// Today at most 9 reads a minute, each held by the agent until there is something to show (LOG_WAIT_MS); 60
+// before, one a second, each a signed exchange on both Macs when the job is on a paired Mac.
+describe("count: taskbox job logs, a quiet minute", () => {
+  for (const where of ["here", "on a paired Mac"] as const) {
+    test.serial(`${where}: about one read each LOG_WAIT_MS`, async () => {
+      const { clock, a, b, signs } = await quietJob();
+      const at = where === "here" ? b : a;
+      const dir = tmp("cli-");
+      const handle = localHandler(at.agent, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
+      let calls = 0;
+      const io: Io = {
+        call: (req) =>
+          new Promise((resolve) => {
+            calls++;
+            let got: Record<string, unknown> = {};
+            void handle(structuredClone(req), (v) => void (got = v as Record<string, unknown>), () => resolve(got), () => {});
+          }),
+        stream: async () => {},
+        out: () => {},
+        tty: false,
+        prompt: async () => "",
+        sleep: (ms) => clock.sleep(ms),
+      };
+      let ended = false;
+      void main(["job", "logs", "j", ...(where === "here" ? [] : ["the-box"])], io, () => clock.now()).then(() => (ended = true));
+      await settle();
+      // Counted from here: the first read brings the log so far.
+      calls = 0;
+      signs.a = signs.b = 0;
+      for (let s = 0; s < 60; s++) await clock.advance(1000);
+      expect(ended).toBe(false);
+      const most = Math.ceil(60_000 / LOG_WAIT_MS) + 1;
+      expect(calls).toBeLessThanOrEqual(most);
+      expect(calls).toBeGreaterThan(0);
+      // Each read of the paired Mac: this Mac signs its request and the other its reply. Nothing else here
+      // signs: the agents' own loops don't run.
+      expect(signs.a).toBeLessThanOrEqual(where === "here" ? 0 : most);
+      expect(signs.b).toBeLessThanOrEqual(where === "here" ? 0 : most);
+      b.exec.ctx!.report({ type: "item-finished", id: "j", result: "exit 0" });
+      for (let s = 0; s < 100 && !ended; s++) await clock.advance(1000), await Bun.sleep(5);
+      expect(ended).toBe(true);
+    }, LONG);
+  }
+});
