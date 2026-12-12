@@ -91,7 +91,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     };
   };
   let watched: { n: number; v: ReturnType<typeof viewOf>; text: string } | undefined;
-  return async (req, said, end, take) => {
+  return async (req, said, end, take, peer) => {
     // Every answer says which version of the agent gave it: the app and the CLI tell a person when it isn't theirs.
     // restartDue: the app here was replaced, and this agent restarts on that version once no work runs.
     const due = () => u?.restartDue();
@@ -117,9 +117,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         // Taskbox.app's own watch says so: while one is open, Taskbox is, and it checks for updates.
         const app = req.app === true;
         if (app) a.appOpen++;
+        // Its pid, from the connection, once the caller check says it is Taskbox.app: taskbox reads its memory
+        // and uptime by it (telemetry.ts), so the app needs no timer of its own.
+        const counted = app && peer?.pid && peer.app() ? a.appWatch(peer.pid) : undefined;
         const stop = a.watch(() => send());
         return () => {
           stop();
+          counted?.();
           if (app) a.appOpen--;
         };
       }
@@ -264,7 +268,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       return (on ? a.remoteOp(on, "outputs-got", { id }) : Promise.resolve(a.outputsGot(id))).then((r) => done(r.ok ? { ok: true } : r));
     }
     case "checks":
-      return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered, r.fileVault) } : r));
+      return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered, r.fileVault, {}, r.stuck) } : r));
     // This Mac's own log, or a paired Mac's: its last lines, since sinceMs ago, or after offset (a follow).
     case "log": {
       const want: LogWant = typeof req.sinceMs === "number" ? { since: a.now - req.sinceMs } : typeof req.offset === "number" ? { offset: req.offset } : { lines: 100 };
@@ -320,13 +324,14 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
 }
 
 // taskbox check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
-async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[]; fileVault?: boolean } | { ok: false; why: string; code?: Code }> {
-  if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model), ...(a.model.facts.fileVault ? { fileVault: true } : {}) };
+async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[]; fileVault?: boolean; stuck?: string[] } | { ok: false; why: string; code?: Code }> {
+  const stuck = (s: string[] | undefined) => (s?.length ? { stuck: s } : {});
+  if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model), ...(a.model.facts.fileVault ? { fileVault: true } : {}), ...stuck(a.model.facts.failing.includes("job-stuck") ? a.model.facts.stuck : undefined) };
   if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: a.model.self.name, peer: on }), code: "not-paired" };
   const why = await a.readPeer(on);
   const read = a.model.peers[on]?.read;
   if (why || !read) return { ok: false, why: say("service.didnt-answer", { mac: on, why: why ?? say("service.no-reply") }) };
-  return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}) };
+  return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}), ...stuck(read.status.stuck) };
 }
 
 // taskbox report: about, check, vm list, the log's last lines and the versions, for this Mac or a paired one,
@@ -339,9 +344,9 @@ async function report(a: Agent, on: string | undefined, by?: string): Promise<Re
     (on ? a.remoteOp(on, "about") : a.about().then((x) => ({ ok: true as const, body: { about: x } }))).then((r) => {
       if (!r.ok) return part(r);
       const x = r.body.about as About | undefined;
-      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: aboutLines(x) } : { why: say("service.about-unread", { mac }) };
+      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: [...aboutLines(x), ...(x.telemetry ? [JSON.stringify({ telemetry: x.telemetry })] : [])] } : { why: say("service.about-unread", { mac }) };
     }),
-    checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault) } : r)),
+    checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault, {}, r.stuck) } : r)),
     (on ? a.remoteOp(on, "vm-list") : a.vms().then((v) => ({ ok: true as const, body: { vms: v } }))).then((r) => part(r.ok ? { ok: true, lines: vmLines(mac, Array.isArray(r.body.vms) ? (r.body.vms as VmLine[]) : []) } : r)),
     (on ? a.peerLog(on, { lines: 300 }) : Promise.resolve({ ok: true as const, ...a.ownLog({ lines: 300 }) })).then((r) => part(r.ok ? { ok: true, lines: r.text ? r.text.split("\n") : [say("report.empty")] } : r)),
   ]);

@@ -240,6 +240,7 @@ export interface StatusAnswer {
   pausedSince?: number;
   health: HealthState;
   failing: string[];
+  stuck?: string[]; // the jobs check job-stuck names. Older Macs leave it out.
   capacity: CapacityState;
   fullKinds: WorkKind[];
   outsideVms: number;
@@ -304,7 +305,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export type Cut = "signed-out" | "no-network";
@@ -314,6 +315,7 @@ export interface Facts {
   vms: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
   ramGB: number;
   failing: CheckId[];
+  stuck?: string[]; // the running jobs check job-stuck names
   beat?: { until: number };
   restarts?: { count: number; since: number };
   // selfOnline: Tailscale is up here. linked: false while it is up with no working network under it (Wi-Fi down,
