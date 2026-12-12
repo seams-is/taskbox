@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { type Clock, within } from "./clock.ts";
 import {
-  type Account, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
+  type Account, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, LOG_WAIT_MS, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD, UPDATE_STATES, type UpdateSaid, updateSaidText } from "./about.ts";
@@ -21,7 +21,7 @@ import { host, Peers, type Reply, type Sent, unreachedWhy, type Whois } from "./
 import { needsPerson, type PersonAction, type Proof, proofProblem } from "./person.ts";
 import { type Handover, HANDOVER_FILES, handoverProblem } from "./handover.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
-import { folderIn, plainLog } from "./work/folder.ts";
+import { folderIn, onLog, plainLog } from "./work/folder.ts";
 import { archiveProblem, chunkOf, Incoming, stagingProblem, sweep } from "./upload.ts";
 import { randomBytes } from "node:crypto";
 import { type Id, say } from "../copy/copy.ts";
@@ -850,6 +850,25 @@ export class Agent {
     return { ok: true, text: streams ? c.text : plainLog(c.text), offset: c.offset, state: it.state, ...(it.reason ? { reason: it.reason } : {}), final: isFinal(it.state), ...(it.progress ? { progress: it.progress } : {}) };
   }
 
+  // logOf, but a read with nothing new and the item not ended waits, at most wait ms (no more than LOG_WAIT_MS),
+  // until its log grows or its state changes: a follow then asks again only when there is something to show.
+  async logWhen(id: string, offset: number, asker = this.model.self.name, streams = false, wait = 0): Promise<LogChunk> {
+    const first = this.logOf(id, offset, asker, streams);
+    if (!first.ok || first.text || first.final || !(wait > 0)) return first;
+    await new Promise<void>((done) => {
+      const stops = [
+        this.d.clock.after(Math.min(wait, LOG_WAIT_MS), () => end()),
+        onLog(folderIn(this.itemDir(id)).log, () => end()),
+        this.watch(() => void (this.model.items[id]?.state !== first.state && end())),
+      ];
+      const end = () => {
+        for (const s of stops) s();
+        done();
+      };
+    });
+    return this.logOf(id, offset, asker, streams);
+  }
+
   // The item's outputs archive here, or why there is none. private: the sender says once they have arrived
   // (outputsGot), and they go.
   outputsOf(id: string, asker = this.model.self.name): { ok: true; file: string; private?: true } | { ok: false; why: string } {
@@ -885,8 +904,9 @@ export class Agent {
   }
 
   // A paired Mac's item log; streams as for logOf.
-  async remoteLog(peer: string, id: string, offset: number, streams = false): Promise<LogChunk> {
-    const a = await this.send(peer, "read-log", { id, offset, ...(streams ? { streams } : {}) });
+  // wait: the other Mac holds a read with nothing new, as logWhen does; one older than that answers at once.
+  async remoteLog(peer: string, id: string, offset: number, streams = false, wait = 0): Promise<LogChunk> {
+    const a = await this.send(peer, "read-log", { id, offset, ...(streams ? { streams } : {}), ...(wait > 0 ? { wait } : {}) });
     if (!a.ok) return { ok: false, why: a.why, ...(a.unreached ? { unreached: true as const } : {}) };
     const b = a.body;
     if (typeof b.text !== "string" || typeof b.offset !== "number" || typeof b.state !== "string") return { ok: false, why: say("log.unreadable", { peer }) };

@@ -21,6 +21,13 @@ import { folderIn } from "../src/shell/work/folder.ts";
 
 setDefaultTimeout(60_000);
 
+// Log reads that don't wait, as an older agent answers them: these tests count the CLI's own sleeps, and a read
+// held on the fake clock would wait for time they move only from those sleeps (log-wait.test.ts has the waits).
+const noWait = (io: { call(r: Record<string, unknown>): Promise<Record<string, unknown>> }) => {
+  const call = io.call;
+  io.call = (r) => call(r.op === "logs" ? { ...r, wait: 0 } : r);
+};
+
 async function paired() {
   const clock = new FakeClock();
   const net = new Net();
@@ -142,6 +149,7 @@ describe("taskbox run", () => {
     const c = cliFor(a.agent, { cwd: "/" });
     const address = a.agent.shell.addresses["the-box"]!;
     const log = () => folderIn(b.exec.ctx!.dir("held")).log;
+    noWait(c.io);
     let n = 0;
     const sleep = c.io.sleep;
     c.io.sleep = async (ms) => {
@@ -170,6 +178,7 @@ describe("taskbox run", () => {
     const { a, net, clock } = await paired();
     const c = cliFor(a.agent, { cwd: "/" });
     const address = a.agent.shell.addresses["the-box"]!;
+    noWait(c.io);
     let n = 0;
     const sleep = c.io.sleep;
     c.io.sleep = async (ms) => {

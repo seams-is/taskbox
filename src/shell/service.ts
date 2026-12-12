@@ -251,8 +251,8 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       const id = String(req.id);
       const offset = Number(req.offset ?? 0);
       const streams = req.streams === true;
-      if (!on) return done(a.logOf(id, offset, a.model.self.name, streams));
-      return a.remoteLog(on, id, offset, streams).then(done);
+      const wait = Number(req.wait ?? 0);
+      return (on ? a.remoteLog(on, id, offset, streams, wait) : a.logWhen(id, offset, a.model.self.name, streams, wait)).then(done);
     }
     case "outputs": {
       const id = String(req.id);

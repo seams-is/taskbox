@@ -53,6 +53,18 @@ function shut(log: string): void {
 export const closeLog = (f: Folder) => shut(f.log);
 export const openLogs = () => [...logs.keys()];
 
+// Who waits for a log to grow (agent.ts logWhen): told after each line written, so a follow waits on the write
+// rather than asking again each second.
+const waiting = new Map<string, Set<() => void>>();
+export function onLog(log: string, f: () => void): () => void {
+  const fs = waiting.get(log) ?? waiting.set(log, new Set()).get(log)!;
+  fs.add(f);
+  return () => {
+    fs.delete(f);
+    if (!fs.size) waiting.delete(log);
+  };
+}
+
 // A line goes in made plain (plain.ts), so the job can't forge a mark or put escapes in front of whoever reads it.
 // Past LOG_MAX one note says so, and later lines reach only the live stream.
 export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeof NOTE = ""): void {
@@ -71,6 +83,7 @@ export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeo
     if (full) text = `${NOTE}taskbox: ${say("bounds.log-full", { max: sizeText(LOG_MAX) })}\n`;
     writeSync(l.fd, text);
     l.size = full ? LOG_MAX : l.size + Buffer.byteLength(text);
+    for (const w of [...(waiting.get(f.log) ?? [])]) w();
   } catch {
     // The folder went (removed by hand): the line still reached the stream.
     closeLog(f);
