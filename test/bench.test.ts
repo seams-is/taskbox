@@ -5,11 +5,11 @@
 // Today's numbers are in each comment. A budget that fails is a regression to fix, not a number to raise
 // without saying why. CLI cold start and binary size are in .github/workflows/ci.yml (the compiled job).
 // Every test here is serial, with room for a loaded machine (test/setup.ts).
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { status, step, stored } from "../src/engine/index.ts";
+import { LOG_WAIT_MS, status, step, stored } from "../src/engine/index.ts";
 import { realHost } from "../src/shell/host.ts";
 import { appPersonKey, PersonReader, personFailing } from "../src/shell/keys.ts";
 import { CODESIGN } from "../src/shell/update/app.ts";
@@ -21,9 +21,11 @@ import { ALL_OFFERS, BOX, installed } from "./engine-kit.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { appendLog, closeLog, freshFolder } from "../src/shell/work/folder.ts";
 import { fileBinding } from "../src/shell/setup.ts";
-import { FakeClock, installed as installShell, mac } from "./shell-kit.ts";
+import { FakeClock, installed as installShell, mac, settle } from "./shell-kit.ts";
 import { rig } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
+import { quietJob } from "./quiet-job.ts";
+import { type Io, main } from "../src/shell/main.ts";
 
 const TIMED = process.env.TASKBOX_BENCH === "1";
 // A timing budget, checked only with TASKBOX_BENCH=1.
@@ -178,3 +180,49 @@ test.serial("time: 10,000 log lines take at most 120 ms", () => {
   within(t, 120);
   expect(readFileSync(f.log, "utf8").split("\n")).toHaveLength(10_001);
 }, LONG);
+
+// taskbox job logs, following a job that prints nothing for a minute: how often it asks, and what each Mac signs.
+// Today at most 9 reads a minute, each held by the agent until there is something to show (LOG_WAIT_MS); 60
+// before, one a second, each a signed exchange on both Macs when the job is on a paired Mac.
+describe("count: taskbox job logs, a quiet minute", () => {
+  for (const where of ["here", "on a paired Mac"] as const) {
+    test.serial(`${where}: about one read each LOG_WAIT_MS`, async () => {
+      const { clock, a, b, signs } = await quietJob();
+      const at = where === "here" ? b : a;
+      const dir = tmp("cli-");
+      const handle = localHandler(at.agent, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
+      let calls = 0;
+      const io: Io = {
+        call: (req) =>
+          new Promise((resolve) => {
+            calls++;
+            let got: Record<string, unknown> = {};
+            void handle(structuredClone(req), (v) => void (got = v as Record<string, unknown>), () => resolve(got), () => {});
+          }),
+        stream: async () => {},
+        out: () => {},
+        tty: false,
+        prompt: async () => "",
+        sleep: (ms) => clock.sleep(ms),
+      };
+      let ended = false;
+      void main(["job", "logs", "j", ...(where === "here" ? [] : ["the-box"])], io, () => clock.now()).then(() => (ended = true));
+      await settle();
+      // Counted from here: the first read brings the log so far.
+      calls = 0;
+      signs.a = signs.b = 0;
+      for (let s = 0; s < 60; s++) await clock.advance(1000);
+      expect(ended).toBe(false);
+      const most = Math.ceil(60_000 / LOG_WAIT_MS) + 1;
+      expect(calls).toBeLessThanOrEqual(most);
+      expect(calls).toBeGreaterThan(0);
+      // Each read of the paired Mac: this Mac signs its request and the other its reply. Nothing else here
+      // signs: the agents' own loops don't run.
+      expect(signs.a).toBeLessThanOrEqual(where === "here" ? 0 : most);
+      expect(signs.b).toBeLessThanOrEqual(where === "here" ? 0 : most);
+      b.exec.ctx!.report({ type: "item-finished", id: "j", result: "exit 0" });
+      for (let s = 0; s < 100 && !ended; s++) await clock.advance(1000), await Bun.sleep(5);
+      expect(ended).toBe(true);
+    }, LONG);
+  }
+});

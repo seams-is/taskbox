@@ -6,7 +6,7 @@
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
 // in the copy table (src/copy/cli.ts), said with say().
 import { say } from "../copy/copy.ts";
-import { CONNECT_WAIT_MS, CONNECTING, type Headline, type ItemSpec, type ItemState, isFinal, type NeedState, type JobProgress, OFFER_NAMES, progressText, reasonText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+import { CONNECT_WAIT_MS, CONNECTING, LOG_WAIT_MS, type Headline, type ItemSpec, type ItemState, isFinal, type NeedState, type JobProgress, OFFER_NAMES, progressText, reasonText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
@@ -1046,7 +1046,8 @@ async function follow(io: Io, now: () => number, id: string, on?: string, o: { o
   const note = o.note ?? io.out;
   for (;;) {
     if (o.over?.()) return { state: "timeout" };
-    const r = await patiently(io, now, { op: "logs", id, offset, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) }, id, note, o.over);
+    const asked = now();
+    const r = await patiently(io, now, { op: "logs", id, offset, wait: LOG_WAIT_MS, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) }, id, note, o.over);
     if (!r.ok) {
       if (o.over?.()) return { state: "timeout" };
       note(on && r.lost !== true ? say("cli.follow.again", { why: whyOf(r), id, on }) : whyOf(r));
@@ -1063,7 +1064,10 @@ async function follow(io: Io, now: () => number, id: string, on?: string, o: { o
     }
     if (state !== said && (state === "asking" || state === "waiting")) note(state === "asking" ? say("cli.follow.asking", { id }) : say("cli.follow.waiting", { id }));
     said = state;
-    if (!text) await io.sleep(1_000);
+    // The agent held the read until there was something to show (LOG_WAIT_MS). One that answered sooner with
+    // nothing (an older one), and any read of a paired Mac, each a signed exchange, waits out the second.
+    const soon = 1_000 - (now() - asked);
+    if ((!text || on) && soon > 0) await io.sleep(soon);
   }
 }
 

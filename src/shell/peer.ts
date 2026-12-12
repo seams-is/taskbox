@@ -444,7 +444,7 @@ export class Peers {
           return reply({ tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) });
         }
         if (typeof m.body.id !== "string") return reply(no(say("peer.not-log"), "bad-request"));
-        const c = a.logOf(m.body.id, Number(m.body.offset ?? 0), m.from, m.body.streams === true);
+        const c = await a.logWhen(m.body.id, Number(m.body.offset ?? 0), m.from, m.body.streams === true, Number(m.body.wait ?? 0));
         return reply(c.ok ? { ...c } : { refused: c.why });
       }
       // Its jobs, older ones included, a page at a time: status carries only the open ones and the last day's.
