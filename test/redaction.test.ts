@@ -53,7 +53,7 @@ const PLAIN = [
   "mac-a read this Mac's log",
   "the person key changed: accept it in Taskbox",
   "https://github.com/seams-is/taskbox/releases/tag/v4.1.0",
-  "ssh://git@github.com/org/repo.git",
+  "ssh://git@example.com/org/repo.git",
   "the tunnel token was refused, so the service closed",
   "cache-hit=true size=123 took=4s",
   "Authorization failed for box: pair again",
