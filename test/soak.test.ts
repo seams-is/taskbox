@@ -1,0 +1,80 @@
+// The memory-flat soak: a Mac's agent with a fake host and clock, three paired Macs, 5,000 kept items, five
+// watchers on the real socket and a job every turn, in a child process (test/soak-rss.ts) that prints its own
+// memory. After warm-up its footprint must stay flat: the heap's slope (after a full collection) at most
+// HEAP_SLOPE a turn, and resident memory's second half at most RSS_RISE above its first. A second run
+// leaks on purpose and must fail the same check. A job's start must also come in the turn it was submitted.
+// Without TASKBOX_SOAK=1 a short soak runs; CI's soak job runs it long (.github/workflows/ci.yml), with the
+// start's time budget too. The app's side of the watch is test/feed-memory-swift.test.ts.
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+
+const LONG = process.env.TASKBOX_SOAK === "1";
+// The heap grows for about the first 35 turns (warm-up), then holds: samples after WARM count.
+const TURNS = LONG ? 1000 : 60;
+const WARM = LONG ? 200 : 40;
+const SAMPLE = LONG ? 10 : 1;
+// The heap is a sawtooth, rising 10-20 KB a turn for tens of turns before a drop, so the short soak's 20 turns
+// hold it only to a loose slope and catch a big leak (100 items kept a watch line); the long soak holds it to
+// 2 KB a turn and catches three items a watch line. Today, short: the slope 4-5 KB a turn, the leak 240-275 KB.
+// Long (1,000 turns): the heap 9 MB, its slope 110-120 B a turn, the leak's 7.3-7.7 KB; resident 55-90 MB from
+// sample to sample, its halves' medians 3 MB down to 5 MB up (the short soak's within 3.4 MB), the leak's 9-17 MB.
+const HEAP_SLOPE = LONG ? 2_000 : 50_000;
+const LEAK = LONG ? 3 : 100;
+const RSS_RISE = 10e6;
+// Today a job's start-item comes about 70 ms after its submit (median; 300-500 ms at most), in the same turn: most
+// of it the engine copying the 5,000-item model for each change and the save. Checked only with TASKBOX_SOAK=1.
+const START_MS = 100;
+
+interface Sample {
+  turn: number;
+  rss: number;
+  heap: number;
+}
+
+async function soak(leak: boolean) {
+  const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", TMPDIR: process.env.TMPDIR ?? "", SOAK_TURNS: String(TURNS), SOAK_SAMPLE: String(SAMPLE), ...(leak ? { SOAK_LEAK: String(LEAK) } : {}) };
+  const p = Bun.spawn([process.execPath, join(import.meta.dir, "soak-rss.ts")], { stdout: "pipe", stderr: "inherit", env });
+  const out = (await new Response(p.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
+  expect(await p.exited).toBe(0);
+  const last = out.pop() as { started: number; maxTurns: number; ms: number[] };
+  return { samples: out as Sample[], ...last };
+}
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[s.length >> 1]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2;
+};
+// The median of every pair's slope (Theil-Sen): one sample caught mid-burst doesn't move it.
+const slope = (s: Sample[]) => median(s.flatMap((a, i) => s.slice(i + 1).map((b) => (b.heap - a.heap) / (b.turn - a.turn))));
+
+// After warm-up: the heap's slope in bytes a turn, and how far resident memory rose from the first half to the second.
+function flat(all: Sample[]) {
+  const samples = all.filter((s) => s.turn > WARM);
+  const half = samples.length >> 1;
+  const heapSlope = slope(samples);
+  const rssRise = median(samples.slice(half).map((s) => s.rss)) - median(samples.slice(0, half).map((s) => s.rss));
+  return { heapSlope, rssRise, ok: heapSlope <= HEAP_SLOPE && rssRise <= RSS_RISE };
+}
+
+const MB = (n: number) => (n / 1e6).toFixed(1);
+
+test.serial("soak: the agent and five watchers stay flat in memory, and a leak is caught", async () => {
+  const [clean, leaky] = await Promise.all([soak(false), soak(true)]);
+  for (const [name, r] of [["clean", clean], ["leak", leaky]] as const) {
+    const f = flat(r.samples);
+    console.log(`soak (${name}, ${TURNS} turns): heap ${MB(r.samples.at(-1)!.heap)} MB, slope ${f.heapSlope.toFixed(0)} B a turn; resident ${MB(r.samples.at(-1)!.rss)} MB, rose ${MB(f.rssRise)} MB`);
+  }
+  expect(clean.samples).toHaveLength(TURNS / SAMPLE);
+  expect(leaky.samples).toHaveLength(TURNS / SAMPLE);
+  const f = flat(clean.samples);
+  expect(f.heapSlope).toBeLessThanOrEqual(HEAP_SLOPE);
+  expect(f.rssRise).toBeLessThanOrEqual(RSS_RISE);
+  // The same check on a run that keeps what it reads: it must fail, or the check catches nothing.
+  expect(flat(leaky.samples).ok).toBe(false);
+  // Every job's start-item came in the turn it was submitted.
+  expect(clean.started).toBe(TURNS);
+  expect(clean.maxTurns).toBe(0);
+  const ms = median(clean.ms);
+  console.log(`soak: a job's start ${ms.toFixed(0)} ms after its submit (median), ${Math.max(...clean.ms).toFixed(0)} ms at most`);
+  if (LONG) expect(ms).toBeLessThan(START_MS);
+}, LONG ? 900_000 : 120_000);
