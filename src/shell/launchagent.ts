@@ -2,6 +2,7 @@
 // inside the app (Contents/Library/LaunchAgents/is.seams.taskbox.agent.plist). It runs as the logged-in user,
 // in their GUI session, needs no admin, and updates with the app. Nothing here writes a plist of its own: the
 // CLI starts the agent by opening the app, and Remove unregisters it through the app.
+import type { Log } from "./diagnose.ts";
 import { existsSync } from "node:fs";
 import type { Runner } from "./run.ts";
 import { DEV } from "./dev.ts";
@@ -27,9 +28,9 @@ export async function startViaApp(p: AppRoute): Promise<{ ok: true } | { ok: fal
 
 // Asks a new instance of the app to unregister the agent and put itself in the Trash. LaunchServices starts
 // it, not this process, so it finishes after the agent it unregisters has stopped.
-export async function unregisterViaApp(p: AppRoute, log: (l: string) => void): Promise<void> {
+export async function unregisterViaApp(p: AppRoute, log: Log): Promise<void> {
   const app = p.app ?? APP;
   if (!existsSync(app)) return log(say("launch.unregister-gone", { app }));
   const r = await p.run([OPEN, "-n", "-g", "-j", app, "--args", "--remove"], { limitMs: 30_000, maxBytes: 16_000 });
-  if (r.code !== 0) log(say("launch.unregister-failed", { app, code: String(r.code), why: r.stderr.trim().slice(0, 160) }));
+  if (r.code !== 0) log(say("launch.unregister-failed", { app, code: String(r.code), why: r.stderr.trim().slice(0, 160) }), "error");
 }

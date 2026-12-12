@@ -30,7 +30,7 @@ import { bundleOf, vanished } from "./placement.ts";
 import { checkNow, dropOldUpdater, Restarter } from "./update/restart.ts";
 import { ensureTart, TART_PIN, tartPath } from "./setup/tart.ts";
 import { type About, aboutLines, type MacPart, readMac } from "./about.ts";
-import { agentLog, checkLines, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
+import { agentLog, checkLines, type Log, type LogWant, type Part, reportText, saveReport, type VmLine, vmLines } from "./diagnose.ts";
 import { type Connector, githubConnector, proveGithub, realGithubSys } from "./setup/github.ts";
 import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
@@ -216,13 +216,13 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         return end();
       case "recheck":
         h.recheckPerson?.();
-        void resumeNeeds(a, h, a.now, ["github"]).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
+        void resumeNeeds(a, h, a.now, ["github"]).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message }), "bug"));
         write({ ok: true });
         return end();
       case "setup":
         write(await setupPass(a, h, b, version, { ...(req.offers ? { offers: req.offers as Offers } : {}), ...(req.account === true ? { account: true } : {}), ...(typeof req.wholeMac === "string" ? { wholeMac: req.wholeMac } : {}), ...(req.addUser === true ? { addUser: true } : {}), ...(req.tailscale === "install" || req.tailscale === "later" ? { tailscale: req.tailscale } : {}) }, proof));
         // What the services need starts now, not at the next turn: Tart downloads while the person reads on.
-        void resumeNeeds(a, h, a.now).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
+        void resumeNeeds(a, h, a.now).catch((e) => a.d.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message }), "bug"));
         return end();
       default:
         return work(a, req, write, end, take);
@@ -270,14 +270,16 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
     }
     case "checks":
       return checks(a, on).then((r) => done(r.ok ? { ...r, lines: checkLines(r.name, r.failing, r.offered, r.fileVault, {}, r.stuck) } : r));
-    // This Mac's own log, or a paired Mac's: its last lines, since sinceMs ago, or after offset (a follow).
+    // This Mac's own log, or a paired Mac's: its last lines, since sinceMs ago, or after offset (a follow); as text,
+    // or json: a JSON line each.
     case "log": {
       const want: LogWant = typeof req.sinceMs === "number" ? { since: a.now - req.sinceMs } : typeof req.offset === "number" ? { offset: req.offset } : { lines: 100 };
+      const json = req.json === true;
       if (!on) {
-        const r = a.ownLog(want);
+        const r = a.ownLog(want, json);
         return done({ ok: true, tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) });
       }
-      return a.peerLog(on, want).then((r) => done(r.ok ? { ok: true, tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) } : r));
+      return a.peerLog(on, want, json).then((r) => done(r.ok ? { ok: true, tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) } : r));
     }
     case "restart":
       return (async () => {
@@ -295,7 +297,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
         if (!r.ok) return done(r);
         const about = r.body.about as About | undefined;
         if (!about || typeof about !== "object" || typeof about.name !== "string" || !about.install || !about.launchd) return done({ ok: false, why: say("service.about-unread", { mac: on ?? "" }) });
-        done({ ok: true, about, lines: aboutLines(about) });
+        done({ ok: true, about, lines: [...aboutLines(about), ...notShared(on, r.body)] });
       })();
     // Jobs older than status carries, here or on the paired Mac named: a page at a time, or the one id asks for.
     case "items":
@@ -335,6 +337,9 @@ async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; nam
   return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}), ...stuck(read.status.stuck) };
 }
 
+// A paired Mac's about without its health, as it doesn't share it: the one line that says so and where to turn it on.
+const notShared = (on: string | undefined, body: Record<string, unknown>): string[] => (on && body.code === "not-shared" ? [say("peer.not-shared", { mac: on })] : []);
+
 // taskbox report: about, check, vm list, the log's last lines and the versions, for this Mac or a paired one,
 // in one file here. A part that can't be read says why; the rest is still there. Nothing is sent anywhere.
 async function report(a: Agent, on: string | undefined, by?: string): Promise<Record<string, unknown>> {
@@ -345,7 +350,7 @@ async function report(a: Agent, on: string | undefined, by?: string): Promise<Re
     (on ? a.remoteOp(on, "about") : a.about().then((x) => ({ ok: true as const, body: { about: x } }))).then((r) => {
       if (!r.ok) return part(r);
       const x = r.body.about as About | undefined;
-      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: [...aboutLines(x), ...(x.telemetry ? [JSON.stringify({ telemetry: x.telemetry })] : [])] } : { why: say("service.about-unread", { mac }) };
+      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: [...aboutLines(x), ...(x.telemetry ? [JSON.stringify({ telemetry: x.telemetry })] : []), ...notShared(on, r.body)] } : { why: say("service.about-unread", { mac }) };
     }),
     checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault, {}, r.stuck) } : r)),
     (on ? a.remoteOp(on, "vm-list") : a.vms().then((v) => ({ ok: true as const, body: { vms: v } }))).then((r) => part(r.ok ? { ok: true, lines: vmLines(mac, Array.isArray(r.body.vms) ? (r.body.vms as VmLine[]) : []) } : r)),
@@ -379,7 +384,7 @@ export interface ShellParts {
   transport: Transport;
   binding: Binding;
   unregister(): Promise<void>;
-  log(line: string): void;
+  log: Log;
   peerPort?: number;
   allow?: Allow; // who may talk to this Mac: the tailnet, unless a test says otherwise
   version?: string;
@@ -420,7 +425,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   const quit = () => {
     if (quitting) return;
     quitting = true;
-    void agent.quit().catch((e) => p.log(say("log.bug", { what: say("what.quitting"), why: (e as Error).message }))).finally(() => {
+    void agent.quit().catch((e) => p.log(say("log.bug", { what: say("what.quitting"), why: (e as Error).message }), "bug")).finally(() => {
       p.log(say("service.quit", { version }));
       stop();
       p.exit?.();
@@ -431,8 +436,8 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   peers.sync();
   const unsync = p.clock.every(TURN_MS, () => {
     peers.sync();
-    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(say("log.bug", { what: say("what.setup-steps"), why: (e as Error).message })));
-    void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message })));
+    void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(say("log.bug", { what: say("what.setup-steps"), why: (e as Error).message }), "bug"));
+    void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message }), "bug"));
   });
   p.log(say("service.started", { version, mac: agent.model.self.name }));
   const stop = () => {
@@ -446,8 +451,8 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
 
 // A promise that failed with nothing waiting for it would end Bun, and with it every job running here: it is
 // logged plainly, with where to report it, and the agent keeps running.
-export function keepRunning(on: (event: "unhandledRejection", f: (reason: unknown) => void) => void, log: (line: string) => void): void {
-  on("unhandledRejection", (r) => log(say("agent.unhandled", { why: (r instanceof Error ? r.message : String(r)).slice(0, 500) })));
+export function keepRunning(on: (event: "unhandledRejection", f: (reason: unknown) => void) => void, log: Log): void {
+  on("unhandledRejection", (r) => log(say("agent.unhandled", { why: (r instanceof Error ? r.message : String(r)).slice(0, 500) }), "bug"));
 }
 
 // The LaunchAgent's process, put together from this Mac's real parts.
@@ -457,7 +462,9 @@ export async function runAgent(exe: string): Promise<never> {
   const home = homedir();
   const paths = pathsFor(home);
   const uid = process.getuid!();
-  const log = agentLog(paths.log, () => realClock.now());
+  // The log cuts out the secret values the agent holds now, once it is made.
+  const live = { secrets: (): Iterable<string> => [] };
+  const log = agentLog(paths.log, () => realClock.now(), { known: () => live.secrets() });
   keepRunning((event, f) => void process.on(event, f), log);
   // Its app gone, or not the installed one: it stops cleanly and stays stopped; the app starts it again (placement.ts).
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;
@@ -468,7 +475,7 @@ export async function runAgent(exe: string): Promise<never> {
     leaving = true;
     log(why);
     // What it runs is ended first: a job or VM left behind would belong to a bundle that is gone.
-    await shell?.agent.halt(say("service.app-gone")).catch((e) => log(say("log.bug", { what: say("what.stopping-work"), why: (e as Error).message })));
+    await shell?.agent.halt(say("service.app-gone")).catch((e) => log(say("log.bug", { what: say("what.stopping-work"), why: (e as Error).message }), "bug"));
     process.exit(0);
   };
   void watchBundle();
@@ -511,7 +518,7 @@ export async function runAgent(exe: string): Promise<never> {
   } };
   const key = await enclaveKey(realRun, paths.key, { uid, clock: realClock, log });
   if ("why" in key) {
-    log(say("agent.cant-start", { why: key.why }));
+    log(say("agent.cant-start", { why: key.why }), "bug");
     process.exit(1);
   }
   // The person key, from the app, which alone reads it from its protected keychain. Read again, at most once a
@@ -545,7 +552,7 @@ export async function runAgent(exe: string): Promise<never> {
       paths, clock: realClock, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log, githubKey: realGithubSys.key,
-      connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void (agent = a), exit: () => process.exit(0),
+      connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void ((agent = a), (live.secrets = () => a.liveSecrets())), exit: () => process.exit(0),
       // Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
       ...(process.env.XPC_SERVICE_NAME === LABEL ? { restart } : {}),
       // A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it (dev.ts).
@@ -557,13 +564,13 @@ export async function runAgent(exe: string): Promise<never> {
         }),
     });
   } catch (e) {
-    log(say("agent.cant-start-state", { why: (e as Error).message }));
+    log(say("agent.cant-start-state", { why: (e as Error).message }), "bug");
     process.exit(1);
   }
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
-  realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(say("log.bug", { what: say("what.runners"), why: (e as Error).message }))));
-  if (restarter) realClock.every(TURN_MS, () => void restarter.turn().catch((e) => log(say("log.bug", { what: say("what.app-here"), why: (e as Error).message }))));
+  realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(say("log.bug", { what: say("what.runners"), why: (e as Error).message }), "bug")));
+  if (restarter) realClock.every(TURN_MS, () => void restarter.turn().catch((e) => log(say("log.bug", { what: say("what.app-here"), why: (e as Error).message }), "bug")));
   const stop = () => {
     shell!.stop();
     process.exit(0);

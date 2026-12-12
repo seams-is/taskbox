@@ -1,13 +1,13 @@
 # Diagnosing a Mac
 
-Run these from any paired Mac, or on the Mac itself without `MAC`. Each answers with `--json`. Pairing is the consent: a paired Mac may read another, and each read or action is a line in that Mac's log (`exec`, `vm stop` and `restart` also show in its menu). Taskbox's menu has the same About, Log and Report for each Mac, under its row's ⋯.
+Run these from any paired Mac, or on the Mac itself without `MAC`. Each answers with `--json`. A paired Mac reads another's log and health (`log`, `about`'s telemetry, `report`) only while that Mac has Share health and logs on in Taskbox's Settings (`taskbox offer …,diagnostics`); it's off by default, and secrets are cut out of the log as it's written and again before it leaves. Each read or action is a line in that Mac's log (`exec`, `vm stop` and `restart` also show in its menu). Taskbox's menu has the same About, Log and Report for each Mac, under its row's ⋯.
 
 Start with these three, in this order, for any Mac:
 
 ```
 taskbox status MAC --json        its word, work, services and what needs you
 taskbox about MAC --json         which taskbox runs, since when and why, launchd, the app and CLI, Tart, disk, memory, Tailscale, and its own health
-taskbox log MAC --json           the last 100 lines of taskbox's own log (--since 1h, --follow)
+taskbox log MAC --json           the last 100 lines of taskbox's own log, a JSON line each (--since 1h, --follow)
 ```
 
 `about`'s `telemetry` is taskbox's own health since it started, in OpenTelemetry's names: its memory and CPU, the menu app's memory (Taskbox.app says it every minute), the work here, how jobs ended and how long they took, and the paired Macs answering. Taskbox warns under Needs you when it or the app uses over 1 GB, or a running job writes nothing and moves no step for an hour.

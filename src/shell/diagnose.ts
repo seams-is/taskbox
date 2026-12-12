@@ -4,17 +4,25 @@ import { say } from "../copy/copy.ts";
 import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHECK_INFO, OFFER_NAMES, type OfferRow, stuckText } from "../engine/index.ts";
+import { scrub } from "./secrets.ts";
 const RELEASES_REPO = "seams-is/taskbox";
 
 export const LOG_MAX = 64 * 1024; // the most of the log one answer carries: it crosses to a paired Mac whole
 const SCAN_MAX = 4 * 1024 ** 2; // how far back --since looks
 export const REPORTS_KEPT = 10;
 
-// taskbox's own log, written a line at a time with its time first. Its folder only this account opens (0700) and
-// the file only it reads (0600); past LOG_ROTATE_BYTES the file moves to agent.log.1, replacing the one before,
-// so the log never grows without end. A follow reading past the new file's end starts it again at 0 (readLog).
+// taskbox's own log, one JSON object a line: {"time", "level", "msg", ...attrs}, its time first so a read by
+// time needs no parse. Every secret is cut out as it is written (secrets.ts), the live values known() gives
+// included. Its folder only this account opens (0700) and the file only it reads (0600); past LOG_ROTATE_BYTES
+// the file moves to agent.log.1, replacing the one before, so the log is never past twice that. A follow reading
+// past the new file's end starts it again at 0 (readLog).
 export const LOG_ROTATE_BYTES = 8 * 1024 ** 2;
-export function agentLog(file: string, now: () => number, max = LOG_ROTATE_BYTES): (line: string) => void {
+export const LEVELS = ["info", "warn", "error", "bug"] as const;
+export type Level = (typeof LEVELS)[number];
+// What taskbox logs with: a line in words, how bad it is (a bug: one to report), and anything to filter it by.
+export type Log = (msg: string, level?: Level, attrs?: Record<string, string | number | boolean>) => void;
+export function agentLog(file: string, now: () => number, o: { max?: number; known?: () => Iterable<string> } = {}): Log {
+  const max = o.max ?? LOG_ROTATE_BYTES;
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   chmodSync(dirname(file), 0o700);
   let size = 0;
@@ -22,8 +30,11 @@ export function agentLog(file: string, now: () => number, max = LOG_ROTATE_BYTES
     chmodSync(file, 0o600);
     size = statSync(file).size;
   } catch {}
-  return (line) => {
-    const text = `${new Date(now()).toISOString()} ${line}\n`;
+  return (msg, level = "info", attrs = {}) => {
+    const known = [...(o.known?.() ?? [])];
+    const cut = (v: unknown) => (typeof v === "string" ? scrub(v, known) : v);
+    const rest = Object.fromEntries(Object.entries(attrs).filter(([k]) => !["time", "level", "msg"].includes(k)).map(([k, v]) => [k, cut(v)]));
+    const text = `${JSON.stringify({ time: new Date(now()).toISOString(), level, msg: cut(msg), ...rest })}\n`;
     const n = Buffer.byteLength(text);
     if (size > 0 && size + n > max) {
       try {
@@ -34,6 +45,39 @@ export function agentLog(file: string, now: () => number, max = LOG_ROTATE_BYTES
     appendFileSync(file, text, { mode: 0o600 });
     size += n;
   };
+}
+
+// One line of the log, either form: a JSON line, or an older version's text line ("ISO msg"); a text line
+// without a time goes with the line before.
+type Line = { time?: string; level: Level; msg: string; attrs: Record<string, unknown> };
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
+function lineOf(l: string): Line {
+  if (l.startsWith("{")) {
+    try {
+      const { time, level, msg, ...attrs } = JSON.parse(l) as Record<string, unknown>;
+      if (typeof msg === "string")
+        return { ...(typeof time === "string" && ISO.test(time) ? { time } : {}), level: LEVELS.includes(level as Level) ? (level as Level) : "info", msg, attrs };
+    } catch {}
+  }
+  const sp = l.indexOf(" ");
+  const t = sp > 0 ? l.slice(0, sp) : "";
+  return ISO.test(t) ? { time: t, level: "info", msg: l.slice(sp + 1), attrs: {} } : { level: "info", msg: l, attrs: {} };
+}
+
+// The log's lines as a person reads them, "ISO msg" as before, how bad when it isn't just news; or, json, each
+// as a JSON line, an older text line made one. Either way the same lines, in order: each is its own line.
+export function logLines(text: string, json = false): string {
+  if (!text) return text;
+  return text
+    .split("\n")
+    .map((l) => {
+      if (!l) return l;
+      const x = lineOf(l);
+      if (json) return JSON.stringify({ ...(x.time ? { time: x.time } : {}), level: x.level, msg: x.msg, ...x.attrs });
+      const tag = x.level === "info" || x.msg.startsWith(`${x.level}:`) ? "" : `${x.level}: `;
+      return `${x.time ? `${x.time} ` : ""}${tag}${x.msg}`;
+    })
+    .join("\n");
 }
 
 export type LogWant = { lines: number } | { since: number } | { offset: number };
@@ -63,11 +107,24 @@ function wholeLines(file: string, from: number, max: number): { text: string; en
   }
 }
 
-// Each log line starts with its ISO time (service.ts); a line without one goes with the line before.
-const timeOf = (line: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z /.test(line) ? Date.parse(line.slice(0, line.indexOf(" "))) : undefined);
+// Each log line starts with its ISO time, as JSON ({"time":"…") or as text before; a line without one goes with
+// the line before.
+const T = "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?Z";
+const TIMED = new RegExp(`^(?:\\{"time":"(${T})"|(${T}) )`);
+const timeOf = (line: string) => {
+  const m = TIMED.exec(line);
+  return m ? Date.parse((m[1] ?? m[2])!) : undefined;
+};
 
-// The log's last lines, its lines since a time, or what came after offset (a follow).
-export function readLog(file: string, want: LogWant): LogRead {
+// The log's last lines, its lines since a time, or what came after offset (a follow), as they are in the file:
+// logLines makes them text or JSON. Any secret in them is cut out again (one an older version wrote, or a value in
+// known), so what is read is safe to show or send.
+export function readLog(file: string, want: LogWant, known: Iterable<string> = []): LogRead {
+  const r = readRaw(file, want);
+  return { ...r, text: scrub(r.text, known) };
+}
+
+function readRaw(file: string, want: LogWant): LogRead {
   let size: number;
   try {
     size = statSync(file).size;

@@ -235,6 +235,7 @@ describe("check, log and the duplicates", () => {
     const log = join(b.dir, "Library", "Logs", "taskbox", "agent.log");
     mkdirSync(join(b.dir, "Library", "Logs", "taskbox"), { recursive: true });
     writeFileSync(log, "line one\nline two\n");
+    b.agent.model.settings.offers.diagnostics = true; // it shares its log (test/share-diagnostics.test.ts: off by default)
     expect(await c.go("log", "the-box")).toBe(0);
     expect(c.out.at(-1)).toBe("line one\nline two");
   });

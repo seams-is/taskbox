@@ -249,7 +249,7 @@ export class VmExecutor implements Executor {
   // A private item's notes (its commit, its image, what failed) go to its own log only, never the Mac's.
   private isPrivate = (run: VmRun) => !!(run.id && run.ctx.item(run.id)?.private);
   note(run: VmRun, line: string): void {
-    if (!this.isPrivate(run)) run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`);
+    if (!this.isPrivate(run)) run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`, "info", run.id ? { item: run.id } : { vm: run.vm });
     if (run.f) appendLog(run.f, `taskbox: ${line}`);
   }
 
@@ -497,7 +497,7 @@ export class VmExecutor implements Executor {
   async remove(vm: string, ctx: ExecutorCtx): Promise<void> {
     const r = await this.d.tart.delete(vm);
     if (r.ok) ctx.log(`${vm}: deleted`);
-    else if (!/does not exist|not found/i.test(r.stderr)) ctx.log(say("vm.tart-delete", { vm, why: r.stderr.trim().slice(0, 200) }));
+    else if (!/does not exist|not found/i.test(r.stderr)) ctx.log(say("vm.tart-delete", { vm, why: r.stderr.trim().slice(0, 200) }), "error");
   }
 
   // --- Warm runner VMs for GitHub ---
@@ -506,7 +506,7 @@ export class VmExecutor implements Executor {
     const run: VmRun = { vm, ctx, kind, booted: false, ended: false, cleaning: false, stops: [] };
     this.runs.set(vm, run);
     run.starting = this.beginWarm(run).catch((e) => {
-      ctx.log(say("vm.warm-didnt-start", { vm, why: (e as Error).message }));
+      ctx.log(say("vm.warm-didnt-start", { vm, why: (e as Error).message }), "warn");
       return this.endWarm(run);
     });
     return run.starting;
@@ -532,7 +532,7 @@ export class VmExecutor implements Executor {
       const home = GUEST[run.kind].home;
       const put = await this.d.tart.execRun(run.vm, ["/bin/sh", "-c", 'mkdir -p "$1" && tar -xzf - -C "$1"', "sh", `${home}/runner`], 10 * 60_000, { stdin: { file: hub.tarball(run.kind) } });
       if (!put.ok) {
-        run.ctx.log(say("vm.runner-not-in", { vm: run.vm, why: put.stderr.trim().slice(0, 200) }));
+        run.ctx.log(say("vm.runner-not-in", { vm: run.vm, why: put.stderr.trim().slice(0, 200) }), "error");
         return this.endWarm(run);
       }
       const jit = await hub.jit(run.vm, run.kind, this.d.noSecrets());
@@ -679,7 +679,7 @@ export class VmExecutor implements Executor {
     if (!OWN_VM.test(vm)) return ctx.log(say("vm.not-ours", { vm }));
     ctx.log(`${vm}: stopping: ${why}`);
     const r = await this.d.tart.stop(vm);
-    if (!r.ok) ctx.log(say("vm.tart-stop", { vm, why: r.stderr.trim().slice(0, 200) }));
+    if (!r.ok) ctx.log(say("vm.tart-stop", { vm, why: r.stderr.trim().slice(0, 200) }), "error");
     await this.remove(vm, ctx);
   }
 
@@ -729,7 +729,7 @@ export class VmExecutor implements Executor {
     for (const [vm, id] of Object.entries(this.runners())) {
       if (this.runs.has(vm)) continue;
       if (await this.hub.deleteRunner(id).catch(() => false)) this.dropRunner(vm);
-      else ctx.log(say("vm.runner-not-deleted", { vm, id: String(id) }));
+      else ctx.log(say("vm.runner-not-deleted", { vm, id: String(id) }), "warn");
     }
   }
 }

@@ -1,6 +1,7 @@
 // GitHub jobs: the box's GitHub App (setup/github.ts) registers each warm VM as a one-job, just-in-time
 // self-hosted runner on its org, and deletes it once the VM ends. The VM executor asks through RunnerHub;
 // keepWarm asks the engine for one warm VM of each kind while GitHub jobs are offered.
+import type { Log } from "./diagnose.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +57,7 @@ export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: R
 export interface HubDeps {
   sys: GithubSys;
   support: string; // ~/Library/Application Support/taskbox: the App's record and key, and the tools
-  log(line: string): void;
+  log: Log;
 }
 
 // The App's calls for runners. A refused key or a missing installation raises the github check (Needs you:
@@ -94,7 +95,7 @@ export class GithubHub implements RunnerHub {
   async probe(): Promise<void> {
     if (!this.broken || this.d.sys.now() - this.probedAt < PROBE_EVERY_MS) return;
     this.probedAt = this.d.sys.now();
-    await this.installationToken().catch((e) => this.d.log(`GitHub: ${(e as Error).message}`));
+    await this.installationToken().catch((e) => this.d.log(`GitHub: ${(e as Error).message}`, "warn"));
   }
 
   // GitHub's installation read well just now (proveGithub): a raised check is proved again at once, not in 5 min.
@@ -105,7 +106,7 @@ export class GithubHub implements RunnerHub {
   }
 
   private fail(why: string): Error {
-    if (this.broken !== why) this.d.log(say("github.needs-you", { why }));
+    if (this.broken !== why) this.d.log(say("github.needs-you", { why }), "warn");
     this.broken = why;
     this.probedAt = this.d.sys.now();
     this.token = undefined;
