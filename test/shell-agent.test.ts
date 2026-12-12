@@ -53,9 +53,9 @@ describe("the agent", () => {
     const a = mac("box", { clock, exec });
     await a.agent.start();
     installed(a.agent);
-    a.agent.local(job("gone", 30));
-    a.agent.local(job("kept", 30));
-    a.agent.local(job("queued", 30)); // no room: 64 GB, 4 spare
+    a.agent.local(job("gone", 20));
+    a.agent.local(job("kept", 20));
+    a.agent.local(job("queued", 20)); // no room: a 48 GB VM budget on 64 GB
     await settle();
     expect(a.agent.model.items.queued!.state).toBe("waiting");
     // The process dies without a clean stop; "gone"'s VM died with it, "kept"'s still runs.
@@ -78,7 +78,7 @@ describe("the agent", () => {
     let looks = 0;
     exec.handle = async (e, ctx) => {
       exec.ctx = ctx;
-      if (e.do === "start-item") looks++, ctx.report({ type: "item-no-room", id: e.id, why: "memory full: 2.0 GB free, 12.0 GB needed" });
+      if (e.do === "start-item") looks++, ctx.report({ type: "item-no-room", id: e.id, why: "VM budget full: 40 of 48 GB used by running VMs" });
     };
     const a = mac("box", { clock, exec });
     await a.agent.start();

@@ -2,7 +2,7 @@
 // so there is nothing to go stale. Their declared transitions cover every change between their states.
 import { say } from "../copy/copy.ts";
 import { ISSUES } from "./report.ts";
-import { BEAT_GRACE_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS } from "./time.ts";
+import { BEAT_GRACE_MS, MACOS_VM_LIMIT, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS, vmBudgetGB } from "./time.ts";
 import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, Settings, WorkKind } from "./types.ts";
 import { CONNECTING, isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
 
@@ -104,7 +104,7 @@ export function room(m: Model, need: { kind: WorkKind; memoryGB: number; wholeMa
   if (l.wholeMac) return say("room.whole-mac");
   if (need.wholeMac && (l.perKind.macos || l.perKind.linux || l.perKind.host)) return say("room.alone");
   if (need.kind === "macos" && l.macosVms >= MACOS_VM_LIMIT) return say("room.full", { kind: KIND_WORD.macos });
-  if (l.memoryGB + need.memoryGB + MEMORY_SPARE_GB > m.facts.ramGB) return say("room.memory-full");
+  if (l.memoryGB + need.memoryGB > vmBudgetGB(m.facts.ramGB)) return say("room.memory-full");
   if (l.perKind[need.kind] >= m.settings.caps[need.kind]) return say("room.full", { kind: KIND_WORD[need.kind] });
   return undefined;
 }
