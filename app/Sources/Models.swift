@@ -149,8 +149,8 @@ struct Asking: Decodable {
   let id: String
   let event: Event
   let wholeMac: Account? // asked with set-offers: the whole-Mac account, on the same yes
-  // set-offers names the settings; set-whole-mac the account whole-Mac work would run in.
-  struct Event: Decodable { let type: String; let offers: [String: Bool]?; let caps: [String: Int]?; let account: Account? }
+  // set-offers names the settings; set-whole-mac the account whole-Mac work would run in; set-export the collector.
+  struct Event: Decodable { let type: String; let offers: [String: Bool]?; let caps: [String: Int]?; let account: Account?; let endpoint: String? }
   struct Account: Decodable { let name: String }
 }
 

@@ -21,7 +21,7 @@ const logLines = (path: string, lines: number, width: number) => {
 describe("taskbox log MAC", () => {
   for (const [what, lines, width] of [["1 KB", 10, 100], ["9 KB", 100, 92], ["64 KB, the most it sends", 100, 650]] as const)
     e2e(`a ${what} tail arrives whole, here and from a paired Mac; the box logs who read it`, async (fm) => {
-      const { here, box } = await twoMacs(fm);
+      const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
       logLines(box.agent.d.paths.log, lines, width);
       expect(await cli(fm, here, ["log", "box"])).toBe(0);
       const got = here.out.join("\n").split("\n");
@@ -235,7 +235,7 @@ describe("secrets never leave in log or about", () => {
   });
 
   e2e("a log holding them reads without them, here and from a paired Mac; about holds no key", async (fm) => {
-    const { here, box } = await twoMacs(fm);
+    const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     mkdirSync(dirname(box.agent.d.paths.log), { recursive: true });
     appendFileSync(box.agent.d.paths.log, `github: ${GH}\njwt ${JWT}\nTUNNEL_TOKEN=${TUNNEL}\n${PEM}\nlast line\n`);
     for (const [m, argv] of [[here, ["log", "box"]], [box, ["log"]], [here, ["about", "box", "--json"]], [box, ["about", "--json"]]] as const) {
@@ -261,7 +261,7 @@ describe("what about reads", () => {
     const ran: string[][] = [];
     const run = async (argv: string[]) => (ran.push(argv), { code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
     const m = await readMac({ run, uid: 501, label: "is.seams.taskbox.agent", identity: "release", app: "/nonexistent/Taskbox.app", cli: "/nonexistent/taskbox", pkgId: "is.seams.taskbox", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "not-up", address: () => undefined });
-    expect(ran.map((a) => a[0])).toEqual(["/bin/launchctl", "/usr/bin/plutil", "/usr/sbin/pkgutil", "/usr/bin/sw_vers", "/usr/bin/osascript", "/usr/sbin/sysctl", "/usr/bin/vm_stat", "/usr/sbin/sysctl"]);
+    expect(ran.map((a) => a[0])).toEqual(["/bin/launchctl", "/usr/bin/plutil", "/usr/sbin/pkgutil", "/usr/bin/sw_vers", "/usr/bin/osascript", "/usr/sbin/sysctl", "/usr/sbin/sysctl"]);
     expect(ran.find((a) => a[0] === "/bin/launchctl")).toEqual(["/bin/launchctl", "print", "gui/501/is.seams.taskbox.agent"]);
     expect(m).toMatchObject({ identity: "release", launchd: { state: "not loaded" }, tart: { present: false }, softnet: false, disk: {}, tailscale: { state: "not-up" } });
   });

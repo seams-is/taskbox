@@ -6,6 +6,8 @@
 // set-whole-mac needs it too: it names the account whole-Mac work runs in, a safety setting like any other (its id
 // is the account's name). set-offers takes one too, and the engine needs it only for a change that lowers a safety
 // setting (B.offers): its id is the settings asked for (offersId), so a yes to one change is never a yes to another.
+// set-export takes one the same way: turning export on, or to another collector, sends data off the Mac (B.export);
+// its id is the endpoint, so a yes to one collector is never a yes to another.
 // Setup's first yes covers both at once (BOTH): what the Mac offers and the whole-Mac account, named together in
 // its id, so the person is asked once; each gate checks its own part.
 import type { Command, Offers, WorkKind } from "../engine/index.ts";
@@ -14,9 +16,9 @@ import { signsInProcess } from "./sshsig.ts";
 import { say } from "../copy/copy.ts";
 
 export const PERSON_NS = "taskbox-person";
-export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers"] as const;
+export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers", "set-export"] as const;
 export type PersonAction = (typeof PERSON_ACTIONS)[number];
-// The actions that always need the proof; set-offers needs it only to lower a setting, which the engine judges.
+// The actions that always need the proof; set-offers and set-export need it only to lower a setting, which the engine judges.
 const ALWAYS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac"] as const;
 
 // One yes to setup's two choices: its id is offersId, then "|", then the account's name (which holds no "|").
@@ -26,7 +28,7 @@ export const bothId = (o: Offers, account: string, caps?: Record<WorkKind, numbe
 
 // The settings a set-offers proof says yes to: what is on, and the caps when it sets them. The app makes the same
 // (Person.offersId in app/Sources/Actions.swift).
-export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private"] as const;
+export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private", "diagnostics"] as const;
 export const offersId = (o: Offers, caps?: Record<WorkKind, number>): string =>
   `${OFFER_KEYS.filter((k) => o[k]).join("+") || "none"}${caps ? `;${caps.macos},${caps.linux},${caps.host}` : ""}`;
 
@@ -63,12 +65,14 @@ export function proofId(c: Command, box: string): string | undefined {
       return c.account?.name ?? "none";
     case "set-offers":
       return offersId(c.offers, c.caps);
+    case "set-export":
+      return c.endpoint ?? "off";
     default:
       return undefined;
   }
 }
 
-const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-whole-mac": "person.verb-set-whole-mac", "set-offers": "person.verb-set-offers" } as const satisfies Record<PersonAction, string>;
+const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-whole-mac": "person.verb-set-whole-mac", "set-offers": "person.verb-set-offers", "set-export": "person.verb-set-export" } as const satisfies Record<PersonAction, string>;
 
 // Why proof doesn't show a person at mac said yes to command c on box, or undefined when it does.
 export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: string; key: string | undefined; now: number }): string | undefined {

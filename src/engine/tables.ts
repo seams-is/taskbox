@@ -3,7 +3,7 @@
 // a guard that may refuse with a reason, and a run that writes the row's data and returns its effects.
 // Rows that keep the state (".x" ids) change data only, such as a lease renewed or a peer's latest read.
 import { say } from "../copy/copy.ts";
-import { blockedBy, failingNow, reasonText, load, lowered, loweredText, needText, OFFER_NAMES, room, unmet } from "./computed.ts";
+import { blockedBy, exportProblem, failingNow, reasonText, load, lowered, loweredText, needText, OFFER_NAMES, room, unmet } from "./computed.ts";
 import type { Code } from "./engine.ts";
 import { cutOff } from "./observed.ts";
 import {
@@ -1206,6 +1206,26 @@ const boxRows: Row[] = [
         for (const it of Object.values(c.m.items))
           if (it.secrets && (it.state === "asking" || it.state === "waiting")) c.go(it.state === "asking" ? "W5" : "W7", it.id, { to: "cancelled", reason: say("box.no-secrets-now") });
       }
+    },
+  },
+  // OTLP export (telemetry.md §7): where this Mac sends its health and log, set here only. Turning it on or
+  // pointing it elsewhere sends data off the Mac, so it takes the person here; turning it off, no one.
+  {
+    id: "B.export", dim: "box", on: ["set-export"], from: ["box"], to: "box",
+    guard: (c) => {
+      if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return say("install.not-set-up");
+      const away = here(say("box.export-here"))(c);
+      if (away) return away;
+      const e = E<"set-export">(c);
+      if (e.endpoint === undefined) return undefined;
+      const bad = typeof e.endpoint === "string" ? exportProblem(e.endpoint) : say("export.bad-url", { url: String(e.endpoint).slice(0, 200) });
+      if (bad) return bad;
+      return e.endpoint !== c.m.settings.export?.endpoint && !e.by.person ? { why: say("export.needs-person", { url: e.endpoint, mac: c.m.self.name }), code: "needs-person" } : undefined;
+    },
+    run: (c) => {
+      const endpoint = E<"set-export">(c).endpoint;
+      if (endpoint === undefined) delete c.m.settings.export;
+      else c.m.settings.export = { endpoint };
     },
   },
   // The separate account whole-Mac work is for: chosen by the person here from this Mac's own accounts (the shell

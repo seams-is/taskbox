@@ -5,7 +5,7 @@ import { say } from "../copy/copy.ts";
 import { load } from "./computed.ts";
 import { reach } from "./observed.ts";
 import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
-import { CONNECT_MS, KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, SERVICE_MAX_MS } from "./time.ts";
+import { CONNECT_MS, KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, SERVICE_MAX_MS, vmBudgetGB } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
 import { ACTIVE, ADMISSION, CONNECTING, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
@@ -102,7 +102,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
       if (l.perKind.macos > MACOS_VM_LIMIT) return say("invariant.macos-vms", { n: l.perKind.macos });
       for (const k of ["macos", "linux", "host"] as const) if (l.perKind[k] > m.settings.caps[k]) return say("invariant.over-cap", { kind: k });
       // A start must have fitted with everything else that runs, outside VMs included.
-      if (tookRoom(c.prev, m) && (l.macosVms > MACOS_VM_LIMIT || l.memoryGB + MEMORY_SPARE_GB > m.facts.ramGB)) return say("invariant.over-room");
+      if (tookRoom(c.prev, m) && (l.macosVms > MACOS_VM_LIMIT || l.memoryGB > vmBudgetGB(m.facts.ramGB))) return say("invariant.over-room");
       return undefined;
     },
   },

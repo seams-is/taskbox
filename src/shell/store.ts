@@ -5,7 +5,7 @@
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NAME } from "./dev.ts";
-import { checkLoaded, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
+import { checkLoaded, create, INSTALL, migrate, type Model, type stored, storedView } from "../engine/index.ts";
 import { say } from "../copy/copy.ts";
 
 export interface Paths {
@@ -38,6 +38,7 @@ export interface ShellRecord {
   running: boolean; // set while the agent runs; still set at the next start means it crashed
   boot: string; // the boot it ran in (kern.boottime), so a reboot isn't counted as a crash
   handover?: string; // the person key paired Macs were marked to be handed over to, or "lost" (handover.ts)
+  instance?: string; // OTel's service.instance.id for this Mac's taskbox (otlp.ts): a random UUID, made once
 }
 
 export interface Saved {
@@ -76,7 +77,7 @@ export function dropDamaged(dir: string, now: number): string[] {
 }
 
 export function save(path: string, model: Model, shell: ShellRecord): void {
-  const text = `${JSON.stringify({ v: 1, model: stored(model), shell } satisfies Saved)}\n`;
+  const text = `${JSON.stringify({ v: 1, model: storedView(model), shell } satisfies Saved)}\n`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.tmp-${process.pid}`;
   const fd = openSync(tmp, "w", 0o600);
