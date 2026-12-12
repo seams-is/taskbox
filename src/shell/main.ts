@@ -586,7 +586,7 @@ export const COMMANDS: Command[] = [
       look: true,
       ask: (on) => ({ op: "checks", ...(on ? { on } : {}) }),
       json: (r) => r,
-      show: (r) => { for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [], r.fileVault === true, whereOf(c.io))) c.io.out(l); },
+      show: (r) => { for (const l of checkLines(String(r.name), (r.failing as string[] | undefined) ?? [], (r.offered as OfferRow[] | undefined) ?? [], r.fileVault === true, whereOf(c.io), Array.isArray(r.stuck) ? (r.stuck as string[]) : undefined)) c.io.out(l); },
     }),
   },
   {

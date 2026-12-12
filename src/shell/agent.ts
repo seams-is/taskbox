@@ -24,6 +24,8 @@ import { hashFile, SOURCE_FILE } from "./work/order.ts";
 import { folderIn, plainLog } from "./work/folder.ts";
 import { archiveProblem, chunkOf, Incoming, stagingProblem, sweep } from "./upload.ts";
 import { randomBytes } from "node:crypto";
+import { type ProcStats, read as readStats } from "./procstats.ts";
+import { Recorder, stuckJobs } from "./telemetry.ts";
 import { type Id, say } from "../copy/copy.ts";
 
 export const TURN_MS = 5_000; // facts and a tick: the clock moves leases, timeouts and starts
@@ -108,6 +110,8 @@ export interface AgentDeps {
   restartDue?(): string | undefined;
   // Connect GitHub: the person's browser makes the App (setup/github.ts githubConnector), reporting what comes back.
   connect?(e: { org: string; attempt: number }, report: (f: Fact) => void): Promise<void>;
+  // This process's memory, CPU and uptime (procstats.ts): a test's own figures, or read in process.
+  stats?(): ProcStats;
 }
 
 // A VM of taskbox's, and what it is for, as taskbox vm list shows it.
@@ -164,7 +168,12 @@ export class Agent {
   // Each observer's last failure, by name: logged once each time it changes, not every turn.
   private failedWhy = new Map<string, string>();
 
-  constructor(readonly d: AgentDeps) {}
+  // taskbox's own health since this process started (telemetry.ts): taskbox about and the report show it.
+  readonly telemetry: Recorder;
+
+  constructor(readonly d: AgentDeps) {
+    this.telemetry = new Recorder(d.clock.now(), d.stats ?? (() => readStats()));
+  }
 
   get now(): number {
     return this.d.clock.now();
@@ -291,7 +300,11 @@ export class Agent {
     }
     const before = this.model;
     this.model = r.model;
-    for (const it of Object.values(r.model.items)) if (it.state !== before.items[it.id]?.state && (it.state === "running" || isFinal(it.state))) this.dropSecrets(it.id);
+    for (const it of Object.values(r.model.items)) {
+      if (it.state === before.items[it.id]?.state || !(it.state === "running" || isFinal(it.state))) continue;
+      this.dropSecrets(it.id);
+      if (isFinal(it.state)) this.telemetry.end(it, this.now);
+    }
     for (const f of r.effects) queueMicrotask(() => void this.run(f));
     this.tellWatchers();
     return r;
@@ -394,6 +407,19 @@ export class Agent {
     this.updateSaid = { at: this.now, state, ...(version ? { version } : {}), ...(why ? { why } : {}), ...(state === "found" && req.waits === true ? { waits: true } : {}) };
     this.d.log(say("update.log", { said: updateSaidText(this.updateSaid, new Date(this.now).toISOString().slice(11, 16)) }));
     this.tellWatchers();
+    return { ok: true };
+  }
+
+  // Taskbox tells its own memory (phys_footprint), uptime and pid every 60 s while open (AppFigures.swift): kept,
+  // in memory only, for taskbox about and check taskbox-memory; shown while under 3 min old.
+  saidApp(req: Record<string, unknown>): { ok: true } | { ok: false; why: string } {
+    const num = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined);
+    const footprint = num(req.footprint, 2 ** 50);
+    const uptime = num(req.uptime, 10 * 365 * 86_400);
+    const pid = num(req.pid, 2 ** 31 - 1);
+    if (footprint === undefined || uptime === undefined || pid === undefined || !Number.isInteger(pid) || pid < 1)
+      return { ok: false, why: say("telemetry.app-unread", { said: JSON.stringify({ footprint: req.footprint, uptime: req.uptime, pid: req.pid }).slice(0, 200) }) };
+    this.telemetry.app = { at: this.now, pid, uptime, footprint: Math.round(footprint) };
     return { ok: true };
   }
 
@@ -508,6 +534,7 @@ export class Agent {
       started: this.started,
       install: { state: i.state, version: i.version },
       updates: { open: this.appOpen > 0, ...(this.updateSaid ? { said: this.updateSaid } : {}) },
+      telemetry: this.telemetry.snapshot(this.model, this.now),
       ...mac,
     };
     return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;
@@ -670,11 +697,17 @@ export class Agent {
     if (addresses) this.peers.saw(addresses, names);
     // The tailnet is read by address; the engine wants each paired Mac's name.
     if (facts.tailnet && addresses) facts.tailnet = { ...facts.tailnet, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
+    // taskbox's own warnings (telemetry.ts): its memory or the app's past 1 GB, and a running job gone quiet.
+    // Without the host's facts this turn, the checks it raised stand.
+    const failing = facts.failing ? [...facts.failing] : this.model.facts.failing.filter((c) => c !== "taskbox-memory" && c !== "job-stuck");
+    if (this.telemetry.memoryHigh(this.now)) failing.push("taskbox-memory");
+    const stuck = stuckJobs(this.model, this.now, (id) => statSync(folderIn(this.itemDir(id)).log, { throwIfNoEntry: false })?.mtimeMs);
+    if (stuck.length) failing.push("job-stuck");
     const r = this.shell.starts;
     this.apply({
       type: "facts",
       // A restart due holds new starts, so it waits only for what runs: queued work stays queued through it.
-      facts: { ...facts, ...(sawVms ? { vms } : {}), beat: { until: this.now + BEAT_MS }, ...(r.length ? { restarts: { count: r.length, since: r[0]! } } : {}), restarting: !!this.restartFor || !!this.d.restartDue?.() },
+      facts: { ...facts, failing, stuck, ...(sawVms ? { vms } : {}), beat: { until: this.now + BEAT_MS }, ...(r.length ? { restarts: { count: r.length, since: r[0]! } } : {}), restarting: !!this.restartFor || !!this.d.restartDue?.() },
     });
   }
 
