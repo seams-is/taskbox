@@ -103,7 +103,7 @@ describe("a paired Mac sends only commands", () => {
   test("a command done only at the box itself is refused from a paired Mac, and says where to do it", async () => {
     const { b, c } = await three();
     const here = (Object.keys(SENDERS) as Command["type"][]).filter((t) => SENDERS[t] === "here");
-    expect(here.sort()).toEqual(["approve", "cancel-pairing", "cancel-setup", "confirm-code", "connect-github", "deny", "forget", "pair", "quit", "remove", "set-offers", "set-up-again", "set-whole-mac"]);
+    expect(here.sort()).toEqual(["approve", "cancel-pairing", "cancel-setup", "confirm-code", "connect-github", "deny", "forget", "pair", "quit", "remove", "set-export", "set-offers", "set-up-again", "set-whole-mac"]);
     for (const type of here) {
       const before = state(b);
       const r = await c.agent.remote("the-box", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);

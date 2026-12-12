@@ -137,8 +137,8 @@ enum Person {
   }
 }
 
-// A change asked for at this Mac's command line that only its person may make (taskbox offer, or the whole-Mac
-// account in taskbox setup): macOS's own sheet asks for Touch ID or the password at once, naming every setting it would set, and the answer goes back to the
+// A change asked for at this Mac's command line that only its person may make (taskbox offer, the whole-Mac
+// account in taskbox setup, or taskbox export's collector): macOS's own sheet asks for Touch ID or the password at once, naming every setting it would set, and the answer goes back to the
 // background process, which makes the change with the yes, or tells the command line why not. Once per ask.
 @MainActor
 enum PersonAsks {
@@ -155,6 +155,9 @@ enum PersonAsks {
       yes = ("set-offers", Person.offersId(offers, caps: a.event.caps), Copy.appPersonAsked(reason: Person.offersReason(me: s.name, offers: offers, caps: a.event.caps)))
     } else if a.event.type == "set-whole-mac", let name = a.event.account?.name {
       yes = ("set-whole-mac", name, Copy.appPersonAskedSetup(reason: Copy.appPersonWholeMac(mac: s.name, name: name)))
+    } else if a.event.type == "set-export", let url = a.event.endpoint {
+      // taskbox export: the yes names the collector (proofId in src/shell/person.ts), as the sheet does.
+      yes = ("set-export", url, Copy.appPersonExport(mac: s.name, url: url))
     } else {
       return
     }

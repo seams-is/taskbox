@@ -82,8 +82,8 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
       for (let i = 0; req.op === "ask-person" && !a.asking && i < 50; i++) await new Promise((r) => setImmediate(r));
       const k = req.op === "ask-person" && o.app !== false ? a.asking : undefined;
       if (k) {
-        const e = k.event as { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string } };
-        const yes = e.type === "set-whole-mac" ? personYes(a, "set-whole-mac", e.account!.name) : k.wholeMac ? personYes(a, BOTH, bothId(e.offers, k.wholeMac.name, e.caps)) : offersYes(a, e.offers, e.caps);
+        const e = k.event as { type: string; offers: Offers; caps?: Record<WorkKind, number>; account?: { name: string }; endpoint?: string };
+        const yes = e.type === "set-export" ? personYes(a, "set-export", e.endpoint!) : e.type === "set-whole-mac" ? personYes(a, "set-whole-mac", e.account!.name) : k.wholeMac ? personYes(a, BOTH, bothId(e.offers, k.wholeMac.name, e.caps)) : offersYes(a, e.offers, e.caps);
         asks.push(k.wholeMac ? `${e.type}+${k.wholeMac.name}` : e.type);
         await run({ op: "answer-ask", id: k.id, proof: yes }, () => false);
       }
@@ -446,6 +446,27 @@ describe("commands", () => {
     await c.go("offer");
     expect(c.out.at(-3)).toBe("box offers vm,private");
     expect(peerOffers(status(a.agent.model, a.agent.now))).toBe("Offers: VM jobs; Private");
+  });
+
+  test("export: on asks the person in Taskbox and names the collector; off asks no one; a bad URL says what to give", async () => {
+    const a = mac("box", { clock: new FakeClock() });
+    await a.agent.start({ loop: false });
+    installed(a.agent);
+    const c = cli(a.agent);
+    expect(await c.go("export")).toBe(0);
+    expect(c.out.slice(-2)).toEqual(["This Mac sends its health and log nowhere.", "To change it: taskbox export URL, the collector's base http or https URL, or taskbox export off"]);
+    expect(await c.go("export", "http://127.0.0.1:4318")).toBe(0);
+    expect(c.asks).toEqual(["set-export"]);
+    expect(c.out.at(-1)).toBe("This Mac sends its health and log to http://127.0.0.1:4318 every minute; taskbox about shows how it goes.");
+    expect(a.agent.model.settings.export).toEqual({ endpoint: "http://127.0.0.1:4318" });
+    // A yes to one collector is no yes to another: the proof names it.
+    const other = await c.io.call({ op: "command", event: { type: "set-export", endpoint: "http://127.0.0.1:9999" }, proof: personYes(a.agent, "set-export", "http://127.0.0.1:4318") });
+    expect(other).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(await c.go("export", "https://u:p@example.net")).toBe(1);
+    expect(c.out.at(-1)).toMatch(/no name or password/);
+    expect(await c.go("export", "off")).toBe(0);
+    expect(c.asks).toEqual(["set-export"]); // no second ask
+    expect(a.agent.model.settings.export).toBeUndefined();
   });
 
   test("a refused change of offers says why, the same in the CLI as to the app", async () => {

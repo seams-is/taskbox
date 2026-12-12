@@ -6,7 +6,7 @@
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
 // in the copy table (src/copy/cli.ts), said with say().
 import { say } from "../copy/copy.ts";
-import { CONNECT_WAIT_MS, CONNECTING, type Headline, type ItemSpec, type ItemState, isFinal, type NeedState, type JobProgress, OFFER_NAMES, progressText, reasonText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
+import { CONNECT_WAIT_MS, CONNECTING, type Headline, type ItemSpec, type ItemState, isFinal, type NeedState, type JobProgress, OFFER_NAMES, progressText, reasonText, OFFER_WORDS, type OfferRow, type Offers, SERVICE_DEFAULT_MS, type ServiceExit, type ServiceSpec, type SetupStep, spaced, type StatusAnswer, exportProblem, unpairEnds, type View, VM_MEMORY_MIN_GB, type WorkKind } from "../engine/index.ts";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_IMAGES, imageProblem, OUT_DIR, serveFolderProblem } from "./work/order.ts";
@@ -17,7 +17,7 @@ import { BOTH } from "./person.ts";
 import { LOG_PATH } from "./report.ts";
 import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
-import { type UpdateSaid, updateSaidText } from "./about.ts";
+import { type About, exportText, type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines, type Where } from "./diagnose.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
@@ -538,6 +538,26 @@ async function offer(c: Ctx): Promise<number> {
   return c.answer(r, said.join("\n"));
 }
 
+// OTLP export (telemetry.md §7): where this Mac sends its health and log, or off. Data leaves the Mac, so turning
+// it on or to another collector asks the person in Taskbox; turning it off asks no one.
+async function exportTo(c: Ctx): Promise<number> {
+  const url = c.rest[0];
+  if (!url) {
+    const r = await c.io.call({ op: "about" });
+    if (!r.ok) return c.fail(whyOf(r));
+    const x = (r.about as About | undefined)?.telemetry?.export;
+    c.io.out(x ? exportText(x) : say("cli.export.off"));
+    c.io.out(say("cli.export.how"));
+    return 0;
+  }
+  const endpoint = url === "off" ? undefined : url;
+  const bad = endpoint && exportProblem(endpoint);
+  if (bad) return c.fail(bad);
+  const event = { type: "set-export", ...(endpoint ? { endpoint } : {}) };
+  const r = await withPerson(c, await c.send(event), event, say("cli.this-mac"));
+  return c.answer(r, endpoint ? say("cli.export.set", { url: endpoint }) : say("cli.export.stopped"));
+}
+
 async function pauseOrResume(c: Ctx): Promise<number> {
   const { v, on } = await c.macOf(c.rest);
   if (c.cmd.name === "pause") return c.answer(await c.send({ type: c.flags.now ? "pause-now" : "pause" }, on), say("cli.paused", { mac: on ?? String(v.name) }));
@@ -654,6 +674,7 @@ export const COMMANDS: Command[] = [
     run: setup,
   },
   { name: "offer", args: "[LIST]", max: 2, flags: [{ name: "host-jobs", arg: "N" }], group: 1, help: () => say("cli.help.offer", { ask: ASK_HELP }), run: offer },
+  { name: "export", args: "[URL|off]", max: 1, group: 1, help: () => say("cli.help.export"), run: exportTo },
   { name: "pause", args: "[MAC]", max: 1, flags: [{ name: "now" }], group: 1, help: () => say("cli.help.pause"), run: pauseOrResume },
   { name: "resume", args: "[MAC]", max: 1, group: 1, help: () => say("cli.help.resume"), run: pauseOrResume },
 

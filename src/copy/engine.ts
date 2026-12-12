@@ -208,6 +208,12 @@ export const ENGINE = {
   "box.bad-caps": { kind: "fix", text: "each cap is a whole number from what runs now up to {max}" },
   "box.no-secrets-now": { kind: "label", text: "this Mac now takes no secrets" },
   "box.whole-mac-here": { kind: "fix", text: "the account for whole-Mac work is chosen at that Mac, in its Taskbox setup" },
+  // OTLP export (telemetry.md §7)
+  "box.export-here": { kind: "fix", text: "where a Mac sends its health and log is set at that Mac: taskbox export URL there" },
+  "export.bad-url": { kind: "fix", text: "\"{url}\" isn't a collector taskbox can send to: give its base http or https URL, such as http://127.0.0.1:4318 (taskbox adds /v1/metrics and /v1/logs)" },
+  "export.userinfo": { kind: "fix", text: "taskbox keeps no name or password in the collector's URL, as its state holds no secret: give the URL without them, and let the collector check who sends (run it on this Mac or reach it over Tailscale)" },
+  "export.query": { kind: "fix", text: "taskbox takes the collector's URL with no ?query or #fragment, as one often holds a key and its state holds no secret: give the base URL alone" },
+  "export.needs-person": { kind: "fix", text: "Sending {mac}'s health and log to {url} needs a person at {mac}: run taskbox export there and say yes in Taskbox, with Touch ID or the Mac's password." },
   // Room (computed.ts room), and the checks: what each says when it fails.
   "room.whole-mac": { kind: "progress", text: "a whole-Mac workspace is running" },
   "room.alone": { kind: "progress", text: "whole-Mac work runs alone" },
