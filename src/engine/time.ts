@@ -40,7 +40,11 @@ export const KEPT_MS = 30 * D;
 export const KEPT_MAX = 5000;
 export const FILES_KEPT_MS = 7 * D;
 export const PRIVATE_FILES_KEPT_MS = 24 * H;
-export const MEMORY_SPARE_GB = 4; // memory.ts
+// What VMs never budget of a Mac's RAM, in GB: a quarter of it, and at least 4. macOS and the person's own apps
+// live there, and a guest can grow to its full size after it starts, when the pressure gate (work/guard.ts) no
+// longer looks. VMs may take the rest by their configured size: a VM's guest doesn't commit its RAM up front.
+export const hostReserveGB = (ramGB: number): number => Math.max(4, Math.ceil(ramGB / 4));
+export const vmBudgetGB = (ramGB: number): number => Math.max(0, ramGB - hostReserveGB(ramGB));
 export const MACOS_VM_LIMIT = 2; // Apple's limit per Mac
 
 // The protocol this engine speaks. A Mac speaks its own and the one before.

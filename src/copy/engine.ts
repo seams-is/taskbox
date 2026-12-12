@@ -211,7 +211,7 @@ export const ENGINE = {
   // Room (computed.ts room), and the checks: what each says when it fails.
   "room.whole-mac": { kind: "progress", text: "a whole-Mac workspace is running" },
   "room.alone": { kind: "progress", text: "whole-Mac work runs alone" },
-  "room.memory-full": { kind: "progress", text: "memory full" },
+  "room.memory-full": { kind: "progress", text: "VM budget full" },
   "room.full": { kind: "progress", text: "{kind} full" },
   "check.tailscale": { kind: "fix", text: "Tailscale is signed out, not approved, or its key expires soon" },
   "check.github": { kind: "fix", text: "GitHub stopped accepting taskbox's connection" },

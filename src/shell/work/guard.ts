@@ -1,9 +1,12 @@
-// The one resource guard VM work and host work share. It reads the host as it is (free memory, and every
-// Tart VM from the real processes, the person's own and leaked ones included) and re-checks right before
+// The one resource guard VM work and host work share. It reads the host as it is (every Tart VM from the real
+// processes, the person's own and leaked ones included, and macOS's memory pressure) and re-checks right before
 // each start, so room taken from outside taskbox sends the item back to Waiting (W15) instead of failing.
+// Memory is admitted the way a hypervisor does it: a budget of the Mac's RAM less the host's reserve
+// (engine/time.ts vmBudgetGB), spent by each VM's configured size, and a start only while pressure is normal.
+// Never a snapshot of free pages: a guest doesn't commit its RAM up front, and macOS compresses and swaps.
 // Disk floors and the RAM the engine budgets are the shell's facts (src/shell/host.ts).
 import type { Facts, WorkKind } from "../../engine/index.ts";
-import { MACOS_VM_LIMIT, MEMORY_SPARE_GB } from "../../engine/index.ts";
+import { MACOS_VM_LIMIT, vmBudgetGB } from "../../engine/index.ts";
 import type { Procs } from "./proc.ts";
 import type { Tart } from "./tart.ts";
 import { say } from "../../copy/copy.ts";
@@ -21,9 +24,17 @@ export interface SeenVm {
 
 export interface Reading {
   at: number;
-  freeRamGB?: number; // what macOS can give at once: free, inactive, speculative and purgeable pages
   vms?: SeenVm[]; // undefined: the process list couldn't be read
 }
+
+// macOS's memory pressure, as kern.memorystatus_vm_pressure_level gives it: XNU's dispatch levels
+// NOTE_MEMORYSTATUS_PRESSURE_NORMAL 1, _WARN 2, _CRITICAL 4 (bsd/sys/event_private.h; the sysctl's handler in
+// bsd/kern/kern_memorystatus_notify.c, readable without privilege on macOS). Anything else is unread.
+export const PRESSURE_LEVELS = { 1: "normal", 2: "warning", 4: "critical" } as const; // not copy: XNU's own names
+export type Pressure = (typeof PRESSURE_LEVELS)[keyof typeof PRESSURE_LEVELS];
+export const PRESSURE_SYSCTL = "kern.memorystatus_vm_pressure_level";
+export const pressureOf = (out: string | undefined): Pressure | undefined => PRESSURE_LEVELS[Number(out?.trim()) as keyof typeof PRESSURE_LEVELS];
+const GIB = 1024 ** 3;
 
 export interface GuardDeps {
   procs: Procs;
@@ -44,7 +55,7 @@ export class Guard {
   private reserved = new Map<string, { kind: WorkKind; memoryGB: number }>();
   private known = new Map<string, { os: "macos" | "linux"; memoryGB: number }>(); // by name and pid
   private lock: Promise<unknown> = Promise.resolve();
-  last?: Reading;
+  private ramGB?: number; // hw.memsize can't change while this process runs: read once
 
   constructor(private d: GuardDeps) {}
 
@@ -73,14 +84,21 @@ export class Guard {
     return out;
   }
 
-  async read(): Promise<Reading> {
-    const [vmstat, vms] = await Promise.all([this.d.procs.run({ argv: ["/usr/bin/vm_stat"], env: SYS_ENV, timeoutMs: 5_000 }), this.vms()]);
-    const free = vmstat.ok ? parseVmStat(vmstat.stdout) : undefined;
-    this.last = { at: this.d.procs.now(), ...(free !== undefined ? { freeRamGB: free } : {}), ...(vms ? { vms } : {}) };
-    return this.last;
+  private async sysctl(name: string): Promise<string | undefined> {
+    const r = await this.d.procs.run({ argv: ["/usr/sbin/sysctl", "-n", name], env: SYS_ENV, timeoutMs: 5_000 });
+    return r.ok ? r.stdout.trim() : undefined;
   }
 
-  // Each turn's look at the host: only the running VMs (one ps). Free memory is read when a start needs it (room).
+  // The Mac's RAM in GB, as the engine counts it (host.ts facts.ramGB): whole GB of hw.memsize.
+  private async ram(): Promise<number | undefined> {
+    if (this.ramGB === undefined) {
+      const gb = Math.floor(Number(await this.sysctl("hw.memsize")) / GIB);
+      if (Number.isFinite(gb) && gb > 0) this.ramGB = gb;
+    }
+    return this.ramGB;
+  }
+
+  // Each turn's look at the host: only the running VMs (one ps). Memory is read when a start needs it (room).
   async seen(): Promise<Reading> {
     const vms = await this.vms();
     return { at: this.d.procs.now(), ...(vms ? { vms } : {}) };
@@ -96,18 +114,25 @@ export class Guard {
   // can't both take the last slot. Fails closed: what can't be read is no room.
   room(key: string, need: { kind: WorkKind; memoryGB: number; vm?: string }): Promise<string | undefined> {
     const next = this.lock.then(async () => {
-      const r = await this.read();
+      const [vms, ram, pressure] = await Promise.all([this.vms(), this.ram(), this.sysctl(PRESSURE_SYSCTL)]);
       const others = [...this.reserved].filter(([k]) => k !== key);
+      if (!vms) return say("guard.vms-uncounted");
       if (need.kind === "macos") {
-        if (!r.vms) return say("guard.vms-uncounted");
-        const names = new Set(r.vms.filter((v) => v.os === "macos").map((v) => v.name));
+        const names = new Set(vms.filter((v) => v.os === "macos").map((v) => v.name));
         for (const [k, v] of others) if (v.kind === "macos") names.add(k);
         if (need.vm) names.delete(need.vm);
         if (names.size >= MACOS_VM_LIMIT) return say("guard.macos-full", { n: names.size });
       }
-      if (r.freeRamGB === undefined) return say("guard.memory-unread");
-      const free = r.freeRamGB - others.reduce((s, [, v]) => s + v.memoryGB, 0);
-      if (free < need.memoryGB + MEMORY_SPARE_GB) return say("guard.memory-full", { free: free.toFixed(1), need: (need.memoryGB + MEMORY_SPARE_GB).toFixed(1) });
+      if (ram === undefined) return say("guard.memory-unread");
+      // Every running VM by its size (one this account's Tart can't size counts as 0), and every reserved start
+      // whose VM isn't up yet (host work has none, so it counts while it runs). The VM being started isn't counted twice.
+      const up = new Set(vms.map((v) => v.name));
+      const used = vms.filter((v) => v.name !== need.vm).reduce((s, v) => s + v.memoryGB, 0) + others.filter(([k]) => !up.has(k)).reduce((s, [, v]) => s + v.memoryGB, 0);
+      const total = vmBudgetGB(ram);
+      if (used + need.memoryGB > total) return say("guard.budget-full", { used: round(used), total });
+      const level = pressureOf(pressure);
+      if (!level) return say("guard.pressure-unread");
+      if (level !== "normal") return say("guard.pressure", { level });
       this.reserved.set(key, { kind: need.kind, memoryGB: need.memoryGB });
       return undefined;
     });
@@ -120,16 +145,4 @@ export class Guard {
   }
 }
 
-// GB macOS can give at once, from vm_stat: free, inactive, speculative and purgeable pages.
-export function parseVmStat(out: string): number | undefined {
-  const page = Number(/page size of (\d+) bytes/.exec(out)?.[1]);
-  if (!Number.isFinite(page) || page <= 0) return undefined;
-  let pages = 0;
-  // not copy: vm_stat's own words
-  for (const key of ["Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"]) {
-    const n = Number(new RegExp(`^${key}:\\s+(\\d+)\\.`, "m").exec(out)?.[1]);
-    if (!Number.isFinite(n)) return undefined;
-    pages += n;
-  }
-  return (pages * page) / 1e9;
-}
+const round = (gb: number) => Math.round(gb * 10) / 10;
