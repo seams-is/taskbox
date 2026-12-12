@@ -462,7 +462,7 @@ describe("commands", () => {
     // A yes to one collector is no yes to another: the proof names it.
     const other = await c.io.call({ op: "command", event: { type: "set-export", endpoint: "http://127.0.0.1:9999" }, proof: personYes(a.agent, "set-export", "http://127.0.0.1:4318") });
     expect(other).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
-    expect(await c.go("export", "https://u:p@otel.example.net")).toBe(1);
+    expect(await c.go("export", "https://u:p@example.net")).toBe(1);
     expect(c.out.at(-1)).toMatch(/no name or password/);
     expect(await c.go("export", "off")).toBe(0);
     expect(c.asks).toEqual(["set-export"]); // no second ask
