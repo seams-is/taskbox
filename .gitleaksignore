@@ -7,3 +7,6 @@ e8e23c1afe7b071d147a7aca5b36fe8679bebeb0:test/fixtures/github/conversion.json:ge
 e8e23c1afe7b071d147a7aca5b36fe8679bebeb0:test/fixtures/github/conversion.json:generic-api-key:43
 ec4bd53abaaf1c2b18b51cec9eca8ba74fb37aa0:test/fixtures/tls/test.key:private-key:1
 ff976996c989fada2176b5e5ddfaaaa123c09fbf:test/jobs-identity.test.ts:aws-access-token:303
+a9340c574fe7055ee95970a34fec319d157a3cf7:test/redaction.test.ts:private-key:17
+a9340c574fe7055ee95970a34fec319d157a3cf7:test/redaction.test.ts:private-key:19
+a9340c574fe7055ee95970a34fec319d157a3cf7:test/redaction.test.ts:generic-api-key:28
