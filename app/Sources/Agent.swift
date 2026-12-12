@@ -43,7 +43,8 @@ enum Agent {
   }
 
   // Sends one request; hands each answer line, made plain (Plain.swift), to `line` until it returns false or the
-  // agent closes.
+  // agent closes. Each line is read in an autorelease pool of its own: Foundation's JSON and regex leave objects in
+  // the thread's pool, and the app's watch (Feed.follow) runs on a thread that never ends, whose pool never drains.
   static func exchange(_ request: Data, timeout: Int = 0, line: (Data) -> Bool) throws {
     let fd = try connect(timeout: timeout)
     defer { close(fd) }
@@ -67,7 +68,7 @@ enum Agent {
       while let nl = buf.firstIndex(of: 0x0A) {
         let one = buf[buf.startIndex..<nl]
         buf.removeSubrange(buf.startIndex...nl)
-        if !line(Plain.line(Data(one))) { return }
+        if !autoreleasepool(invoking: { line(Plain.line(Data(one))) }) { return }
       }
     }
   }
