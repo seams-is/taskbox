@@ -627,4 +627,13 @@ export const SHELL = {
   "command.more": { kind: "label", text: "{line}… ({n} more characters)" },
   "files.kept-private": { kind: "label", text: "24 h" },
   "files.kept": { kind: "label", text: "7 days" },
+
+  // Sharing health and logs (telemetry.md §6)
+  "setting.diagnostics": { kind: "label", text: "Share health and logs", app: true },
+  "app.settings.diagnostics-help": { kind: "label", text: "paired Macs can read this Mac's own log and health (taskbox log, about and report). Off, they read only the logs of their own jobs", app: true },
+  "offer.shares-diagnostics": { kind: "label", text: "Shares health and logs" },
+  "peer.not-shared": { kind: "fix", text: "{mac} doesn't share its health and logs: on {mac}, turn on Share health and logs in Taskbox's Settings" },
+  "about.label-sharing": { kind: "label", text: "sharing" },
+  "about.shared": { kind: "label", text: "health and logs shared with paired Macs" },
+  "about.not-shared": { kind: "label", text: "health and logs not shared with paired Macs" },
 } as const satisfies Record<string, Entry>;

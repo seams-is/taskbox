@@ -1,6 +1,7 @@
 // What an executor implements: it is handed an effect the engine asked for, does it, and reports what it
 // observes back as engine facts. The shell owns the model and calls executors; an executor never steps the
 // engine itself and keeps no state the engine needs. src/shell/work/ holds the Tart VM and host executors.
+import type { Log } from "./diagnose.ts";
 import type { Effect, Fact, Facts, Item, Service } from "../engine/index.ts";
 
 // The effects that run work. Every other effect (network, notices, the install's own) is the shell's.
@@ -32,7 +33,7 @@ export interface ExecutorCtx {
   dir(id: string): string;
   // Queued into the engine in order; safe to call at any time, from any callback.
   report(fact: WorkFact): void;
-  log(line: string): void;
+  log: Log;
 }
 
 export interface Executor {

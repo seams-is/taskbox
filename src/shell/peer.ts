@@ -163,7 +163,7 @@ export class Peers {
       const a = await this.send(peer, "status", {}, at);
       const pinned = this.a.model.peers[peer]?.key;
       if (!a.ok || !pinned || a.key !== pinned || this.a.shell.addresses[peer] !== cur) {
-        if (this.unproven.get(peer) !== at) this.a.d.log(say("peer.move-unproven", { peer, at }));
+        if (this.unproven.get(peer) !== at) this.a.d.log(say("peer.move-unproven", { peer, at }), "warn");
         this.unproven.set(peer, at);
         return;
       }
@@ -215,7 +215,10 @@ export class Peers {
       if (kind === "status") return { ok: true, key: o.key, body: o.m.body };
       return { ok: false, why: say("peer.untrusted", { peer, me: this.me }) };
     }
-    return refusal(o.m.body) ?? { ok: true, key: o.key, body: o.m.body };
+    const no = refusal(o.m.body);
+    // Its health and logs aren't shared: said here, the same from any version, with where to turn sharing on.
+    if (no?.code === "not-shared") return { ...no, why: say("peer.not-shared", { mac: peer }) };
+    return no ?? { ok: true, key: o.key, body: o.m.body };
   }
 
   // A paired Mac's signed answer to env (an upload or outputs request), read as ok or its reason.
@@ -265,7 +268,7 @@ export class Peers {
     const protocol = typeof a.body.protocol === "number" ? a.body.protocol : 0;
     this.ops.set(peer, Array.isArray(a.body.ops) ? (a.body.ops as unknown[]).filter((x): x is string => typeof x === "string") : undefined);
     if (!s || typeof s !== "object" || s.name !== peer) {
-      this.a.d.log(say("peer.status-unread", { peer }));
+      this.a.d.log(say("peer.status-unread", { peer }), "warn");
       return say("peer.status-unread", { peer });
     }
     this.a.apply({ type: "peer-answered", peer, key: a.key, protocol, status: s });
@@ -420,6 +423,9 @@ export class Peers {
     const o = { key };
     const paired = a.model.peers[m.from]?.pairing === "paired";
     const notPaired = () => reply(no(say("peer.not-paired", { peer: m.from, me }), "not-paired"));
+    // Its own log and health go to a paired Mac only while this Mac shares them (Share health and logs, off by
+    // default): read again at each request, so turning it off holds from the next one.
+    const shares = a.model.settings.offers.diagnostics === true;
     switch (m.kind) {
       case "status":
         return reply({ protocol: PROTOCOL, ops: OPS, status: status(a.model, a.now) });
@@ -433,14 +439,16 @@ export class Peers {
         return reply(r.ok ? { fired: r.fired, status: r.status } : no(r.why, r.code));
       }
       case "read-log": {
-        // A paired Mac manages this one: it may read its log, and the log of each item it placed here.
+        // A paired Mac may read the log of each item it placed here, and this Mac's own log while it shares it.
         if (!paired) return notPaired();
         if (m.body.id === undefined) {
+          if (!shares) return reply(no(say("peer.not-shared", { mac: me }), "not-shared"));
           const b = m.body;
           const want: LogWant = typeof b.since === "number" ? { since: b.since } : b.follow === true && typeof b.offset === "number" ? { offset: b.offset } : { lines: typeof b.lines === "number" ? Math.max(1, Math.min(1000, b.lines)) : 100 };
           // A follow's next reads aren't logged: each would add a line to what it follows.
-          if (!("offset" in want)) a.d.log(say("peer.read-log", { peer: m.from }));
-          const r = a.ownLog(want);
+          if (!("offset" in want)) a.d.log(say("peer.read-log", { peer: m.from }), "info", { peer: m.from });
+          // json: its lines as the file holds them, for the asker to show; an older asker sends none and gets text.
+          const r = a.ownLog(want, b.json === true);
           return reply({ tail: r.text, end: r.end, ...(r.cut ? { cut: true } : {}) });
         }
         if (typeof m.body.id !== "string") return reply(no(say("peer.not-log"), "bad-request"));
@@ -456,7 +464,8 @@ export class Peers {
         const r = a.outputsGot(String(m.body.id ?? ""), m.from);
         return reply(r.ok ? {} : { refused: r.why });
       }
-      // A paired Mac manages this one (pairing is the consent): it may read about it and its VMs, and stop one.
+      // A paired Mac manages this one (pairing is the consent): it may read about it (its health only while this Mac
+      // shares it) and its VMs, and stop one.
       case "restart": {
         if (!paired) return notPaired();
         const r = a.restart(m.from, m.body.now === true);
@@ -467,8 +476,12 @@ export class Peers {
       case "vm-stop": {
         if (!paired) return notPaired();
         if (m.kind === "about") {
-          a.d.log(say("peer.read-about", { peer: m.from }));
-          return reply({ about: await a.about() });
+          a.d.log(say("peer.read-about", { peer: m.from }), "info", { peer: m.from });
+          const about = await a.about();
+          if (shares) return reply({ about });
+          // Not shared: about without its telemetry, and the code that says why.
+          const { telemetry: _, ...rest } = about;
+          return reply({ about: rest, code: "not-shared" });
         }
         if (m.kind === "vm-list") {
           a.d.log(say("peer.listed-vms", { peer: m.from }));
@@ -551,7 +564,7 @@ export class Peers {
       try {
         who = await a.d.host.whois(host(from));
       } catch (x) {
-        a.d.log(say("pair.whois-failed", { from, why: (x as Error).message }));
+        a.d.log(say("pair.whois-failed", { from, why: (x as Error).message }), "warn");
         return unsigned(say("pair.whois-unread", { me }), "pairing-busy");
       }
       if (!who) return unsigned(say("pair.whois-unknown", { me }), "not-for-here");

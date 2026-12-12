@@ -171,7 +171,7 @@ export function parse(argv: string[]): Args {
 }
 
 // The words a LIST takes, in the order taskbox offer says them back.
-const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", ask: "ask", private: "private" } as const;
+const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", ask: "ask", private: "private", diagnostics: "diagnostics" } as const;
 export function offersOf(list: string): Offers | string {
   const o: Offers = { vm: false, host: false, github: false, noSecrets: false, ask: false };
   if (list === "none") return o;
@@ -855,13 +855,13 @@ async function quit(io: Io, yes: boolean): Promise<number> {
 }
 
 // taskbox log: the last 100 lines, or those since --since; --follow then prints each new line as it comes, until
-// that Mac stops answering (or Ctrl-C).
+// that Mac stops answering (or Ctrl-C). As text for a person, or --json: each line as a JSON line.
 async function log({ io, flags }: Ctx, on?: string): Promise<number> {
   const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
   const sinceMs = typeof flags.since === "string" ? durationOf(flags.since) : undefined;
   if (flags.since !== undefined && !sinceMs) return fail(say("cli.log.bad-since", { since: flags.since === true ? "" : flags.since }));
-  const at = on ? { on } : {};
-  const print = (r: Record<string, unknown>) => (flags.json ? io.out(JSON.stringify(r)) : r.tail ? io.out(String(r.tail)) : undefined);
+  const at = { ...(on ? { on } : {}), ...(flags.json ? { json: true } : {}) };
+  const print = (r: Record<string, unknown>) => (r.tail ? io.out(String(r.tail)) : undefined);
   const r = await io.call({ op: "log", ...at, ...(sinceMs ? { sinceMs } : {}) });
   if (!r.ok) return fail(whyOf(r));
   if (!flags.json && r.cut) io.out(say("cli.log.cut", { path: LOG_PATH, on: on ? ` ${say("cli.on", { mac: on })}` : "" }));

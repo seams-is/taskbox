@@ -65,7 +65,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
       const reason = v.state === "starting" && v.doing ? v.doing : (v.reason ?? v.ending?.reason);
       return { id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...(reason ? { reason } : {}) };
     }),
-    ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets, ...(m.settings.offers.private ? { private: true } : {}) }),
+    ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets, ...(m.settings.offers.private ? { private: true } : {}), ...(m.settings.offers.diagnostics ? { diagnostics: true as const } : {}) }),
   };
 }
 
@@ -150,7 +150,7 @@ export function peerOffers(s: StatusAnswer | undefined): string | undefined {
   if (!s || !Array.isArray(s.offered)) return undefined;
   const rows = s.offered.filter((o) => OFFER_TYPES.includes(o?.type) && OFFER_STATES.includes(o?.state));
   const words = rows.map((o) => (o.state === "active" || o.state === "paused" ? OFFER_NAMES[o.type] : `${OFFER_NAMES[o.type]} (${OFFER_WORDS[o.state]})`));
-  const also = [...(s.noSecrets === true ? [say("setting.no-secrets")] : []), ...(s.private === true ? [say("setting.private")] : [])];
+  const also = [...(s.noSecrets === true ? [say("setting.no-secrets")] : []), ...(s.private === true ? [say("setting.private")] : []), ...(s.diagnostics === true ? [say("offer.shares-diagnostics")] : [])];
   return [words.length ? say("offer.offers", { list: words.join(", ") }) : say("offer.offers-none"), ...also].join("; ");
 }
 

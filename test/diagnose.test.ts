@@ -21,7 +21,7 @@ const logLines = (path: string, lines: number, width: number) => {
 describe("taskbox log MAC", () => {
   for (const [what, lines, width] of [["1 KB", 10, 100], ["9 KB", 100, 92], ["64 KB, the most it sends", 100, 650]] as const)
     e2e(`a ${what} tail arrives whole, here and from a paired Mac; the box logs who read it`, async (fm) => {
-      const { here, box } = await twoMacs(fm);
+      const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
       logLines(box.agent.d.paths.log, lines, width);
       expect(await cli(fm, here, ["log", "box"])).toBe(0);
       const got = here.out.join("\n").split("\n");
@@ -235,7 +235,7 @@ describe("secrets never leave in log or about", () => {
   });
 
   e2e("a log holding them reads without them, here and from a paired Mac; about holds no key", async (fm) => {
-    const { here, box } = await twoMacs(fm);
+    const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     mkdirSync(dirname(box.agent.d.paths.log), { recursive: true });
     appendFileSync(box.agent.d.paths.log, `github: ${GH}\njwt ${JWT}\nTUNNEL_TOKEN=${TUNNEL}\n${PEM}\nlast line\n`);
     for (const [m, argv] of [[here, ["log", "box"]], [box, ["log"]], [here, ["about", "box", "--json"]], [box, ["about", "--json"]]] as const) {

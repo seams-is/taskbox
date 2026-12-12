@@ -25,7 +25,7 @@ type Saved = Omit<Model, "facts" | "settings" | "install" | "peers"> & {
 export function migrate(m: Saved, fresh: Model): Model {
   const old = m.install.setup ?? {};
   const setup = Object.fromEntries(SETUP_STEPS.map((s) => [s, old[s] ?? fresh.install.setup[s]])) as Model["install"]["setup"];
-  const { vm, host, github, noSecrets, ask, private: priv } = { ...fresh.settings.offers, ...m.settings?.offers };
+  const { vm, host, github, noSecrets, ask, private: priv, diagnostics } = { ...fresh.settings.offers, ...m.settings?.offers };
   // An old step's state carries over; its words don't (they named a placeholder): the shell judges it again.
   const needs = m.settings?.needs ?? freshNeeds();
   if (!m.settings?.needs)
@@ -45,7 +45,7 @@ export function migrate(m: Saved, fresh: Model): Model {
     if (setup.agent.state !== "done") setup.agent = { state: "done", detail: say("setup.agent-done") };
     if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: say("setup.pair-later") };
   }
-  const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets, ask, ...(priv ? { private: true } : {}) }, needs };
+  const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets, ask, ...(priv ? { private: true } : {}), ...(diagnostics ? { diagnostics: true } : {}) }, needs };
   delete settings.hostPolicy;
   const { updating: _u, pending: _p, bad: _b, previous: _v, ...install } = m.install;
   if (install.state === "updating") install.state = "installed";
