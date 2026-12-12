@@ -11,7 +11,7 @@ import { OUTPUTS_MAX, sizeText, TIDY_EVERY_MS } from "../limits.ts";
 import type { Executor, ExecutorCtx, VmSeen, WorkEffect } from "../effects.ts";
 import { type WorkDeps, keepLease, secretsProblem, varsOf } from "./deps.ts";
 import { appendLog, closeLog, type Folder, folderIn, freshFolder, NOTE } from "./folder.ts";
-import { Guard, OWN_VM } from "./guard.ts";
+import { Guard, OWN_VM, type Reading } from "./guard.ts";
 import { exportsOf, launchArgv, STARTED } from "./launch.ts";
 import { oldImage, orderOf, sourceIn, sourceText } from "./order.ts";
 import { type Child, exitText } from "./proc.ts";
@@ -190,27 +190,36 @@ export class VmExecutor implements Executor {
     await Promise.race([Promise.all(runs.map((r) => this.forceStop(r.vm).catch(() => {}))), this.d.procs.sleep(20_000)]);
   }
 
-  // Each turn: every running Tart VM, by its real process, the person's own and leaked ones included. A
-  // taskbox clone that is stopped and that nothing here is starting holds only disk, and goes.
+  // Every running Tart VM, by its real process (one ps), the person's own and leaked ones included: read each
+  // turn while one runs or starts (this agent's, or any the last read saw, until it is gone), at the first turn,
+  // and when the minute's tart list shows one of this account's running. Idle, with none, no ps runs: a VM
+  // started outside taskbox meanwhile in another account is seen at the next start's room check (Guard.room
+  // reads ps then, and fails closed) or once a VM of taskbox's runs. A taskbox clone that is stopped and that
+  // nothing here is starting holds only disk, and goes.
   private sweptAt?: number;
+  private lastSeen?: Reading;
   async observe(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>> {
-    const r = await this.d.guard.seen();
-    for (const v of r.vms ?? []) {
-      const key = `${v.name}:${v.pid}`;
-      if (this.told.has(key) || this.runs.has(v.name)) continue;
-      this.told.add(key);
-      ctx.log(say(v.taskbox ? "vm.unowned" : "vm.outside", { vm: v.name }));
-    }
+    const now = this.d.procs.now();
+    let listed: TartVm[] | undefined;
     // A stopped clone nothing owns holds only disk: looked for once a minute, not every turn.
-    if (this.sweptAt === undefined || r.at - this.sweptAt >= CLONES_EVERY_MS) {
-      this.sweptAt = r.at;
-      const all = (await this.d.tart.list()) ?? [];
+    if (this.sweptAt === undefined || now - this.sweptAt >= CLONES_EVERY_MS) {
+      this.sweptAt = now;
+      const all = (listed = (await this.d.tart.list()) ?? []);
       for (const v of all) {
         if (v.Source !== "local" || v.Running || !OWN_VM.test(v.Name) || this.runs.has(v.Name)) continue;
         ctx.log(say("vm.deleting-clone", { vm: v.Name }));
         await this.d.tart.delete(v.Name);
       }
-      await this.tidy(all, r.at, ctx);
+      await this.tidy(all, now, ctx);
+    }
+    const last = this.lastSeen;
+    if (last?.vms && !last.vms.length && !this.runs.size && !listed?.some((v) => v.Running)) return {};
+    const r = (this.lastSeen = await this.d.guard.seen());
+    for (const v of r.vms ?? []) {
+      const key = `${v.name}:${v.pid}`;
+      if (this.told.has(key) || this.runs.has(v.name)) continue;
+      this.told.add(key);
+      ctx.log(say(v.taskbox ? "vm.unowned" : "vm.outside", { vm: v.name }));
     }
     return Guard.facts(r);
   }

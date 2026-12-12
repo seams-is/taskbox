@@ -208,9 +208,10 @@ export class Exporter {
 
   constructor(private d: ExporterDeps) {}
 
-  start(): () => void {
+  // every: the timer it runs on, the agent's one (clock.ts Ticker) or the clock's own.
+  start(every: Clock["every"] = (ms, f) => this.d.clock.every(ms, f)): () => void {
     this.startEnd = readLog(this.d.logFile, { lines: 0 }).end;
-    return this.d.clock.every(EXPORT_EVERY_MS, () => void this.tick().catch((e) => this.failed(say("export.bug", { why: (e as Error).message }))));
+    return every(EXPORT_EVERY_MS, () => void this.tick().catch((e) => this.failed(say("export.bug", { why: (e as Error).message }))));
   }
 
   private get now() {

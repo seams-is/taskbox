@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
-import { realClock } from "../src/shell/clock.ts";
+import { realClock, Ticker } from "../src/shell/clock.ts";
+import { FakeClock } from "./shell-kit.ts";
 
 const SRC = join(import.meta.dir, "../src");
 const CLOCK = "shell/clock.ts";
@@ -89,5 +90,57 @@ describe("every timer goes through the clock", () => {
     const signal = realClock.timeout(1);
     await realClock.sleep(10);
     expect(signal.aborted).toBe(true);
+  });
+});
+
+describe("the ticker: one timer for every periodic job", () => {
+  test("jobs share its wakeups, a slept Mac runs each once, and with none it is not armed", async () => {
+    const clock = new FakeClock();
+    const t = new Ticker(clock, 5_000);
+    const ran: string[] = [];
+    const stops = [t.every(5_000, () => ran.push("turn")), t.every(15_000, () => ran.push("peers")), t.every(60_000, () => ran.push("export"))];
+    await clock.advance(1_000);
+    stops.push(t.every(10_000, () => ran.push("bundle"))); // made later: still on the 5 s grid
+    await clock.advance(59_000);
+    expect(t.wakeups).toBe(12);
+    expect(ran.filter((r) => r === "turn")).toHaveLength(12);
+    expect(ran.filter((r) => r === "peers")).toHaveLength(4);
+    expect(ran.filter((r) => r === "bundle")).toHaveLength(6);
+    expect(ran.filter((r) => r === "export")).toHaveLength(1);
+    ran.length = 0;
+    clock.sleepFor(3_600_000); // the armed timer waits out the sleep, as macOS's do
+    await clock.advance(5_000);
+    expect(t.wakeups).toBe(13);
+    expect(ran.sort()).toEqual(["bundle", "export", "peers", "turn"]);
+    for (const s of stops) s();
+    const woke = t.wakeups;
+    await clock.advance(60_000);
+    expect(t.wakeups).toBe(woke);
+    expect(() => t.every(7_000, () => {})).toThrow();
+  });
+
+  test("a clock set back an hour doesn't stall the jobs: each runs within its period", () => {
+    // Timers wait on a monotonic clock, as setTimeout's do; now() is the wall clock, which can be set back.
+    let mono = 0;
+    let wall = 1_000_000_000_000;
+    let timer: { at: number; f: () => void } | undefined;
+    const clock = { now: () => wall, after: (ms: number, f: () => void) => ((timer = { at: mono + ms, f }), () => (timer = undefined)) };
+    const pass = (ms: number) => {
+      for (const end = mono + ms; timer && timer.at <= end; ) {
+        const step = timer.at - mono;
+        (mono += step), (wall += step);
+        const f = timer.f;
+        timer = undefined;
+        f();
+      }
+    };
+    const t = new Ticker(clock, 5_000);
+    let turns = 0;
+    t.every(5_000, () => turns++);
+    pass(5_000);
+    expect(turns).toBe(1);
+    wall -= 3_600_000;
+    pass(10_000);
+    expect(turns).toBe(3);
   });
 });

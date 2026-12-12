@@ -451,6 +451,37 @@ describe("the shared guard", () => {
     expect(r.logs.filter((l) => l.includes("outside taskbox")).length).toBe(2);
   });
 
+  test("ps runs only while a VM runs or starts: at the first look, while one is seen, once after the last goes, then none", async () => {
+    const r = rig();
+    const ps = () => r.mac.argvs.filter((a) => a[0] === "/bin/ps").length;
+    const look = async () => {
+      const o = await r.work.observe();
+      await r.mac.advance(5_000);
+      return o;
+    };
+    expect((await look()).vms).toEqual([]); // the first look reads, so the start's sweep sees any leak
+    for (let i = 0; i < 12; i++) expect(await look()).toEqual({});
+    expect(ps()).toBe(1);
+    await linux(r, "a", 8);
+    expect((await look()).vms?.map((v) => v.name)).toEqual(["tb-a"]);
+    await r.work.handle({ do: "clean-up", id: "a" });
+    expect((await look()).vms).toEqual([]); // the last reading had a VM: read once more, to see it gone
+    const after = ps();
+    for (let i = 0; i < 12; i++) expect(await look()).toEqual({});
+    expect(ps()).toBe(after);
+    // Another account's VM is seen by ps once something here looks again; this account's, by the minute's tart list.
+    r.mac.foreign.push({ name: "persons-vm", uid: UID + 1 });
+    for (let i = 0; i < 12; i++) await look();
+    expect(ps()).toBe(after);
+    const own = new FakeVm("macos");
+    r.mac.vms.set("my-vm", own);
+    own.child = { done: false, pid: 4242 } as never;
+    let seen: string[] | undefined;
+    for (let i = 0; i < 12 && !seen; i++) seen = (await look()).vms?.map((v) => v.name);
+    expect(seen?.sort()).toEqual(["my-vm", "persons-vm"]);
+    expect(ps()).toBe(after + 1);
+  });
+
   test("stop-vm stops a leaked taskbox VM and never one that isn't taskbox's", async () => {
     const r = rig();
     await r.work.handle({ do: "stop-vm", vm: "my-vm", why: "leak" });

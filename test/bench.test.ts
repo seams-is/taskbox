@@ -22,7 +22,9 @@ import { localHandler } from "../src/shell/service.ts";
 import { appendLog, closeLog, freshFolder } from "../src/shell/work/folder.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { FakeClock, installed as installShell, mac, settle } from "./shell-kit.ts";
-import { rig } from "./work-fake.ts";
+import { rig, TART } from "./work-fake.ts";
+import { e2e, twoMacs } from "./e2e-kit.ts";
+import { TURN_MS } from "../src/shell/agent.ts";
 import { read as readStats } from "../src/shell/procstats.ts";
 import { tmp } from "./tmpclean.ts";
 import { quietJob } from "./quiet-job.ts";
@@ -80,37 +82,74 @@ test.serial("time: save() of 1,000 items takes at most 50 ms, and load() reads i
   expect(Object.keys(load(path, b.m.self, "4.0.0", b.now)!.model.items)).toHaveLength(1000);
 }, LONG);
 
-// A turn's process spawns: the host's facts and the work executors' observe, run twice so what is cached
-// for minutes (sntp, fdesetup, the disk) is out of the second. Counted here, plus Tailscale's status where
-// the app is (a CI Mac has none). Today 2 here: Tailscale's status and the one ps for running VMs; the rest
-// (macOS version, RAM, sleep, pressure, tart list, plutil) is cached or read only when needed.
-test.serial("count: an idle turn spawns at most 3 processes", async () => {
-  let spawns = 0;
+// An idle minute's process launches on one Mac: twelve turns of the host's facts and the work executors' look at
+// what runs, with Tailscale's app there and up. Today, a minute: Tailscale's status 4 (every 15 s; 12 when every
+// turn read it), ps 0 (12: it runs only while a VM runs or starts), and once a minute each the disk (osascript),
+// memory pressure (sysctl), sleep (pmset) and tart list. What can't change (macOS version, RAM) or changes slowly
+// (sntp, fdesetup) is read at the first turn, before the minute.
+test.serial("count: an idle minute launches Tailscale 4 times and ps never", async () => {
+  const counts: Record<string, number> = {};
   const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
   const run: Runner = async (argv) => {
-    spawns++;
+    const name = argv[0]!.split("/").at(-1)!;
+    counts[name] = (counts[name] ?? 0) + 1;
     if (argv[2] === "hw.memsize") return out(String(64 * 1024 ** 3));
     if (argv[0] === "/usr/bin/sw_vers") return out("26.1");
     if (argv[0] === "/usr/bin/pmset") return out(" sleep 0\n");
     if (argv[0] === "/usr/bin/osascript") return out(String(500e9));
+    if (argv[0]!.endsWith("/Tailscale")) return out(JSON.stringify({ BackendState: "Running", Self: { TailscaleIPs: ["100.64.0.1"] }, Peer: {} }));
     return out("1");
   };
   let now = 0;
-  const host = realHost(run, tmpdir(), () => ALL_OFFERS, () => 1, () => now, () => true);
+  const host = realHost(run, tmpdir(), () => ALL_OFFERS, () => 1, () => now, () => true, undefined, { exists: () => true });
   const r = rig();
   const turn = async () => {
     await host.facts();
     await r.work.observe();
-    now += 5000;
+    now += TURN_MS;
+    await r.mac.advance(TURN_MS);
   };
   await turn();
-  const before = spawns + r.mac.argvs.length;
-  await turn();
-  const per = spawns + r.mac.argvs.length - before;
-  console.log(`bench: ${per} spawns in an idle turn`);
-  expect(per).toBeGreaterThan(0);
-  expect(per).toBeLessThanOrEqual(3);
+  for (const k of Object.keys(counts)) delete counts[k];
+  const launched = r.mac.argvs.length;
+  for (let i = 0; i < 60_000 / TURN_MS; i++) await turn();
+  const work = r.mac.argvs.slice(launched).map((a) => (a[0] === TART ? `tart ${a[1]}` : a[0]!.split("/").at(-1)!));
+  console.log(`bench: an idle minute launches ${JSON.stringify(counts)} and ${JSON.stringify(work)}`);
+  expect(counts).toEqual({ Tailscale: 4, osascript: 1, sysctl: 1, pmset: 1 });
+  expect(work).toEqual(["tart list"]);
+  expect(host.tailnetReads()).toBe(1 + 4);
 }, LONG);
+
+// Two paired Macs, each the real background process (startShell), the box with the real work executors, left
+// idle for a minute. Today each wakes 12 times, on its one timer (the turn every 5 s; peer reads, the export,
+// the listener and the service's own jobs share its wakeups), where four 5 s timers and three more woke it 59
+// times. Each signs 8 times: a status read of the other every 15 s (its request) and its answer to the other's
+// read (its reply), the read that tells it the other is there; no ps runs.
+e2e("count: an idle minute wakes each Mac 12 times, launches no ps, and signs 8 times", async (fm) => {
+  let everys = 0;
+  const every = fm.every;
+  fm.every = (ms, f) => (everys++, every(ms, f));
+  const { here, box } = await twoMacs(fm);
+  // runAgent's own jobs (GitHub's probe, the restarter, the bundle watch), on the same timer as there.
+  for (const ms of [TURN_MS, TURN_MS, 2 * TURN_MS]) box.agent.ticker.every(ms, () => {});
+  for (let s = 0; s < 30; s++) await fm.advance(1_000), await Bun.sleep(1);
+  const signs = { here: 0, box: 0 };
+  for (const [k, m] of [["here", here], ["box", box]] as const) {
+    const key = m.agent.d.key;
+    const sign = key.sign.bind(key);
+    key.sign = (t: string) => (signs[k]++, sign(t));
+  }
+  const woke = { here: here.agent.ticker.wakeups, box: box.agent.ticker.wakeups };
+  const launched = fm.argvs.length;
+  for (let s = 0; s < 60; s++) await fm.advance(1_000), await Bun.sleep(1);
+  const wakeups = { here: here.agent.ticker.wakeups - woke.here, box: box.agent.ticker.wakeups - woke.box };
+  const ps = fm.argvs.slice(launched).filter((a) => a[0] === "/bin/ps").length;
+  console.log(`bench: an idle minute: wakeups ${JSON.stringify(wakeups)}, ps ${ps}, signatures ${JSON.stringify(signs)}`);
+  expect(wakeups).toEqual({ here: 12, box: 12 });
+  expect(everys).toBe(0); // nothing periodic runs on a timer of its own
+  expect(ps).toBe(0);
+  expect(signs).toEqual({ here: 8, box: 8 });
+}, 120_000, { serial: true });
 
 // The recorder's part of a turn (telemetry.ts): taskbox's own memory and CPU read in process (procstats.ts), the
 // warnings and the snapshot worked out from the model. With a fake host and executor, a turn starts no process.

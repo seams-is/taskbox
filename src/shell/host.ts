@@ -5,7 +5,7 @@ import { userInfo } from "node:os";
 import { say } from "../copy/copy.ts";
 import { realClock } from "./clock.ts";
 import type { Runner } from "./run.ts";
-import { namesIn, readTailnet, type StatusRead, whoisIn } from "./tailnet.ts";
+import { namesIn, readTailnet, type StatusRead, type TailnetDeps, whoisIn } from "./tailnet.ts";
 import { type Account, type CheckId, type Facts, type Offers, SKEW_MS } from "../engine/index.ts";
 import type { Host } from "./agent.ts";
 
@@ -22,17 +22,24 @@ export const USERS_SETTINGS = "x-apple.systempreferences:com.apple.Users-Groups-
 export const SNTP = "/usr/bin/sntp";
 // The clock is read against the time server this often, not every turn: one UDP query.
 export const CLOCK_EVERY_MS = 30 * 60_000;
+// Tailscale's status is read this often (one tailscale status --json), not every turn: the turns between keep
+// the last read. While a failed read is in doubt (below) it is read every turn instead.
+export const TAILSCALE_EVERY_MS = 15_000;
 // One read of Tailscale that fails, times out or isn't Running isn't Tailscale down: once it was up, this Mac
-// says it's down (the tailscale check, the offline banner) only after this many reads in a row.
+// says it's down (the tailscale check, the offline banner) only after this many reads in a row. The reads after
+// a failed one come each turn (TURN_MS, 5 s), so this is down after 10 s of failing reads, as when every turn
+// read it.
 export const TAILSCALE_DOWN_READS = 3;
-export function heldUp(reads = TAILSCALE_DOWN_READS): (running: boolean) => boolean {
+// doubt: the last read failed but it isn't down yet, so it is read again at the next turn.
+export function heldUp(reads = TAILSCALE_DOWN_READS): ((running: boolean) => boolean) & { doubt(): boolean } {
   let down = 0; // reads in a row that found it not up
   let seen = false; // up at some read since this process started
-  return (running) => {
+  const up = (running: boolean) => {
     down = running ? 0 : down + 1;
     seen ||= running;
     return running || (seen && down < reads);
   };
+  return Object.assign(up, { doubt: () => seen && down > 0 && down < reads });
 }
 // FileVault rarely changes: read once an hour, and announced to peers (an unlock screen looks like Offline).
 export const FILEVAULT_EVERY_MS = 60 * 60_000;
@@ -137,9 +144,12 @@ export interface RealHost extends Host, SetupHost {
   name(): Promise<string>;
   // This Mac's tailnet address at the last read: the only address taskbox answers other Macs on.
   tailnetAddress(): string | undefined;
+  // How many times facts has read Tailscale: the listener follows each new read (service.ts).
+  tailnetReads(): number;
 }
 
-export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools): RealHost {
+// tailscale: where the app is, for a test (tailnet.ts); the real one by default.
+export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, tailscale: Omit<TailnetDeps, "run"> = {}): RealHost {
   // The macOS version and the RAM can't change while this process runs: read once, when they answer.
   let version = 0;
   const macos = async () => {
@@ -168,9 +178,20 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     space = { at: now(), free: Math.floor((s ? s.bavail * s.bsize : bytes) / 1e9) };
     return space.free;
   };
-  const tailnet = () => readTailnet({ run });
+  const tailnet = () => readTailnet({ run, ...tailscale });
   let address: string | undefined;
   const tailnetUp = heldUp();
+  // Each turn's word from Tailscale: read again every TAILSCALE_EVERY_MS, or at once while a failure is in doubt.
+  let last: { at: number; t: StatusRead; up: boolean } | undefined;
+  let reads = 0;
+  const tailnetNow = async () => {
+    if (last && now() - last.at < TAILSCALE_EVERY_MS && !tailnetUp.doubt()) return last;
+    const t = await tailnet();
+    const running = t.ok && t.state.running;
+    address = running ? t.state.self : undefined;
+    reads++;
+    return (last = { at: now(), t, up: tailnetUp(running) });
+  };
   let highSince: number | undefined;
   // The clock's last reading: off by more than SKEW_MS fails signed requests between Macs and Touch ID proofs.
   // No answer (offline) keeps the last reading rather than guessing.
@@ -200,6 +221,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
   };
   const self: RealHost = {
     tailnetAddress: () => address,
+    tailnetReads: () => reads,
     async name() {
       return (await read(run, [SCUTIL, "--get", "LocalHostName"])) ?? "this-mac";
     },
@@ -223,10 +245,8 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if ((o.vm || o.github) && !softnet()) failing.push("softnet");
       if ((o.vm || o.host || o.github) && (await pressureHigh())) failing.push("memory");
       if (await clockOff()) failing.push("clock");
-      const t = await tailnet();
+      const { t, up } = await tailnetNow();
       const running = t.ok && t.state.running;
-      address = running ? t.state.self : undefined;
-      const up = tailnetUp(running);
       // Macs talk only over the tailnet: once this one is paired, it needs Tailscale up.
       if (!up && paired() > 0) failing.push("tailscale");
       const sleeping = await sleeps();
