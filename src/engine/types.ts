@@ -302,6 +302,8 @@ export interface Settings {
   wholeMac?: Account;
   caps: Record<WorkKind, number>;
   needs: Record<Need, NeedRec>;
+  // OTLP export (telemetry.md §7): the collector's base http(s) URL taskbox sends its health and log to. Unset: off.
+  export?: { endpoint: string };
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
@@ -382,6 +384,8 @@ export type Command =
   | { type: "set-offers"; by: By; offers: Offers; caps?: Record<WorkKind, number> }
   // The account whole-Mac work is for, picked by the person here from this Mac's accounts (setup); none clears it.
   | { type: "set-whole-mac"; by: By; account?: Account }
+  // Where this Mac sends its health and log (OTLP/HTTP), or nowhere: endpoint unset turns it off.
+  | { type: "set-export"; by: By; endpoint?: string }
   | { type: "pair"; by: By; peer: string; code: string; key: string; person?: string }
   | { type: "confirm-code"; by: By; peer: string; code: string } // code: the one this Mac showed the person, who compared it and said yes
   | { type: "cancel-pairing"; by: By; peer: string }
@@ -475,6 +479,7 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   extend: "paired",
   "set-offers": "here",
   "set-whole-mac": "here",
+  "set-export": "here",
   pair: "here",
   "confirm-code": "here",
   "cancel-pairing": "here",

@@ -23,7 +23,9 @@ import { type Handover, HANDOVER_FILES, handoverProblem } from "./handover.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
 import { folderIn, plainLog } from "./work/folder.ts";
 import { archiveProblem, chunkOf, Incoming, stagingProblem, sweep } from "./upload.ts";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { Exporter, type PostFetch } from "./otlp.ts";
 import { type ProcStats, read as readStats } from "./procstats.ts";
 import { Recorder, stuckJobs } from "./telemetry.ts";
 import { type Id, say } from "../copy/copy.ts";
@@ -112,6 +114,8 @@ export interface AgentDeps {
   connect?(e: { org: string; attempt: number }, report: (f: Fact) => void): Promise<void>;
   // This process's memory, CPU and uptime (procstats.ts): a test's own figures, or read in process.
   stats?(): ProcStats;
+  // How the OTLP export posts to the collector (otlp.ts): a test's own, or fetch.
+  otlpFetch?: PostFetch;
 }
 
 // A VM of taskbox's, and what it is for, as taskbox vm list shows it.
@@ -170,9 +174,20 @@ export class Agent {
 
   // taskbox's own health since this process started (telemetry.ts): taskbox about and the report show it.
   readonly telemetry: Recorder;
+  // The OTLP export to the collector the person set (otlp.ts), once a minute while one is set; off by default.
+  readonly exporter: Exporter;
 
   constructor(readonly d: AgentDeps) {
     this.telemetry = new Recorder(d.clock.now(), d.stats ?? (() => readStats()));
+    this.exporter = new Exporter({
+      clock: d.clock,
+      endpoint: () => this.model?.settings.export?.endpoint,
+      snapshot: () => this.telemetry.snapshot(this.model, this.now),
+      resource: () => ({ version: d.version, instance: this.shell.instance ?? "", host: hostname(), os: process.platform }),
+      logFile: d.paths.log,
+      known: () => this.tokens.values(),
+      ...(d.otlpFetch ? { fetch: d.otlpFetch } : {}),
+    });
   }
 
   get now(): number {
@@ -200,6 +215,7 @@ export class Agent {
     this.shell.starts = this.shell.starts.filter((t) => this.now - t <= RESTARTS_WINDOW_MS);
     this.shell.running = true;
     this.shell.boot = boot;
+    this.shell.instance ??= randomUUID();
     // Before rc.6 the person key was pinned here, in a file this account could write: never used again.
     delete (this.shell as { person?: string }).person;
     this.persist(this.model);
@@ -213,6 +229,7 @@ export class Agent {
       // Each timer is a sign of being awake, even while a slow turn runs on: only a gap between them is a sleep.
       this.stops.push(this.d.clock.every(TURN_MS, () => (this.wake(), void this.turn())));
       this.stops.push(this.d.clock.every(READ_EVERY_MS, () => void this.readPeers()));
+      this.stops.push(this.exporter.start());
     }
   }
 
@@ -346,7 +363,7 @@ export class Agent {
     return this.asked && { id: this.asked.id, event: this.asked.event, ...(this.asked.wholeMac ? { wholeMac: this.asked.wholeMac } : {}), at: this.asked.at };
   }
   askPerson(event: CommandBody, wholeMac?: Account): Promise<Answer> {
-    if (event.type !== "set-offers" && event.type !== "set-whole-mac") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
+    if (event.type !== "set-offers" && event.type !== "set-whole-mac" && event.type !== "set-export") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
     if (wholeMac && event.type !== "set-offers") return Promise.resolve({ ok: false, why: say("person.ask-only-offers"), code: "bad-request" });
     this.asked?.done({ ok: false, why: say("person.ask-replaced") });
     return new Promise((resolve) => {
@@ -477,8 +494,8 @@ export class Agent {
 
   command(cmd: Command, proof?: unknown, payload?: Payload, token?: string): Answer {
     let c = cmd;
-    // A set-offers proof is checked when it comes; the engine needs it only for a change that lowers safety.
-    if (needsPerson(c) || (c.type === "set-offers" && proof !== undefined)) {
+    // A set-offers or set-export proof is checked when it comes; the engine needs it only for a change that lowers safety.
+    if (needsPerson(c) || ((c.type === "set-offers" || c.type === "set-export") && proof !== undefined)) {
       const why = this.person(c, proof);
       // person: the yes it needs, so the app or the command line asks the person for that one.
       if (why) return { ok: false, why, ...(proof === undefined ? { code: "needs-person" as const, person: c.type as PersonAction } : {}) };
@@ -534,7 +551,7 @@ export class Agent {
       started: this.started,
       install: { state: i.state, version: i.version },
       updates: { open: this.appOpen > 0, ...(this.updateSaid ? { said: this.updateSaid } : {}) },
-      telemetry: this.telemetry.snapshot(this.model, this.now),
+      telemetry: { ...this.telemetry.snapshot(this.model, this.now), ...(this.exporter.status ? { export: { ...this.exporter.status } } : {}) },
       ...mac,
     };
     return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;

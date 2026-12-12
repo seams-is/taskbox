@@ -69,6 +69,23 @@ export function loweredText(mac: string, low: Lowered[]): string {
   return say("setting.needs-person", { changes: changes.charAt(0).toUpperCase() + changes.slice(1), mac });
 }
 
+// OTLP export (telemetry.md §7): why an endpoint isn't one taskbox sends to, or undefined when it is. An http or
+// https base URL only (OTLP/HTTP adds v1/metrics and v1/logs to it), with no name, password, query or fragment:
+// state.json holds no secret, so the collector checks who sends some other way (on this Mac, or the tailnet).
+export const EXPORT_URL_MAX = 2048;
+export function exportProblem(endpoint: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(endpoint);
+  } catch {
+    return say("export.bad-url", { url: endpoint.slice(0, 200) });
+  }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || endpoint.length > EXPORT_URL_MAX) return say("export.bad-url", { url: endpoint.slice(0, 200) });
+  if (u.username || u.password) return say("export.userinfo");
+  if (u.search || u.hash || endpoint.includes("?") || endpoint.includes("#")) return say("export.query");
+  return undefined;
+}
+
 export interface Load {
   macosVms: number;
   memoryGB: number;

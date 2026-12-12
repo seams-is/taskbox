@@ -1093,6 +1093,39 @@ describe("security review fixes", () => {
     b.no({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { macos: 2, linux: 4, host: 1.5 } }, /whole number/);
   });
 
+  test("B.export: sending health and log off the Mac needs the person here; turning it off, no one", () => {
+    const b = installed();
+    const url = "http://127.0.0.1:4318";
+    expect(b.m.settings.export).toBeUndefined(); // off by default
+    // On, without the person: refused, coded, saying what and where.
+    const r = b.no({ type: "set-export", by: b.me(false), endpoint: url }, /Sending the-box's health and log to http:\/\/127\.0\.0\.1:4318 needs a person at the-box/);
+    expect(r.refused?.code).toBe("needs-person");
+    b.ok({ type: "set-export", by: b.me(), endpoint: url });
+    expect(b.m.settings.export).toEqual({ endpoint: url });
+    // The same again needs no one; another collector does.
+    b.ok({ type: "set-export", by: b.me(false), endpoint: url });
+    b.no({ type: "set-export", by: b.me(false), endpoint: "https://otel.example.net" }, /needs a person/);
+    // Only from this Mac, even with a person on the other.
+    b.no({ type: "set-export", by: b.from(MAC_B), endpoint: url }, /another Mac can't ask for it/);
+    b.no({ type: "set-export", by: b.from(MAC_B) }, /another Mac can't ask for it/);
+    // Off: anything here, no person.
+    b.ok({ type: "set-export", by: b.me(false) });
+    expect(b.m.settings.export).toBeUndefined();
+    // Only an http(s) base URL, with no secret in it: said with what to do, even with the person.
+    for (const [bad, why] of [
+      ["ftp://127.0.0.1:4318", /isn't a collector taskbox can send to: give its base http or https URL/],
+      ["127.0.0.1:4318", /isn't a collector/],
+      ["not a url", /isn't a collector/],
+      ["https://user:pass@otel.example.net", /no name or password/],
+      ["https://token@otel.example.net", /no name or password/],
+      ["https://otel.example.net/?api_key=abc", /no \?query or #fragment/],
+      ["https://otel.example.net/#k", /no \?query or #fragment/],
+      [`https://otel.example.net/${"a".repeat(2100)}`, /isn't a collector/],
+    ] as const)
+      b.no({ type: "set-export", by: b.me(), endpoint: bad }, why);
+    b.no({ type: "set-export", by: b.me(), endpoint: 42 as unknown as string }, /isn't a collector/);
+  });
+
   test("host jobs at once: 1 by default, so a second waits; raised to 2 by the person, two run", () => {
     const b = installed({ vm: false, host: true, github: false, noSecrets: false, ask: false });
     for (const id of ["h1", "h2"]) b.submit({ id, kind: "host", memoryGB: 1 });

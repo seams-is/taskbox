@@ -2,9 +2,10 @@
 // (the app-said op), the jobs that ended and how long they took, the work here now and the paired Macs by reach.
 // Counters run from this process's start; gauges are read from the model when asked. Names, units and attributes
 // are OpenTelemetry's (semconv 1.45: process and CI/CD metrics), in METRICS, so an OTLP exporter maps a snapshot
-// one to one. Nothing here is sent anywhere: taskbox about and the report show it.
+// one to one. Nothing here is sent anywhere unless the person sets a collector (otlp.ts): taskbox about and the report show it.
 import { awakeSince, isFinal, type Item, type Model, reach, type WorkKind, WORK_KINDS } from "../engine/index.ts";
 import { memoryOf, type ProcStats } from "./procstats.ts";
+import type { ExportStatus } from "./otlp.ts";
 
 // One row per metric: the snapshot field it is read from, and how OTel names it.
 export const METRICS = [
@@ -45,6 +46,7 @@ export interface Snapshot {
     errors: Record<string, number>;
   };
   workers: { available: number; busy: number; offline: number };
+  export?: ExportStatus; // the OTLP export's last result, while one is set (otlp.ts)
 }
 
 // Past this, the engine or the app warns (check taskbox-memory): about 75 MB holds 5,000 items today.

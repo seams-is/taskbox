@@ -279,6 +279,7 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | B.quit | quit | this Mac | this Mac |
 | B.offers | set-offers | this Mac | this Mac |
+| B.export | set-export | this Mac | this Mac |
 | B.wholeMac | set-whole-mac | this Mac | this Mac |
 | B.woke | woke | this Mac | this Mac |
 | B.facts | facts | this Mac | this Mac |

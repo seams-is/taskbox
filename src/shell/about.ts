@@ -5,6 +5,7 @@ import { LABEL } from "./launchagent.ts";
 import type { Runner } from "./run.ts";
 import { parseVmStat } from "./work/guard.ts";
 import type { Snapshot } from "./telemetry.ts";
+import type { ExportStatus } from "./otlp.ts";
 import { type Id, say } from "../copy/copy.ts";
 
 // What the agent knows of itself; the rest is read from the Mac.
@@ -211,5 +212,16 @@ export function telemetryLines(t: Snapshot): [Extract<Id, `about.label-${string}
     ["about.label-using", using],
     ["about.label-jobs", say("about.jobs", { running: n("executing") + n("finalizing"), queued: n("pending"), ended, failed })],
     ...(paired ? [["about.label-paired", say("about.paired", { reachable: w.available + w.busy, of: paired })] as [Extract<Id, `about.label-${string}`>, string]] : []),
+    ...(t.export ? [["about.label-export", exportText(t.export)] as [Extract<Id, `about.label-${string}`>, string]] : []),
   ];
+}
+
+// OTLP export (telemetry.md §7): where to, when it last went, and what didn't.
+export function exportText(x: ExportStatus): string {
+  return [
+    say("about.export-to", { url: x.endpoint }),
+    x.ok ? say("about.export-ok", { time: when(x.ok) }) : say("about.export-none"),
+    ...(x.failed ? [say("about.export-failed", { n: x.failures, time: when(x.failed.at), why: x.failed.why })] : []),
+    ...(x.dropped ? [say("about.export-dropped", { n: x.dropped })] : []),
+  ].join("; ");
 }

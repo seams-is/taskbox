@@ -12,6 +12,8 @@ taskbox log MAC --json           the last 100 lines of taskbox's own log (--sinc
 
 `about`'s `telemetry` is taskbox's own health since it started, in OpenTelemetry's names: its memory and CPU, the menu app's memory (Taskbox.app says it every minute), the work here, how jobs ended and how long they took, and the paired Macs answering. Taskbox warns under Needs you when it or the app uses over 1 GB, or a running job writes nothing and moves no step for an hour.
 
+To watch it over time, `taskbox export URL` sends the same figures and taskbox's log, secrets cut out, as OTLP/HTTP JSON to an OpenTelemetry collector every minute (off by default; turning it on asks for Touch ID or the Mac's password; `taskbox export off` stops it). `about` says when it last went and what didn't.
+
 Filing a bug: `taskbox report MAC` saves about, check, vm list, the log's last lines and every Mac's version in one file on this Mac and prints its path. Keys and tokens are cut out and it is sent nowhere: read it, then attach it.
 
 Then by what the Mac shows:
