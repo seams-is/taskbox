@@ -260,6 +260,22 @@ describe("VM jobs", () => {
     expect(await r.work.alive()).toEqual([]);
   });
 
+  test("a job mounts a bucket only as the Mac that sent it may: asked by that Mac's name, refused before the VM is made", async () => {
+    const r = rig();
+    const asked: string[] = [];
+    r.buckets = {
+      folder: (name, from) => (asked.push(`${name} for ${from}`), name === "pub" ? { folder: "/s/data/pub" } : { why: `${from} may not read ${name}` }),
+      rclone: async () => ({ dir: "/s/tools/rclone" }),
+    };
+    const image = `ghcr.io/cirruslabs/ubuntu@sha256:${"a".repeat(64)}`;
+    r.items.set("m1", item("m1", { kind: "linux" }));
+    r.orders.set("m1", { image, command: ["ls"], mounts: { pub: "ab".repeat(32), sec: "ab".repeat(32) } });
+    await r.work.handle({ do: "start-item", id: "m1", vm: "tb-m1" });
+    expect(asked).toEqual(["pub for mac-b", "sec for mac-b"]);
+    expect(of(r, "item-start-failed")[0]).toMatchObject({ id: "m1", reason: "prestart", why: "mac-b may not read sec" });
+    expect(r.mac.tartArgvs("run")).toEqual([]);
+  });
+
   test("a clone that fails is Failed vm; cleanup then removes whatever is left", async () => {
     const r = rig();
     r.items.set("j2", item("j2", { kind: "linux" }));

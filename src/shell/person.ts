@@ -14,7 +14,7 @@ import { signsInProcess } from "./sshsig.ts";
 import { say } from "../copy/copy.ts";
 
 export const PERSON_NS = "taskbox-person";
-export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers"] as const;
+export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers", "storage-close", "storage-delete", "bucket-remove", "bucket-set"] as const;
 export type PersonAction = (typeof PERSON_ACTIONS)[number];
 // The actions that always need the proof; set-offers needs it only to lower a setting, which the engine judges.
 const ALWAYS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac"] as const;
@@ -26,7 +26,7 @@ export const bothId = (o: Offers, account: string, caps?: Record<WorkKind, numbe
 
 // The settings a set-offers proof says yes to: what is on, and the caps when it sets them. The app makes the same
 // (Person.offersId in app/Sources/Actions.swift).
-export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private"] as const;
+export const OFFER_KEYS = ["vm", "host", "github", "noSecrets", "ask", "private", "storage"] as const;
 export const offersId = (o: Offers, caps?: Record<WorkKind, number>): string =>
   `${OFFER_KEYS.filter((k) => o[k]).join("+") || "none"}${caps ? `;${caps.macos},${caps.linux},${caps.host}` : ""}`;
 
@@ -42,6 +42,10 @@ export interface Proof {
 // The bytes signed: one field a line. Every field is a name, an id or a number, none of which holds a newline.
 // not copy: what a person's key signs
 export const proofText = (p: Omit<Proof, "sig">): string => `taskbox-person v1\n${p.mac}\n${p.on}\n${p.action}\n${p.id}\n${p.at}\n`;
+
+// What a storage-close yes names, and a bucket-set yes. The app makes the same (Person in app/Sources/Actions.swift).
+export const storageCloseId = (box: string, e: { now?: boolean; keep: boolean }): string => `${box};${e.now ? "now" : "later"};${e.keep ? "keep" : "delete"}`;
+export const bucketSetId = (b: { name: string; id: string; historyDays: number; expireDays?: number }): string => `${b.name};${b.id};${b.historyDays};${b.expireDays ?? "none"}`;
 
 export const needsPerson = (c: { type: string }): c is { type: (typeof ALWAYS)[number] } => (ALWAYS as readonly string[]).includes(c.type);
 
@@ -63,12 +67,23 @@ export function proofId(c: Command, box: string): string | undefined {
       return c.account?.name ?? "none";
     case "set-offers":
       return offersId(c.offers, c.caps);
+    // Storage closed now, or with its data deleted, or its kept data deleted: this Mac's store, named by the Mac,
+    // and for closing, how (so a yes to keeping the data is never a yes to deleting it).
+    case "storage-close":
+      return storageCloseId(box, c);
+    case "storage-delete":
+      return box;
+    // A bucket removed, or kept for less time: by name, and for a change, the settings it keeps (bucketSetId).
+    case "bucket-remove":
+      return c.name;
+    case "bucket-set":
+      return bucketSetId(c.bucket);
     default:
       return undefined;
   }
 }
 
-const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-whole-mac": "person.verb-set-whole-mac", "set-offers": "person.verb-set-offers" } as const satisfies Record<PersonAction, string>;
+const VERB = { approve: "person.verb-approve", deny: "person.verb-deny", "confirm-code": "person.verb-confirm-code", "set-up-again": "person.verb-set-up-again", remove: "person.verb-remove", "set-whole-mac": "person.verb-set-whole-mac", "set-offers": "person.verb-set-offers", "storage-close": "person.verb-storage-close", "storage-delete": "person.verb-storage-delete", "bucket-remove": "person.verb-bucket-remove", "bucket-set": "person.verb-bucket-set" } as const satisfies Record<PersonAction, string>;
 
 // Why proof doesn't show a person at mac said yes to command c on box, or undefined when it does.
 export function proofProblem(c: Command, proof: unknown, o: { box: string; mac: string; key: string | undefined; now: number }): string | undefined {

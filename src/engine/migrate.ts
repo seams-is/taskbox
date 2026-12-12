@@ -16,7 +16,8 @@ import { freshNeeds } from "./tables.ts";
 import type { Model, NeedState } from "./types.ts";
 import { NEED_STATES, NEEDS, SETUP_STEPS } from "./types.ts";
 
-type Saved = Omit<Model, "facts" | "settings" | "install" | "peers"> & {
+type Saved = Omit<Model, "facts" | "settings" | "install" | "peers" | "storage"> & {
+  storage?: Model["storage"];
   peers: Record<string, Model["peers"][string] & { pendingCancels?: unknown }>;
   install: Omit<Model["install"], "setup" | "state"> & { state: Model["install"]["state"] | "updating"; setup?: Record<string, { state: string; detail?: string } | undefined>; updating?: unknown; pending?: unknown; bad?: unknown; previous?: unknown };
   settings?: Partial<Omit<Model["settings"], "offers">> & { offers?: Partial<Model["settings"]["offers"]>; hostPolicy?: unknown };
@@ -25,7 +26,7 @@ type Saved = Omit<Model, "facts" | "settings" | "install" | "peers"> & {
 export function migrate(m: Saved, fresh: Model): Model {
   const old = m.install.setup ?? {};
   const setup = Object.fromEntries(SETUP_STEPS.map((s) => [s, old[s] ?? fresh.install.setup[s]])) as Model["install"]["setup"];
-  const { vm, host, github, noSecrets, ask, private: priv } = { ...fresh.settings.offers, ...m.settings?.offers };
+  const { vm, host, github, noSecrets, ask, private: priv, storage } = { ...fresh.settings.offers, ...m.settings?.offers };
   // An old step's state carries over; its words don't (they named a placeholder): the shell judges it again.
   const needs = m.settings?.needs ?? freshNeeds();
   if (!m.settings?.needs)
@@ -45,10 +46,11 @@ export function migrate(m: Saved, fresh: Model): Model {
     if (setup.agent.state !== "done") setup.agent = { state: "done", detail: say("setup.agent-done") };
     if (setup.pair.state !== "done") setup.pair = { state: "skipped", detail: say("setup.pair-later") };
   }
-  const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets, ask, ...(priv ? { private: true } : {}) }, needs };
+  const settings = { ...fresh.settings, ...m.settings, offers: { vm, host, github, noSecrets, ask, ...(priv ? { private: true } : {}), ...(storage ? { storage: true } : {}) }, needs };
   delete settings.hostPolicy;
   const { updating: _u, pending: _p, bad: _b, previous: _v, ...install } = m.install;
   if (install.state === "updating") install.state = "installed";
   const peers = Object.fromEntries(Object.entries(m.peers).map(([k, { pendingCancels: _c, ...p }]) => [k, p]));
-  return { ...m, install: { ...install, setup }, settings, peers, services: m.services ?? {}, facts: fresh.facts } as Model;
+  // Storage came in v4.0.0-rc.7: a state from before has none.
+  return { ...m, install: { ...install, setup }, settings, peers, services: m.services ?? {}, storage: m.storage ?? fresh.storage, facts: fresh.facts } as Model;
 }

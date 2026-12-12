@@ -5,7 +5,7 @@
 import { expect } from "bun:test";
 import { ask } from "../src/shell/socket.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
-import { e2e, macAt, until } from "./e2e-kit.ts";
+import { cli, e2e, macAt, twoMacs, until } from "./e2e-kit.ts";
 import { TART } from "./work-fake.ts";
 
 e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its result shows here; then lost contact", async (fm) => {
@@ -54,3 +54,29 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
   await until(fm, "lost contact", () => here.agent.view().alarms.some((a) => a.kind === "lost-contact" && a.peer === "box" && a.text.includes("running e2e-2:")), 400);
   expect(here.agent.view().peers[0]?.reach).not.toBe("fresh");
 }, 60_000);
+
+e2e("a bucket on a paired Mac: made, kept for less time and removed from this Mac's CLI, each loss of data on its person's one yes", async (fm) => {
+  const { here, box } = await twoMacs(fm, "vm,storage");
+  expect(box.agent.model.storage.state).toBe("on");
+  expect(await cli(fm, here, ["bucket", "mb", "art", "--on", "box", "--history", "7"])).toBe(0);
+  const made = box.agent.model.storage.buckets.art!;
+  expect(made.owner).toBe("mac-a");
+  const seen = (name: string) => () => !!here.agent.model.peers.box?.read?.status.storage?.buckets.some((b) => b.name === name);
+  await until(fm, "mac-a to read art on box", seen("art"));
+  // Keeping more takes no yes; keeping less takes this Mac's person, asked once, and named for the box.
+  expect(await cli(fm, here, ["bucket", "set", "art", "--on", "box", "--history", "14"])).toBe(0);
+  expect(here.app.asked).not.toContainEqual(expect.stringMatching(/^bucket-set/));
+  expect(await cli(fm, here, ["bucket", "set", "art", "--on", "box", "--history", "2"])).toBe(0);
+  expect(box.agent.model.storage.buckets.art!.historyDays).toBe(2);
+  expect(here.app.asked.filter((a) => a.startsWith("bucket-set"))).toEqual([`bucket-set art;${made.id};2;none`]);
+  expect(await cli(fm, here, ["bucket", "rb", "art", "--on", "box"])).toBe(0);
+  expect(here.app.asked.filter((a) => a.startsWith("bucket-remove"))).toEqual(["bucket-remove art"]);
+  expect(box.agent.model.storage.buckets.art?.state ?? "none").not.toBe("live");
+  // Taken without a yes (any process on this Mac), it is refused.
+  expect(await cli(fm, here, ["bucket", "mb", "art2", "--on", "box"])).toBe(0);
+  await until(fm, "mac-a to read art2 on box", seen("art2"));
+  here.app.stop();
+  const r = await ask(here.agent.d.paths.socket, { op: "bucket", do: "remove", name: "art2", on: "box" });
+  expect(r).toMatchObject({ ok: false, code: "needs-person" });
+  expect(box.agent.model.storage.buckets.art2!.state).toBe("live");
+}, 120_000);

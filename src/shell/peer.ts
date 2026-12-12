@@ -456,6 +456,14 @@ export class Peers {
         const r = a.outputsGot(String(m.body.id ?? ""), m.from);
         return reply(r.ok ? {} : { refused: r.why });
       }
+      // Buckets (storage/buckets.ts): this Mac's store gives an hour's key; a bucket's owner gives its key.
+      case "bucket-creds":
+        if (!paired) return notPaired();
+        return reply(await a.buckets.answerCreds(m.from, m.body));
+      case "bucket-key":
+        if (!paired) return notPaired();
+        a.d.log(say("peer.asked-key", { peer: m.from, name: String(m.body.bucket ?? "").slice(0, 63) }));
+        return reply(await a.buckets.answerKey(m.from, m.body));
       // A paired Mac manages this one (pairing is the consent): it may read about it and its VMs, and stop one.
       case "restart": {
         if (!paired) return notPaired();

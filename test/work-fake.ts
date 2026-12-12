@@ -315,6 +315,7 @@ export interface Rig {
   orders: Map<string, WorkOrder>;
   root: string;
   noSecrets: { on: boolean };
+  buckets?: WorkDeps["buckets"]; // this Mac's buckets, for jobs that mount one; none unless set
   disk: { free?: number; cores?: number }; // free bytes where Tart keeps images, and the Mac's cores; unknown unless set
   hub: RunnerHub & { deleted: number[]; jits: string[] };
 }
@@ -361,6 +362,9 @@ export function rig(): Rig {
     freeBytes: () => r.disk.free,
     get cores() {
       return r.disk.cores;
+    },
+    get buckets() {
+      return r.buckets;
     },
   };
   r.ctx = {

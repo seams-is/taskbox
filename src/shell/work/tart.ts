@@ -89,8 +89,9 @@ export class Tart {
   cloning = (image: string, vm: string, onLine: (l: string) => void): Child => this.p.start({ argv: [this.c.bin, "clone", image, vm], env: this.env, onLine });
   set = (vm: string, memoryMB: number, cpus?: number) => this.run(["set", vm, "--memory", String(memoryMB), ...(cpus ? ["--cpu", String(cpus)] : [])], 30_000);
 
-  boot(vm: string, onLine: (l: string) => void): Child {
-    return this.p.start({ argv: [this.c.bin, "run", vm, "--no-graphics", "--no-audio", "--no-clipboard", ...netArgs(this.c)], env: this.env, onLine });
+  // dirs: folders of this Mac shared into the VM (NAME:PATH:ro), read-only: a bucket's ciphertext and rclone.
+  boot(vm: string, onLine: (l: string) => void, dirs: string[] = []): Child {
+    return this.p.start({ argv: [this.c.bin, "run", vm, "--no-graphics", "--no-audio", "--no-clipboard", ...netArgs(this.c), ...dirs.flatMap((d) => ["--dir", d])], env: this.env, onLine });
   }
 
   // Every call into the guest is tart exec, through the VM's control socket, never over the network.

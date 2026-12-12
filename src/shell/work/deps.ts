@@ -19,6 +19,9 @@ export interface WorkDeps {
   onLine?(id: string, line: string): void; // an item's output, live, besides its log file
   cores?: number; // the Mac's CPU cores: a VM gets at most this less two
   freeBytes?(): number | undefined; // free space where Tart keeps its images
+  // Buckets on this Mac (storage/server.ts): each one's ciphertext folder, shared read-only into a job's VM when
+  // the Mac that sent the job may read it (or why not), and the rclone that mounts it there, for the VM's system.
+  buckets?: { folder(name: string, from: string): { folder: string } | { why: string }; rclone(os: "macos" | "linux"): Promise<{ dir: string } | { why: string }> };
 }
 
 export const BEAT_MS = 60_000;
@@ -41,7 +44,7 @@ export function keepLease(d: WorkDeps, ctx: ExecutorCtx, id: string, maxMinutes?
 // "No secrets" holds at this end too (invariant 10): work marked so, or any work on a box set so, never
 // receives a secret, and an order that carries one fails before it starts.
 export function secretsProblem(d: WorkDeps, it: Item, o: WorkOrder): string | undefined {
-  if (!o.secrets || !Object.keys(o.secrets).length) return undefined;
+  if (!Object.keys(o.secrets ?? {}).length && !Object.keys(o.mounts ?? {}).length) return undefined;
   if (it.noSecrets || d.noSecrets()) return say("job.no-secrets");
   return undefined;
 }

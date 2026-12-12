@@ -80,6 +80,9 @@ export interface WorkOrder {
   env?: Record<string, string>;
   // Never passed to work marked "no secrets", or to any work on a box set to take none.
   secrets?: Record<string, string>;
+  // Buckets on this Mac to mount read-only in the VM at ~/buckets/NAME, each with its key (hex): secrets, like
+  // secrets, so never on a "no secrets" box or job, and gone from disk once the job starts (docs/storage.md).
+  mounts?: Record<string, string>;
   // Paths inside the work folder to bring back, as one archive, once the item ends.
   outputs?: string[];
   // A VM's image, as Tart names it. Pinned by digest where it can be.
@@ -90,6 +93,7 @@ export interface WorkOrder {
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const BUCKET_NAME = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 // Why an order can't run, or undefined. Checked before anything starts, so a bad order fails as prestart.
 export function orderProblem(o: WorkOrder, vm: boolean): string | undefined {
@@ -104,6 +108,8 @@ export function orderProblem(o: WorkOrder, vm: boolean): string | undefined {
     const bad = imageProblem(o.image);
     if (bad) return bad;
   }
+  for (const [b, k] of Object.entries(o.mounts ?? {})) if (!BUCKET_NAME.test(b) || !/^[0-9a-f]{64}$/.test(k)) return say("order.mount", { name: b });
+  if (o.mounts && Object.keys(o.mounts).length && !vm) return say("order.mount-vm");
   if (o.cpus !== undefined && !(Number.isInteger(o.cpus) && o.cpus >= 1 && o.cpus <= 64)) return say("order.cpus");
   if (o.maxMinutes !== undefined && !(o.maxMinutes > 0)) return say("order.ceiling");
   return undefined;
@@ -115,7 +121,7 @@ const record = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v)
 // The payload as an order, or why it isn't one. Unknown fields are refused, so a typo never runs as a default.
 export function orderOf(p: Payload | undefined, vm: boolean): WorkOrder | string {
   if (!p) return say("order.none");
-  const known = ["source", "command", "env", "secrets", "outputs", "image", "cpus", "maxMinutes"];
+  const known = ["source", "command", "env", "secrets", "mounts", "outputs", "image", "cpus", "maxMinutes"];
   const extra = Object.keys(p).find((k) => !known.includes(k));
   if (extra) return say("order.unknown-field", { field: extra });
   const s = p.source as Record<string, unknown> | undefined;
@@ -124,6 +130,7 @@ export function orderOf(p: Payload | undefined, vm: boolean): WorkOrder | string
   if (!strings(p.command)) return say("order.command-must");
   if (p.outputs !== undefined && !strings(p.outputs)) return say("order.outputs-must");
   if ((p.env !== undefined && !record(p.env)) || (p.secrets !== undefined && !record(p.secrets))) return say("order.variables-must");
+  if (p.mounts !== undefined && !record(p.mounts)) return say("order.mounts-must");
   if (p.image !== undefined && typeof p.image !== "string") return say("order.image-must");
   if ((p.cpus !== undefined && typeof p.cpus !== "number") || (p.maxMinutes !== undefined && typeof p.maxMinutes !== "number")) return say("order.numbers-must");
   const o = p as unknown as WorkOrder;

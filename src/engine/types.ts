@@ -8,6 +8,11 @@ export const ITEM = ["asking", "waiting", "starting", "running", "ending", "done
 export const PAIRING = ["not-paired", "pairing", "paired", "key-changed"] as const;
 // A service: a short-lived server in its own Linux VM, reached from outside through a tunnel.
 export const SERVICE = ["starting", "live", "closing", "closed", "failed"] as const;
+// Storage: S3 buckets this Mac holds for itself and its paired Macs (an offer, off by default). On serves them;
+// winding-down serves them read-only until a date; closing stops serving; off-kept keeps the store on disk,
+// unserved, for a time. A bucket is live, or removing while its data is deleted.
+export const STORAGE = ["off", "on", "winding-down", "closing", "off-kept"] as const;
+export const BUCKET = ["live", "removing"] as const;
 // Computed fresh each turn: never stored.
 const CAPACITY = ["idle", "busy", "full"] as const;
 const HEALTH = ["ok", "needs-you", "failing"] as const;
@@ -18,6 +23,8 @@ type AdmissionState = (typeof ADMISSION)[number];
 export type ItemState = (typeof ITEM)[number];
 type PairingState = (typeof PAIRING)[number];
 export type ServiceState = (typeof SERVICE)[number];
+export type StorageState = (typeof STORAGE)[number];
+export type BucketState = (typeof BUCKET)[number];
 export type CapacityState = (typeof CAPACITY)[number];
 export type HealthState = (typeof HEALTH)[number];
 export type ReachState = (typeof REACH)[number];
@@ -259,6 +266,15 @@ export interface StatusAnswer {
   offered?: { type: OfferType; state: OfferState }[];
   noSecrets?: boolean;
   private?: boolean; // every job it takes is private
+  // Its storage, and the buckets it holds with their bytes. Older Macs, and Macs that never offered it, leave it out.
+  storage?: StorageStatus;
+}
+export interface StorageStatus {
+  state: StorageState;
+  until?: number;
+  up?: boolean;
+  why?: string;
+  buckets: { name: string; id: string; owner: string; level: BucketLevel; readers?: string[]; writers?: string[]; state: BucketState; historyDays: number; expireDays?: number; live?: number; history?: number; staged?: number }[];
 }
 
 export interface Peer {
@@ -292,6 +308,9 @@ export interface Offers {
   ask: boolean;
   // Every job this box takes is private, its GitHub jobs included. Older states and apps leave it out: off.
   private?: boolean;
+  // Storage: buckets held here for this Mac and its paired Macs, and the local encrypting endpoint. Older
+  // states and apps leave it out: off.
+  storage?: boolean;
 }
 
 export interface Settings {
@@ -336,6 +355,49 @@ export interface Facts {
   // This Mac's recent sleeps, newest last (B.woke): when it woke and how long it slept. A paired Mac's silence
   // while this one slept isn't held against it (observed.ts reach).
   slept?: { at: number; ms: number }[];
+  store?: StoreFacts; // while storage serves or closes
+}
+
+// A bucket's settings, as its owner (the Mac that made it) asks for them. Who reads is who holds its key, which
+// only its owner hands out (docs/storage.md): paired, every paired Mac (this one included); private, the owner and
+// the Macs listed. Writers: the owner and the Macs listed. History: old versions are kept this many days (0 to
+// HISTORY_MAX_DAYS). Expire: objects older than this many days are deleted. The host keeps no key.
+export const BUCKET_LEVELS = ["paired", "private"] as const;
+export type BucketLevel = (typeof BUCKET_LEVELS)[number];
+export const BUCKET_ID = /^[0-9a-f]{32}$/;
+export interface BucketSpec {
+  name: string;
+  // Random, made by the owner at mb: the bucket's identity, so a name removed and made again is a new bucket
+  // whose key no Mac already holds. Never changes.
+  id: string;
+  level: BucketLevel;
+  readers?: string[]; // private: the Macs besides the owner that may read
+  writers?: string[]; // besides the owner
+  historyDays: number;
+  expireDays?: number;
+}
+export interface Bucket extends BucketSpec {
+  state: BucketState;
+  owner: string;
+  since: number;
+}
+// The storage offer, and the buckets it holds: written by this Mac only. until: winding-down closes then;
+// off-kept deletes the kept store then. keep: what closing does with the store (chosen at the start, changeable
+// until it completes).
+export interface StorageRec {
+  state: StorageState;
+  since: number;
+  until?: number;
+  keep?: boolean;
+  buckets: Record<string, Bucket>;
+}
+// The store as the shell last read it (observed, never stored): whether it serves, and each bucket's bytes on
+// disk (ciphertext: live objects, old versions, and parts of uploads in progress).
+export interface StoreFacts {
+  up: boolean;
+  why?: string; // it doesn't serve: what happened and what to do
+  usage: Record<string, { live: number; history: number; staged: number }>;
+  at: number;
 }
 
 export interface Model {
@@ -347,6 +409,7 @@ export interface Model {
   warm: Record<string, Warm>;
   peers: Record<string, Peer>;
   settings: Settings;
+  storage: StorageRec;
   facts: Facts;
 }
 
@@ -391,7 +454,16 @@ export type Command =
   // Quit: taskbox stops on this Mac (the app's Quit, taskbox quit). Only this Mac quits itself.
   | { type: "quit"; by: By }
   // Connect GitHub for GitHub jobs, for this org: the person's browser makes the App (GH1). Again, it starts over.
-  | { type: "connect-github"; by: By; org: string };
+  | { type: "connect-github"; by: By; org: string }
+  // Storage (ST rows): wind down (days, then closing) or close now, keeping the store or deleting it; cancel a
+  // wind-down; delete a kept store now.
+  | { type: "storage-close"; by: By; now?: boolean; days?: number; keep: boolean }
+  | { type: "storage-cancel"; by: By }
+  | { type: "storage-delete"; by: By }
+  // A bucket here, from its owner (BK rows): made, its settings changed, or removed with its data and history.
+  | { type: "bucket-create"; by: By; bucket: BucketSpec }
+  | { type: "bucket-set"; by: By; bucket: BucketSpec }
+  | { type: "bucket-remove"; by: By; name: string };
 
 export type Fact =
   | { type: "tick" }
@@ -446,7 +518,10 @@ export type Fact =
   | { type: "peer-told"; peer: string; id: string; text: string }
   // This Mac's person key moved (rc.6): peer still pins the old one. lost: no handover can be made for it.
   | { type: "handover-due"; peer: string; lost?: boolean }
-  | { type: "handover-taken"; peer: string };
+  | { type: "handover-taken"; peer: string }
+  // The store stopped serving (closing is done); a bucket's data and history are deleted.
+  | { type: "storage-closed" }
+  | { type: "bucket-gone"; name: string };
 
 // Who may send each command: the one list the engine checks (engine.ts authorize). "here": only this Mac, from
 // its person, app or CLI. "paired": this Mac or a Mac paired with it, which may send work, end its own, and
@@ -481,6 +556,13 @@ export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
   "hand-over": "paired", // its own person key only
   quit: "here",
   "connect-github": "here",
+  "storage-close": "here",
+  "storage-cancel": "here",
+  "storage-delete": "here",
+  // From the bucket's owner, here or a paired Mac (BK rows check it is the owner).
+  "bucket-create": "paired",
+  "bucket-set": "paired",
+  "bucket-remove": "paired",
 };
 export const isCommandType = (t: unknown): t is Command["type"] => typeof t === "string" && Object.hasOwn(SENDERS, t);
 
@@ -513,11 +595,14 @@ export type Effect =
   | { do: "remove-folder"; id: string }
   // GitHub's page to make the App opens in the person's browser here, and the shell reports what comes back.
   | { do: "connect-github"; org: string; attempt: number }
+  // Storage: a bucket's data and history deleted (BK3), and the whole store deleted from disk (entering Off).
+  | { do: "delete-bucket"; name: string }
+  | { do: "delete-store" }
   | { do: "log"; text: string }
   | { do: "log-bug"; text: string };
 
 export const EFFECTS: readonly Effect["do"][] = [
   "open-setup", "announce", "unregister-agent", "delete-own-files",
   "run-removal", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
-  "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "remove-folder", "connect-github", "log", "log-bug",
+  "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "remove-folder", "connect-github", "delete-bucket", "delete-store", "log", "log-bug",
 ];

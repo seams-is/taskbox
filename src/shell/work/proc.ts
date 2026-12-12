@@ -104,7 +104,7 @@ export async function lines(s: ReadableStream<Uint8Array>, onLine: (l: string) =
 
 export function realProcs(clock: Clock = realClock): Procs {
   const start = (o: StartOpts, keep?: { out: Kept; err: Kept; over?: true }): Child => {
-    if (process.env.TASKBOX_TEST === "1" && process.env.TASKBOX_REAL_TART !== "1") throw new Error("real processes were started inside a unit test"); // not copy: only a unit test sees it
+    if (process.env.TASKBOX_TEST === "1" && process.env.TASKBOX_REAL_TART !== "1" && process.env.TASKBOX_REAL_STORAGE !== "1") throw new Error("real processes were started inside a unit test"); // not copy: only a unit test sees it
     // Files go in and out by descriptor, closed here once the child has them.
     const inFd = typeof o.stdin === "object" ? openSync(o.stdin.file, "r") : undefined;
     const outFd = o.stdout ? openSync(o.stdout.file, "w", 0o600) : undefined;
