@@ -203,6 +203,24 @@ test.serial("time: 10,000 log lines take at most 120 ms", () => {
   expect(readFileSync(f.log, "utf8").split("\n")).toHaveLength(10_001);
 }, LONG);
 
+// A step that fires copies the model once, with the engine's own copy (engine.ts copy, about 5x structuredClone's
+// speed), and a save serialises it without copying. At 5,000 items: a job's start 45 ms in the soak (67 ms when
+// both used structuredClone), save 2.5 ms (7 ms), step(facts) 10 ms (13 ms).
+test.serial("count: a step and a save use no structuredClone of the model", () => {
+  const b = withItems(1000);
+  const real = globalThis.structuredClone;
+  let n = 0;
+  globalThis.structuredClone = ((v: unknown, o?: StructuredSerializeOptions) => (n++, real(v, o))) as typeof structuredClone;
+  try {
+    const r = step(b.m, { type: "facts", facts: { ramGB: 63 } }, b.now);
+    expect(r.fired.length).toBeGreaterThan(0);
+    save(join(tmp("bench-"), "state.json"), r.model, freshShell());
+  } finally {
+    globalThis.structuredClone = real;
+  }
+  expect(n).toBe(0);
+}, LONG);
+
 // taskbox job logs, following a job that prints nothing for a minute: how often it asks, and what each Mac signs.
 // Today at most 9 reads a minute, each held by the agent until there is something to show (LOG_WAIT_MS); 60
 // before, one a second, each a signed exchange on both Macs when the job is on a paired Mac.
