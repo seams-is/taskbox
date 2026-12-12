@@ -6,9 +6,11 @@ Start with these three, in this order, for any Mac:
 
 ```
 taskbox status MAC --json        its word, work, services and what needs you
-taskbox about MAC --json         which taskbox runs, since when and why, launchd, the app and CLI, Tart, disk, memory, Tailscale
+taskbox about MAC --json         which taskbox runs, since when and why, launchd, the app and CLI, Tart, disk, memory, Tailscale, and its own health
 taskbox log MAC --json           the last 100 lines of taskbox's own log (--since 1h, --follow)
 ```
+
+`about`'s `telemetry` is taskbox's own health since it started, in OpenTelemetry's names: its memory and CPU, the menu app's memory while it is open, the work here, how jobs ended and how long they took, and the paired Macs answering. Taskbox warns under Needs you when its background process uses over 250 MB or the menu app over 200 MB, or a running job writes nothing and moves no step for an hour.
 
 Filing a bug: `taskbox report MAC` saves about, check, vm list, the log's last lines and every Mac's version in one file on this Mac and prints its path. Keys and tokens are cut out and it is sent nowhere: read it, then attach it.
 

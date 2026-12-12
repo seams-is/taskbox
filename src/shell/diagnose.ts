@@ -3,7 +3,7 @@
 import { say } from "../copy/copy.ts";
 import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CHECK_INFO, OFFER_NAMES, type OfferRow } from "../engine/index.ts";
+import { CHECK_INFO, OFFER_NAMES, type OfferRow, stuckText } from "../engine/index.ts";
 const RELEASES_REPO = "seams-is/taskbox";
 
 export const LOG_MAX = 64 * 1024; // the most of the log one answer carries: it crosses to a paired Mac whole
@@ -112,7 +112,8 @@ export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 // taskbox check's lines: each failing check and each service waiting on a person, with its fix.
 // fileVault: on, its effect is said once, last: the person's choice, never something to fix.
-export function checkLines(name: string, failing: string[], offered: OfferRow[] = [], fileVault?: boolean, w: Where = {}): string[] {
+// stuck: the jobs check job-stuck names, where the Mac says.
+export function checkLines(name: string, failing: string[], offered: OfferRow[] = [], fileVault?: boolean, w: Where = {}, stuck?: string[]): string[] {
   // A service's own check is said once, on the service it holds.
   const checks = failing.filter((c) => !CHECK_INFO[c as keyof typeof CHECK_INFO]?.row);
   const waiting = offered.filter((o) => o.needsYou);
@@ -121,7 +122,8 @@ export function checkLines(name: string, failing: string[], offered: OfferRow[] 
   return [
     ...checks.map((c) => {
       const i = CHECK_INFO[c as keyof typeof CHECK_INFO];
-      return i ? (i.fix ? say("diagnose.fails", { mac: name, text: i.text, fix: commandFor(i.fix, w) }) : `${name}: ${i.text}`) : say("diagnose.unknown-check", { mac: name, check: c });
+      const text = c === "job-stuck" ? stuckText(stuck) : i?.text;
+      return i ? (i.fix ? say("diagnose.fails", { mac: name, text: i.text, fix: commandFor(i.fix, w) }) : `${name}: ${text}`) : say("diagnose.unknown-check", { mac: name, check: c });
     }),
     ...waiting.map((o) => (o.action ? say("diagnose.waiting-fix", { mac: name, offer: OFFER_NAMES[o.type], detail: o.detail ?? "", fix: commandFor(o.action, w) }) : `${name}: ${OFFER_NAMES[o.type]}: ${o.detail}`)),
     ...fv,

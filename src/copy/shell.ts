@@ -329,6 +329,18 @@ export const SHELL = {
   "about.disk-free": { kind: "label", text: "{n} GB free, as Finder counts it" },
   "about.gb-free": { kind: "label", text: "{n} GB free" },
   "about.pressure": { kind: "label", text: "pressure {pressure}" },
+  // taskbox's own health (telemetry.ts), since this taskbox started.
+  "about.label-using": { kind: "label", text: "using" },
+  "about.label-jobs": { kind: "label", text: "jobs" },
+  "about.label-paired": { kind: "label", text: "paired" },
+  "about.using": { kind: "label", text: "taskbox {memory} of memory, {cpu} s of CPU in {up}" },
+  "about.using-app": { kind: "label", text: "Taskbox.app {memory}, open {up}" },
+  "about.app-quiet": { kind: "label", text: "Taskbox.app isn't open" },
+  "about.jobs": { kind: "label", text: "{running} running, {queued} queued; since taskbox started, {ended} ended, {failed} of them failed" },
+  "about.paired": { kind: "label", text: "{reachable} of {of} paired Macs answering" },
+  "about.mins": { kind: "label", text: "{n} min" },
+  "about.hours": { kind: "label", text: "{n} h" },
+  "about.days": { kind: "label", text: "{n} d" },
   // The background process's own faults, in its log: what it was doing, and what went wrong.
   "log.bug": { kind: "bug", text: "bug: {what}: {why}. This is {BUG}." },
   "log.bug-plain": { kind: "bug", text: "bug: {why}. This is {BUG}." },
