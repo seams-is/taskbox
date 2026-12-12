@@ -5,7 +5,7 @@
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NAME } from "./dev.ts";
-import { checkLoaded, create, INSTALL, migrate, type Model, stored } from "../engine/index.ts";
+import { checkLoaded, create, INSTALL, migrate, type Model, type stored, storedView } from "../engine/index.ts";
 import { say } from "../copy/copy.ts";
 
 export interface Paths {
@@ -76,7 +76,7 @@ export function dropDamaged(dir: string, now: number): string[] {
 }
 
 export function save(path: string, model: Model, shell: ShellRecord): void {
-  const text = `${JSON.stringify({ v: 1, model: stored(model), shell } satisfies Saved)}\n`;
+  const text = `${JSON.stringify({ v: 1, model: storedView(model), shell } satisfies Saved)}\n`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.tmp-${process.pid}`;
   const fd = openSync(tmp, "w", 0o600);
