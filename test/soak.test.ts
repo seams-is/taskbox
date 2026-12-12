@@ -16,14 +16,14 @@ const SAMPLE = LONG ? 10 : 1;
 // The heap is a sawtooth, rising 10-20 KB a turn for tens of turns before a drop, so the short soak's 20 turns
 // hold it only to a loose slope and catch a big leak (100 items kept a watch line); the long soak holds it to
 // 2 KB a turn and catches three items a watch line. Today, short: the slope 4-5 KB a turn, the leak 240-275 KB.
-// Long (1,000 turns): the heap 9 MB, its slope about 120 B a turn, the leak's 7.3 KB; resident 55-90 MB from
-// sample to sample, its halves' medians within 3 MB, the leak's 17 MB apart.
+// Long (1,000 turns): the heap 9 MB, its slope 110-120 B a turn, the leak's 7.3-7.7 KB; resident 55-90 MB from
+// sample to sample, its halves' medians 3 MB down to 5 MB up (the short soak's within 3.4 MB), the leak's 9-17 MB.
 const HEAP_SLOPE = LONG ? 2_000 : 50_000;
 const LEAK = LONG ? 3 : 100;
-const RSS_RISE = 32e6;
-// Today a job's start-item comes about 70 ms after its submit (300 ms at most), in the same turn: most of it the
-// engine copying the 5,000-item model for each change and the save. Checked only with TASKBOX_SOAK=1.
-const START_MS = 500;
+const RSS_RISE = 10e6;
+// Today a job's start-item comes about 70 ms after its submit (median; 300-500 ms at most), in the same turn: most
+// of it the engine copying the 5,000-item model for each change and the save. Checked only with TASKBOX_SOAK=1.
+const START_MS = 100;
 
 interface Sample {
   turn: number;
