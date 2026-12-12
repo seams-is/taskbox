@@ -43,8 +43,6 @@ export const SHELL = {
   // Updates (update/restart.ts): Sparkle updates the app; the background process restarts on it.
   "update.restarting": { kind: "progress", text: "the app here is v{version} now, updated from v{from}; restarting on it" },
   "update.app-closed": { kind: "fix", text: "Taskbox isn't open on {mac}, so nothing there checks for updates: open Taskbox on {mac} (Screen Sharing works for a Mac you reach remotely), then try again" },
-  // Taskbox's own figures (app-said) that aren't numbers taskbox takes.
-  "telemetry.app-unread": { kind: "bug", text: "Taskbox.app sent figures of itself that taskbox can't take ({said}): this is {BUG}" },
   // What Taskbox said of its last update check (about.ts updateSaidText), in taskbox about, status and the log.
   "update.said-found": { kind: "progress", text: "checked at {time}: v{version} is installing, and taskbox restarts on it once no work runs" },
   "update.said-ready": { kind: "fix", text: "checked at {time}: v{version} is ready, and waits for you because Install updates automatically is off in Taskbox's settings: choose Install Update in Taskbox's update window, or Check for Updates… in Taskbox's menu to show it again" },
@@ -117,8 +115,10 @@ export const SHELL = {
   // Room for a VM on this Mac (work/guard.ts).
   "guard.vms-uncounted": { kind: "label", text: "the running VMs couldn't be counted" },
   "guard.macos-full": { kind: "label", text: "macOS full: {n} macOS VMs run, Apple's limit" },
-  "guard.memory-unread": { kind: "label", text: "free memory couldn't be read" },
-  "guard.memory-full": { kind: "label", text: "memory full: {free} GB free, {need} GB needed" },
+  "guard.memory-unread": { kind: "bug", text: "this Mac's memory size couldn't be read, so nothing starts until it can. This is {BUG}." },
+  "guard.budget-full": { kind: "fix", text: "VM budget full: {used} of {total} GB used by running VMs; it starts when one ends, or send it with a smaller --memory" },
+  "guard.pressure": { kind: "fix", text: "the Mac is under memory pressure ({level}); waiting: it starts once pressure is back to normal, or quit apps on this Mac to free memory" },
+  "guard.pressure-unread": { kind: "bug", text: "macOS's memory pressure couldn't be read, so nothing starts until it can. This is {BUG}." },
   // GitHub, as setup's step and the runners read it (setup/github.ts, hub.ts).
   "need.github-blip": { kind: "progress", text: "GitHub jobs stay on: one read of GitHub failed ({why}); after {n} in a row they stop until GitHub answers" },
   "github.offline": { kind: "progress", text: "GitHub couldn't be reached (is this Mac online?): retrying each minute" },
@@ -330,7 +330,7 @@ export const SHELL = {
   "about.softnet": { kind: "label", text: "Softnet in place" },
   "about.no-softnet": { kind: "label", text: "Softnet not in place" },
   "about.disk-free": { kind: "label", text: "{n} GB free, as Finder counts it" },
-  "about.gb-free": { kind: "label", text: "{n} GB free" },
+  "about.vm-budget": { kind: "label", text: "VM budget {total} GB, {used} GB used by running VMs" },
   "about.pressure": { kind: "label", text: "pressure {pressure}" },
   // taskbox's own health (telemetry.ts), since this taskbox started.
   "about.label-using": { kind: "label", text: "using" },
@@ -338,7 +338,7 @@ export const SHELL = {
   "about.label-paired": { kind: "label", text: "paired" },
   "about.using": { kind: "label", text: "taskbox {memory} of memory, {cpu} s of CPU in {up}" },
   "about.using-app": { kind: "label", text: "Taskbox.app {memory}, open {up}" },
-  "about.app-quiet": { kind: "label", text: "Taskbox.app said nothing in the last 3 min (closed, or older than this taskbox)" },
+  "about.app-quiet": { kind: "label", text: "Taskbox.app isn't open" },
   "about.jobs": { kind: "label", text: "{running} running, {queued} queued; since taskbox started, {ended} ended, {failed} of them failed" },
   "about.paired": { kind: "label", text: "{reachable} of {of} paired Macs answering" },
   "about.mins": { kind: "label", text: "{n} min" },

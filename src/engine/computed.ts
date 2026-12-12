@@ -2,7 +2,7 @@
 // so there is nothing to go stale. Their declared transitions cover every change between their states.
 import { say } from "../copy/copy.ts";
 import { ISSUES } from "./report.ts";
-import { BEAT_GRACE_MS, MACOS_VM_LIMIT, MEMORY_SPARE_GB, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS } from "./time.ts";
+import { BEAT_GRACE_MS, MACOS_VM_LIMIT, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS, vmBudgetGB } from "./time.ts";
 import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, Settings, WorkKind } from "./types.ts";
 import { CONNECTING, isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
 
@@ -121,7 +121,7 @@ export function room(m: Model, need: { kind: WorkKind; memoryGB: number; wholeMa
   if (l.wholeMac) return say("room.whole-mac");
   if (need.wholeMac && (l.perKind.macos || l.perKind.linux || l.perKind.host)) return say("room.alone");
   if (need.kind === "macos" && l.macosVms >= MACOS_VM_LIMIT) return say("room.full", { kind: KIND_WORD.macos });
-  if (l.memoryGB + need.memoryGB + MEMORY_SPARE_GB > m.facts.ramGB) return say("room.memory-full");
+  if (l.memoryGB + need.memoryGB > vmBudgetGB(m.facts.ramGB)) return say("room.memory-full");
   if (l.perKind[need.kind] >= m.settings.caps[need.kind]) return say("room.full", { kind: KIND_WORD[need.kind] });
   return undefined;
 }
@@ -165,8 +165,9 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   "person-key": { blocks: "none", fix: say("app.accept-key"), needsYou: true, text: say("check.person-key") },
   // Blocks no work: paired Macs refuse this Mac's approvals until the old key hands over to the new one.
   "person-handover": { blocks: "none", fix: say("app.hand-over-key"), needsYou: true, text: say("check.person-handover") },
-  // Blocks no work: taskbox or its menu app holds more memory than it ever should (src/shell/telemetry.ts).
+  // Blocks no work: taskbox, or its menu app, holds more memory than it ever should (src/shell/telemetry.ts).
   "taskbox-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.taskbox-memory", { issues: ISSUES }) },
+  "app-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.app-memory", { issues: ISSUES }) },
   // Blocks no work: a running job wrote nothing and moved no step for 60 min. Named where the Mac says which.
   "job-stuck": { blocks: "none", fix: "", needsYou: true, text: say("check.job-stuck") },
 

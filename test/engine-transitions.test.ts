@@ -376,7 +376,7 @@ describe("Item", () => {
 
   test("W15: a job that never fits is held, tried again after 15 s, doubling to 2 min, logged once per reason; room freed by an ending lets it try at once", () => {
     const b = installed();
-    const full = "memory full: 2.0 GB free, 12.0 GB needed";
+    const full = "VM budget full: 40 of 48 GB used by running VMs";
     b.submit({ id: "big" });
     b.submit({ id: "other", memoryGB: 2 });
     expect(b.item("big").state).toBe("starting");
@@ -850,7 +850,7 @@ describe("Service", () => {
     no({ id: "web" }, /web is starting/);
     b.submit({ id: "job-1" });
     no({ id: "job-1" }, /item's id/);
-    no({ memoryGB: 100 }, /memory full/);
+    no({ memoryGB: 100 }, /VM budget full/);
     b.ok({ type: "pause", by: b.me() });
     no({}, /can't start a service now: paused/);
     const n = installed({ ...ALL_OFFERS, noSecrets: true }, MANY);

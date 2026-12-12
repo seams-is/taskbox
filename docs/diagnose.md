@@ -10,7 +10,7 @@ taskbox about MAC --json         which taskbox runs, since when and why, launchd
 taskbox log MAC --json           the last 100 lines of taskbox's own log (--since 1h, --follow)
 ```
 
-`about`'s `telemetry` is taskbox's own health since it started, in OpenTelemetry's names: its memory and CPU, the menu app's memory (Taskbox.app says it every minute), the work here, how jobs ended and how long they took, and the paired Macs answering. Taskbox warns under Needs you when it or the app uses over 1 GB, or a running job writes nothing and moves no step for an hour.
+`about`'s `telemetry` is taskbox's own health since it started, in OpenTelemetry's names: its memory and CPU, the menu app's memory while it is open, the work here, how jobs ended and how long they took, and the paired Macs answering. Taskbox warns under Needs you when its background process uses over 250 MB or the menu app over 200 MB, or a running job writes nothing and moves no step for an hour.
 
 To watch it over time, `taskbox export URL` sends the same figures and taskbox's log, secrets cut out, as OTLP/HTTP JSON to an OpenTelemetry collector every minute (off by default; turning it on asks for Touch ID or the Mac's password; `taskbox export off` stops it). `about` says when it last went and what didn't.
 

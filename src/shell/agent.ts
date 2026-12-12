@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { type Clock, within } from "./clock.ts";
 import {
-  type Account, type By, type Code, type Command, create, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
+  type Account, type By, type Code, type Command, create, load as loadOf, type JobProgress, progressProblem, STEP_NAME_MAX, idle, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD, UPDATE_STATES, type UpdateSaid, updateSaidText } from "./about.ts";
@@ -26,7 +26,7 @@ import { archiveProblem, chunkOf, Incoming, stagingProblem, sweep } from "./uplo
 import { randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { Exporter, type PostFetch } from "./otlp.ts";
-import { type ProcStats, read as readStats } from "./procstats.ts";
+import { other as otherStats, type ProcStats, read as readStats } from "./procstats.ts";
 import { Recorder, stuckJobs } from "./telemetry.ts";
 import { type Id, say } from "../copy/copy.ts";
 
@@ -112,10 +112,12 @@ export interface AgentDeps {
   restartDue?(): string | undefined;
   // Connect GitHub: the person's browser makes the App (setup/github.ts githubConnector), reporting what comes back.
   connect?(e: { org: string; attempt: number }, report: (f: Fact) => void): Promise<void>;
-  // This process's memory, CPU and uptime (procstats.ts): a test's own figures, or read in process.
+  // This process's memory, CPU and uptime, and Taskbox.app's by its pid (procstats.ts): a test's own figures,
+  // or read in process.
   stats?(): ProcStats;
   // How the OTLP export posts to the collector (otlp.ts): a test's own, or fetch.
   otlpFetch?: PostFetch;
+  appStats?(pid: number): { footprint: number; uptime: number } | undefined;
 }
 
 // A VM of taskbox's, and what it is for, as taskbox vm list shows it.
@@ -178,7 +180,12 @@ export class Agent {
   readonly exporter: Exporter;
 
   constructor(readonly d: AgentDeps) {
-    this.telemetry = new Recorder(d.clock.now(), d.stats ?? (() => readStats()));
+    const app = d.appStats ?? otherStats;
+    this.telemetry = new Recorder(d.clock.now(), d.stats ?? (() => readStats()), () => {
+      const pid = [...this.appPids.keys()].at(-1);
+      const f = pid ? app(pid) : undefined;
+      return pid && f ? { pid, ...f } : undefined;
+    });
     this.exporter = new Exporter({
       clock: d.clock,
       endpoint: () => this.model?.settings.export?.endpoint,
@@ -188,6 +195,18 @@ export class Agent {
       known: () => this.tokens.values(),
       ...(d.otlpFetch ? { fetch: d.otlpFetch } : {}),
     });
+  }
+
+  // Taskbox.app's pids, from its open watches that the socket's caller check says are Taskbox.app's (service.ts):
+  // the newest is the one whose memory taskbox reads. Each counts its watches.
+  private appPids = new Map<number, number>();
+  appWatch(pid: number): () => void {
+    this.appPids.set(pid, (this.appPids.get(pid) ?? 0) + 1);
+    return () => {
+      const n = (this.appPids.get(pid) ?? 1) - 1;
+      if (n > 0) this.appPids.set(pid, n);
+      else this.appPids.delete(pid);
+    };
   }
 
   get now(): number {
@@ -427,19 +446,6 @@ export class Agent {
     return { ok: true };
   }
 
-  // Taskbox tells its own memory (phys_footprint), uptime and pid every 60 s while open (AppFigures.swift): kept,
-  // in memory only, for taskbox about and check taskbox-memory; shown while under 3 min old.
-  saidApp(req: Record<string, unknown>): { ok: true } | { ok: false; why: string } {
-    const num = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined);
-    const footprint = num(req.footprint, 2 ** 50);
-    const uptime = num(req.uptime, 10 * 365 * 86_400);
-    const pid = num(req.pid, 2 ** 31 - 1);
-    if (footprint === undefined || uptime === undefined || pid === undefined || !Number.isInteger(pid) || pid < 1)
-      return { ok: false, why: say("telemetry.app-unread", { said: JSON.stringify({ footprint: req.footprint, uptime: req.uptime, pid: req.pid }).slice(0, 200) }) };
-    this.telemetry.app = { at: this.now, pid, uptime, footprint: Math.round(footprint) };
-    return { ok: true };
-  }
-
   // A person's or agent's command at this Mac. proof: a person's yes, made by Taskbox.app (person.ts).
   local(body: CommandBody, proof?: Proof, payload?: Payload, token?: string): Answer {
     return this.command({ ...body, by: { mac: this.model.self.name, at: this.now } } as Command, proof, payload, token);
@@ -553,6 +559,7 @@ export class Agent {
       updates: { open: this.appOpen > 0, ...(this.updateSaid ? { said: this.updateSaid } : {}) },
       telemetry: { ...this.telemetry.snapshot(this.model, this.now), ...(this.exporter.status ? { export: { ...this.exporter.status } } : {}) },
       ...mac,
+      memory: { ...mac.memory, ...(mac.memory.vmBudgetGB !== undefined ? { vmsGB: loadOf(this.model).memoryGB } : {}) },
     };
     return JSON.parse(scrub(JSON.stringify(about), this.tokens.values())) as About;
   }
@@ -714,10 +721,12 @@ export class Agent {
     if (addresses) this.peers.saw(addresses, names);
     // The tailnet is read by address; the engine wants each paired Mac's name.
     if (facts.tailnet && addresses) facts.tailnet = { ...facts.tailnet, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
-    // taskbox's own warnings (telemetry.ts): its memory or the app's past 1 GB, and a running job gone quiet.
+    // taskbox's own warnings (telemetry.ts): its memory or the app's past their lines, and a running job gone quiet.
     // Without the host's facts this turn, the checks it raised stand.
-    const failing = facts.failing ? [...facts.failing] : this.model.facts.failing.filter((c) => c !== "taskbox-memory" && c !== "job-stuck");
-    if (this.telemetry.memoryHigh(this.now)) failing.push("taskbox-memory");
+    const failing = facts.failing ? [...facts.failing] : this.model.facts.failing.filter((c) => !["taskbox-memory", "app-memory", "job-stuck"].includes(c));
+    const high = this.telemetry.memoryHigh();
+    if (high.engine) failing.push("taskbox-memory");
+    if (high.app) failing.push("app-memory");
     const stuck = stuckJobs(this.model, this.now, (id) => statSync(folderIn(this.itemDir(id)).log, { throwIfNoEntry: false })?.mtimeMs);
     if (stuck.length) failing.push("job-stuck");
     const r = this.shell.starts;

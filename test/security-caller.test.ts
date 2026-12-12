@@ -43,7 +43,6 @@ describe("what only Taskbox.app sends", () => {
     expect(fromAppOnly({ op: "setup", proof: {} })).toBe(true);
     expect(fromAppOnly({ op: "answer-ask", id: "x", why: "no" })).toBe(true);
     expect(fromAppOnly({ op: "update-said", state: "done" })).toBe(true);
-    expect(fromAppOnly({ op: "app-said", footprint: 1, uptime: 1, pid: 1 })).toBe(true);
     for (const op of ["view", "watch", "command", "ask-person", "recheck", "setup", "pair", "macs", "upload", "logs", "quit", "update", "remove-plan"]) expect([op, fromAppOnly({ op })]).toEqual([op, false]);
   });
 });
@@ -59,17 +58,15 @@ describe("the socket takes them only from Taskbox.app", () => {
       expect(await ask(sock, { op: "command", event: { type: "set-offers", offers: want }, proof: yes })).toMatchObject(refused);
       expect(await ask(sock, { op: "answer-ask", id: "x", proof: yes })).toMatchObject(refused);
       expect(await ask(sock, { op: "update-said", state: "done" })).toMatchObject(refused);
-      expect(await ask(sock, { op: "app-said", footprint: 3e9, uptime: 60, pid: 42 })).toMatchObject(refused);
-      expect(a.agent.telemetry.app).toBeUndefined();
       expect(a.agent.model.settings.offers).toEqual(SAFE);
-      expect(logs.filter((l) => l.startsWith("refused "))).toHaveLength(4);
+      expect(logs.filter((l) => l.startsWith("refused "))).toHaveLength(3);
       expect(logs[0]).toContain("refused command from a process that isn't Taskbox.app");
       // The CLI's own requests don't need it.
       expect(await ask(sock, { op: "view" })).toMatchObject({ ok: true, name: "box" });
       expect(await ask(sock, { op: "command", event: { type: "pause" } })).toMatchObject({ ok: true });
     });
     // Each connection's audit token, as the kernel kept it: 32 bytes.
-    expect(tokens).toHaveLength(4);
+    expect(tokens).toHaveLength(3);
     for (const t of tokens) expect(t?.length).toBe(32);
   });
 
