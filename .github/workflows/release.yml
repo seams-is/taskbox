@@ -118,7 +118,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
-          flags=(--draft --verify-tag --title "workshop ${VERSION}" --notes "workshop ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}.")
+          flags=(--draft --verify-tag --title "Workshop ${VERSION}" --notes "Workshop ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}.")
           [[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)
           gh release create "v${VERSION}" "${flags[@]}" "$out"/*
           {

@@ -55,7 +55,7 @@ export function itemXml(i: Item): string {
   const url = zipUrl(i.version, i.zip);
   return [
     "    <item>",
-    `      <title>workshop ${i.version}</title>`,
+    `      <title>Workshop ${i.version}</title>`,
     `      <link>https://github.com/${REPO}/releases/tag/v${i.version}</link>`,
     `      <pubDate>${i.date.toUTCString()}</pubDate>`,
     `      <sparkle:version>${bundleVersion(i.version)}</sparkle:version>`,
@@ -94,7 +94,7 @@ export function appcast(item: Item, published?: string): string {
     '<?xml version="1.0" encoding="utf-8"?>',
     '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">',
     "  <channel>",
-    "    <title>workshop</title>",
+    "    <title>Workshop</title>",
     `    <link>${FEED}</link>`,
     ...kept,
     "  </channel>",
