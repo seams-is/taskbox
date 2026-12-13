@@ -144,6 +144,6 @@ describe("a paired Mac and a box with many finished items", () => {
     await here.agent.readPeer("the-box");
     here.agent.peers.ops.set("the-box", ["about"]);
     const r = await here.agent.remoteOp("the-box", "items");
-    expect(!r.ok && r.why).toMatch(/^the-box runs workshop .*, which can't list jobs that finished more than a day ago\. Update it/);
+    expect(!r.ok && r.why).toMatch(/^the-box runs Workshop .*, which can't list jobs that finished more than a day ago\. Update it/);
   });
 });

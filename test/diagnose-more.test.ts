@@ -13,7 +13,7 @@ import { tmp } from "./tmpclean.ts";
 const GH = `ghs_${"A1b2".repeat(9)}`;
 const write = (path: string, text: string) => (mkdirSync(dirname(path), { recursive: true }), appendFileSync(path, text));
 const at = (t: number, text: string) => `${new Date(t).toISOString()} ${text}\n`;
-const older = (peer: string, what: string) => new RegExp(`^${peer} runs workshop .*, which can't ${what}\\. Update it: workshop update, on ${peer}`);
+const older = (peer: string, what: string) => new RegExp(`^${peer} runs Workshop .*, which can't ${what}\\. Update it: workshop update, on ${peer}`);
 
 describe("workshop report", () => {
   e2e("for a paired Mac: one file here with its about, check, VMs, log and the versions; no token; audited there", async (fm) => {
@@ -24,7 +24,7 @@ describe("workshop report", () => {
     expect(dirname(path)).toBe(join(dirname(here.agent.d.paths.log), "reports"));
     expect(here.out[1]).toMatch(/cut out of it, and it went nowhere/);
     const text = readFileSync(path, "utf8");
-    for (const s of ["workshop report for box, made on mac-a", "== versions", `mac-a (made here): workshop ${here.agent.d.version}, asked by the CLI`, `box: workshop ${box.agent.d.version}, read `, "== workshop about box", `box: workshop ${box.agent.d.version}, installed`, "== workshop check box", "box: every check passes.", "== workshop vm list box", "No Workshop VMs on box.", "== workshop log box", "box's own line"])
+    for (const s of ["workshop report for box, made on mac-a", "== versions", `mac-a (made here): Workshop ${here.agent.d.version}, asked by the CLI`, `box: Workshop ${box.agent.d.version}, read `, "== workshop about box", `box: Workshop ${box.agent.d.version}, installed`, "== workshop check box", "box: every check passes.", "== workshop vm list box", "No Workshop VMs on box.", "== workshop log box", "box's own line"])
       expect(text).toContain(s);
     expect(text).not.toContain(GH);
     expect(box.logs).toContain("mac-a read about this Mac");
@@ -43,7 +43,7 @@ describe("workshop report", () => {
     here.agent.peers.ops.set("box", ["vm-list"]);
     expect(await cli(fm, here, ["report", "box"])).toBe(0);
     const text = readFileSync(/^Saved box's report: (.+)$/.exec(here.out[0]!)![1]!, "utf8");
-    expect(text).toMatch(/== workshop about box\ncouldn't read it: box runs workshop .*, which can't answer workshop about\./);
+    expect(text).toMatch(/== workshop about box\ncouldn't read it: box runs Workshop .*, which can't answer workshop about\./);
     expect(text).toContain("== workshop log box (its last lines)\n(empty)"); // a log's last lines come from any version
     expect(text).toContain("No Workshop VMs on box.");
 

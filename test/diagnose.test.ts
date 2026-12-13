@@ -45,7 +45,7 @@ describe("workshop about", () => {
     expect(box.logs).toContain("mac-a read about this Mac");
     here.out.length = 0;
     expect(await cli(fm, here, ["about"])).toBe(0);
-    expect(here.out[0]).toBe(`mac-a: workshop ${here.agent.d.version}, installed`);
+    expect(here.out[0]).toBe(`mac-a: Workshop ${here.agent.d.version}, installed`);
     expect(here.out.join("\n")).toMatch(/started .*: first start/);
     here.out.length = 0;
     expect(await cli(fm, here, ["about", "nowhere"])).toBe(1);
@@ -57,13 +57,13 @@ describe("workshop about", () => {
     // Its status reply carried no list of ops: an older workshop.
     here.agent.peers.ops.set("box", undefined);
     expect(await cli(fm, here, ["about", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs workshop ${here.agent.model.peers.box!.read!.status.version}, which can't answer workshop about. Update it: workshop update, on box (or Check for Updates… in Workshop's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs Workshop ${here.agent.model.peers.box!.read!.status.version}, which can't answer workshop about. Update it: workshop update, on box (or Check for Updates… in Workshop's menu there).`);
     // Not read yet: it's asked, and an older Mac's refusal of a message it doesn't know reads the same way.
     here.agent.peers.ops.delete("box");
     here.agent.send = async () => ({ ok: false, why: "box's answer: not a Workshop message for this Mac" });
     here.out.length = 0;
     expect(await cli(fm, here, ["vm", "list", "box"])).toBe(1);
-    expect(here.out.at(-1)).toMatch(/^box runs workshop .*, which can't list its VMs\. Update it: workshop update, on box/);
+    expect(here.out.at(-1)).toMatch(/^box runs Workshop .*, which can't list its VMs\. Update it: workshop update, on box/);
   }, 30_000);
 });
 
@@ -85,7 +85,7 @@ describe("workshop update MAC", () => {
     // A box older than workshop update MAC.
     here.agent.peers.ops.set("box", ["about", "vm-list", "vm-stop"]);
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs workshop ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: workshop update, on box (or Check for Updates… in Workshop's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs Workshop ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: workshop update, on box (or Check for Updates… in Workshop's menu there).`);
   }, 30_000);
 });
 
@@ -293,6 +293,6 @@ describe("what about reads", () => {
   e2e("a Mac partway through setup still answers about", async (fm) => {
     const m = await macAt("fresh", fm, false);
     expect(await cli(fm, m, ["about"])).toBe(0);
-    expect(m.out[0]).toBe(`fresh: workshop ${m.agent.d.version}, not-installed`);
+    expect(m.out[0]).toBe(`fresh: Workshop ${m.agent.d.version}, not-installed`);
   }, 30_000);
 });

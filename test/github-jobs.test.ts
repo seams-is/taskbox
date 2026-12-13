@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { progressText, status } from "../src/engine/index.ts";
 import { Agent } from "../src/shell/agent.ts";
 import { ensureRunners, GithubHub, keepWarm, LABEL, NO_SECRETS_LABEL, PROBE_EVERY_MS, runnerTarball, WARM_AGAIN_MS } from "../src/shell/hub.ts";
+import { OLD_LABEL } from "../src/shell/old-name.ts";
 import { lifecycle } from "../src/shell/lifecycle.ts";
 import { API, PERMISSIONS } from "../src/shell/setup/github-app.ts";
 import { pathsFor } from "../src/shell/store.ts";
@@ -125,7 +126,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     const warms = Object.values(b.agent.model.warm);
     expect(warms.map((w) => w.kind).sort()).toEqual(["linux", "macos"]);
     const jits = b.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig"));
-    expect(jits.map((c) => (c.body as { labels: string[] }).labels)).toContainEqual(["self-hosted", "Linux", "ARM64", LABEL]);
+    expect(jits.map((c) => (c.body as { labels: string[] }).labels)).toContainEqual(["self-hosted", "Linux", "ARM64", LABEL, OLD_LABEL]) // OLD_LABEL: the rename release only;
     const linux = warms.find((w) => w.kind === "linux")!.vm;
     const r = b.runner(linux)!;
     expect(r.o.argv.join(" ")).not.toContain("JIT-");
@@ -182,7 +183,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     const b = await box({ noSecrets: true });
     await b.warm();
     const jits = b.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig")).map((c) => (c.body as { labels: string[] }).labels);
-    expect(jits.every((l) => l.includes(NO_SECRETS_LABEL) && !l.includes(LABEL))).toBe(true);
+    expect(jits.every((l) => l.includes(NO_SECRETS_LABEL) && !l.includes(LABEL) && !l.includes(OLD_LABEL))).toBe(true);
     const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
     b.mac.diag = `[2026-12-04 10:00:01Z INFO Worker] Job message:\n {\n  "variables": {\n    "system.github.token": { "value": "***", "isSecret": true },\n    "DEPLOY_KEY": { "value": "***", "isSecret": true }\n  }\n}\n[2026-12-04 10:00:02Z INFO Worker] next`;
     b.runner(linux)!.line("2026-12-04 10:00:00Z: Running job: deploy");

@@ -573,8 +573,8 @@ describe("Item", () => {
   test("ids gh- and warm- are Workshop's own: no job or service from anyone takes one", () => {
     const b = paired(installed(ALL_OFFERS, MANY));
     for (const id of ["gh-warm-0011aabb", "warm-0011aabb", "GH-x", "Warm-1"]) {
-      b.no({ type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 1 } }, /workshop's own/);
-      b.no({ type: "serve", by: b.me(), service: { id, port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /workshop's own/);
+      b.no({ type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 1 } }, /Workshop's own/);
+      b.no({ type: "serve", by: b.me(), service: { id, port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /Workshop's own/);
     }
     b.submit({ id: "ghost-1" }, b.from(MAC_B));
   });

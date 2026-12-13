@@ -208,7 +208,7 @@ describe("setup from the CLI", () => {
     c.h.failed = ["Workshop needs macOS 26 or later: Open Software Update"];
     expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(0);
     expect(a.agent.model.install.setup.checks.state).toBe("failed");
-    expect(c.out.join("\n")).toMatch(/workshop needs macOS 26 or later: Open Software Update/);
+    expect(c.out.join("\n")).toMatch(/Workshop needs macOS 26 or later: Open Software Update/);
     expect(c.out.join("\n")).not.toMatch(/setup again/);
     c.h.failed = [];
     await c.go("setup");
@@ -504,7 +504,7 @@ describe("commands", () => {
       return r;
     };
     await old.go("status");
-    expect(old.out[0]).toMatch(/^workshop's background process is an older version, but this CLI is 4\.0\.1\./);
+    expect(old.out[0]).toMatch(/^Workshop's background process is an older version, but this CLI is 4\.0\.1\./);
   });
 
   test("watch streams the view as JSON", async () => {

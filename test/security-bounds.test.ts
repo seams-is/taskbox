@@ -260,9 +260,9 @@ describe("the CLI's own side (S10 leftovers)", () => {
 
   test("serve refuses the disk, the home folder and the folders above it, at the CLI and at the agent", () => {
     const home = homedir();
-    for (const d of ["/", home, `${home}/`, "/Users"]) expect([d, serveFolderProblem(d, home)]).toEqual([d, expect.stringMatching(/^workshop won't serve .*: everything in it would be on the internet\. Serve a folder that holds only the site's files$/)]);
+    for (const d of ["/", home, `${home}/`, "/Users"]) expect([d, serveFolderProblem(d, home)]).toEqual([d, expect.stringMatching(/^Workshop won't serve .*: everything in it would be on the internet\. Serve a folder that holds only the site's files$/)]);
     expect(serveFolderProblem(join(home, "site"), home)).toBeUndefined();
-    expect(serveOrderOf({ image: DEFAULT_IMAGES.linux, source: { dir: home } })).toMatch(/^workshop won't serve/);
+    expect(serveOrderOf({ image: DEFAULT_IMAGES.linux, source: { dir: home } })).toMatch(/^Workshop won't serve/);
     expect(serveOrderOf({ image: DEFAULT_IMAGES.linux, source: { dir: join(home, "site") } })).toMatchObject({ source: { dir: join(home, "site") } });
   });
 
