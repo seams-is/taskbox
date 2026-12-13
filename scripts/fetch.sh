@@ -3,7 +3,7 @@
 # SHA-256, unpacked into the cache and printed: the folder that holds it. Every download the builds, the checks, the
 # release tools and CI make goes through here, so a pin is changed in versions.json alone.
 #   bun, bunLinux, sparkle, softnet, gitleaks, ...   (any entry of versions.json with url and sha256)
-# The cache is ${XDG_CACHE_HOME:-~/Library/Caches}/taskbox-build/pins/NAME-SHA256, filled in a temp folder and
+# The cache is ${XDG_CACHE_HOME:-~/Library/Caches}/workshop-build/pins/NAME-SHA256, filled in a temp folder and
 # renamed into place, so a ^C or a second build at the same time never leaves half of one. scripts/clean.sh
 # removes the entries no pin names any more.
 set -euo pipefail
@@ -14,14 +14,14 @@ export PATH
 name=${1:-}
 [ -n "$name" ] && [ $# -eq 1 ] || { echo "usage: scripts/fetch.sh NAME   (an entry of versions.json, such as bun or sparkle)" >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-curl=${TASKBOX_FETCH_CURL:-/usr/bin/curl} # tests only: a stand-in that writes a known file
+curl=${WORKSHOP_FETCH_CURL:-/usr/bin/curl} # tests only: a stand-in that writes a known file
 
 TB_STEP="reading the $name pin in versions.json" # quietly: a cache hit prints only its folder
 url=$(jq -er --arg n "$name" '.[$n].url // empty' "$repo/versions.json") || fail "versions.json has no url for $name. Use one of: $(jq -r '[to_entries[] | select(.value.url) | .key] | join(", ")' "$repo/versions.json")."
 sha=$(jq -er --arg n "$name" '.[$n].sha256 // empty' "$repo/versions.json") || fail "versions.json has no sha256 for $name: every download is pinned by hash. Add it by PR."
 [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || fail "the sha256 for $name in versions.json isn't 64 hex digits. Fix it by PR."
 
-cache="${XDG_CACHE_HOME:-$HOME/Library/Caches}/taskbox-build/pins"
+cache="${XDG_CACHE_HOME:-$HOME/Library/Caches}/workshop-build/pins"
 dir="$cache/$name-$sha"
 if [ -d "$dir" ]; then
   printf '%s\n' "$dir"

@@ -1,6 +1,6 @@
 // What GitHub jobs need: one GitHub App for this Mac, made from a manifest in the person's own browser and
-// installed by them on their org (github-app.ts, listen.ts). The App's record stays in the user's own taskbox
-// folder (0700, 0600), and its private key in the login keychain, readable without a prompt only by taskbox's own
+// installed by them on their org (github-app.ts, listen.ts). The App's record stays in the user's own workshop
+// folder (0700, 0600), and its private key in the login keychain, readable without a prompt only by Workshop's own
 // background process (keychainKey); nothing of it is sent anywhere but GitHub. The agent reads the App from GitHub
 // each time it is judged: it answers, installed once, on the org, on selected repositories, with its own rights and no more.
 import { randomBytes } from "node:crypto";
@@ -104,7 +104,7 @@ const passing = (status: number) => status === 429 || status >= 500;
 
 // What GitHub jobs need from GitHub, read from GitHub's API each time it is judged (resumeNeeds: each minute, or
 // when the person looks): the App answers, installed once on the org, on selected repositories that are there,
-// not suspended, with its own rights. No webhook tells taskbox of a change, so this read is how it notices.
+// not suspended, with its own rights. No webhook tells Workshop of a change, so this read is how it notices.
 export async function proveGithub(sys: GithubSys, support: string): Promise<GithubRead> {
   const got = readGithub(support, sys.key);
   if (!got) return { state: "waiting-on-you", detail: say("need.github") };

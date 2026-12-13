@@ -1,5 +1,5 @@
 // What VM work needs: Tart, downloaded from its own release, checked against the hash this engine carries
-// (versions.json, embedded), and kept in the user's own taskbox folder. taskbox runs only this copy, by its
+// (versions.json, embedded), and kept in the user's own Workshop folder. Workshop runs only this copy, by its
 // full path: never one found on PATH or in Homebrew's folders.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -25,7 +25,7 @@ export const tartPath = (support: string, pin: Pin = TART_PIN) => join(toolsDir(
 export interface TartDeps {
   run: Runner;
   fetch: Fetch;
-  support: string; // ~/Library/Application Support/taskbox
+  support: string; // ~/Library/Application Support/workshop
   pin?: Pin;
 }
 

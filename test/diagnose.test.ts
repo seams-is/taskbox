@@ -1,4 +1,4 @@
-// Diagnosing a Mac from a paired one, end to end over the real socket and HTTP: taskbox log, about, vm list,
+// Diagnosing a Mac from a paired one, end to end over the real socket and HTTP: workshop log, about, vm list,
 // vm stop and exec, each audited on the Mac it reads or acts on, and each saying plainly when that Mac's
 // version can't do it. No secret leaves in a log or about answer.
 import { describe, expect, test } from "bun:test";
@@ -18,7 +18,7 @@ const logLines = (path: string, lines: number, width: number) => {
 };
 
 
-describe("taskbox log MAC", () => {
+describe("workshop log MAC", () => {
   for (const [what, lines, width] of [["1 KB", 10, 100], ["9 KB", 100, 92], ["64 KB, the most it sends", 100, 650]] as const)
     e2e(`a ${what} tail arrives whole, here and from a paired Mac; the box logs who read it`, async (fm) => {
       const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
@@ -35,17 +35,17 @@ describe("taskbox log MAC", () => {
     }, 30_000);
 });
 
-describe("taskbox about", () => {
+describe("workshop about", () => {
   e2e("here and for a paired Mac: the running version, when and why it started, and the install; audited there", async (fm) => {
     const { here, box } = await twoMacs(fm);
     expect(await cli(fm, here, ["about", "box", "--json"])).toBe(0);
     const a = JSON.parse(here.out.at(-1)!);
-    expect(a).toMatchObject({ name: "box", version: box.agent.d.version, install: { state: "installed" }, started: { why: "first start" }, launchd: { label: "is.seams.taskbox.agent" } });
+    expect(a).toMatchObject({ name: "box", version: box.agent.d.version, install: { state: "installed" }, started: { why: "first start" }, launchd: { label: "is.seams.workshop.agent" } });
     expect(a.pid).toBe(process.pid);
     expect(box.logs).toContain("mac-a read about this Mac");
     here.out.length = 0;
     expect(await cli(fm, here, ["about"])).toBe(0);
-    expect(here.out[0]).toBe(`mac-a: taskbox ${here.agent.d.version}, installed`);
+    expect(here.out[0]).toBe(`mac-a: Workshop ${here.agent.d.version}, installed`);
     expect(here.out.join("\n")).toMatch(/started .*: first start/);
     here.out.length = 0;
     expect(await cli(fm, here, ["about", "nowhere"])).toBe(1);
@@ -54,57 +54,57 @@ describe("taskbox about", () => {
 
   e2e("a Mac whose version can't answer it says which version it runs, and how to update it", async (fm) => {
     const { here } = await twoMacs(fm);
-    // Its status reply carried no list of ops: an older taskbox.
+    // Its status reply carried no list of ops: an older workshop.
     here.agent.peers.ops.set("box", undefined);
     expect(await cli(fm, here, ["about", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't answer taskbox about. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs Workshop ${here.agent.model.peers.box!.read!.status.version}, which can't answer workshop about. Update it: workshop update, on box (or Check for Updates… in Workshop's menu there).`);
     // Not read yet: it's asked, and an older Mac's refusal of a message it doesn't know reads the same way.
     here.agent.peers.ops.delete("box");
-    here.agent.send = async () => ({ ok: false, why: "box's answer: not a taskbox message for this Mac" });
+    here.agent.send = async () => ({ ok: false, why: "box's answer: not a Workshop message for this Mac" });
     here.out.length = 0;
     expect(await cli(fm, here, ["vm", "list", "box"])).toBe(1);
-    expect(here.out.at(-1)).toMatch(/^box runs taskbox .*, which can't list its VMs\. Update it: taskbox update, on box/);
+    expect(here.out.at(-1)).toMatch(/^box runs Workshop .*, which can't list its VMs\. Update it: workshop update, on box/);
   }, 30_000);
 });
 
-describe("taskbox update MAC", () => {
+describe("workshop update MAC", () => {
   e2e("a paired Mac has its Sparkle check there, audited there; one that doesn't update itself, or is older, says so", async (fm) => {
     const { here, box } = await twoMacs(fm);
     // The box here runs outside an installed app: it says so, by name.
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
-    expect(here.out.at(-1)).toContain("taskbox on box isn't running from its installed app, so it doesn't update itself");
+    expect(here.out.at(-1)).toContain("Workshop on box isn't running from its installed app, so it doesn't update itself");
     expect(box.logs).toContain("mac-a asked this Mac to update");
     // Installed there: its Sparkle checks now, and the box shows who asked.
     let asked = 0;
     (box.agent.d as { update?: () => Promise<Record<string, unknown>> }).update = async () => (asked++, { ok: true, checking: true });
     here.out.length = 0;
     expect(await cli(fm, here, ["update", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: Taskbox is checking for a newer version. A newer one installs now, and taskbox restarts on it once no work runs. taskbox about box shows its version and how the check went.");
-    expect(box.agent.notices.map((n) => n.text)).toContainEqual("mac-a asked taskbox here to update");
+    expect(here.out.at(-1)).toBe("box: Workshop is checking for a newer version. A newer one installs now, and Workshop restarts on it once no work runs. workshop about box shows its version and how the check went.");
+    expect(box.agent.notices.map((n) => n.text)).toContainEqual("mac-a asked Workshop here to update");
     expect(asked).toBe(1);
-    // A box older than taskbox update MAC.
+    // A box older than workshop update MAC.
     here.agent.peers.ops.set("box", ["about", "vm-list", "vm-stop"]);
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs Workshop ${here.agent.model.peers.box!.read!.status.version}, which can't be updated from another Mac. Update it: workshop update, on box (or Check for Updates… in Workshop's menu there).`);
   }, 30_000);
 });
 
-describe("taskbox update MAC, with Taskbox closed there", () => {
-  // Taskbox checks for updates, so with it closed nothing would: the person is told so, and what to do, never
+describe("workshop update MAC, with Workshop closed there", () => {
+  // Workshop checks for updates, so with it closed nothing would: the person is told so, and what to do, never
   // "checking". Its own watch says it is open; once that closes, it isn't.
-  e2e("says Taskbox isn't open there and what to do; with it open, Sparkle checks", async (fm) => {
+  e2e("says Workshop isn't open there and what to do; with it open, Sparkle checks", async (fm) => {
     let asked = 0;
     const { here, box } = await twoMacs(fm, "vm,host", async () => (asked++, { ok: true, checking: true }));
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe("Taskbox isn't open on box, so nothing there checks for updates: open Taskbox on box (Screen Sharing works for a Mac you reach remotely), then try again");
+    expect(here.out.at(-1)).toBe("Workshop isn't open on box, so nothing there checks for updates: open Workshop on box (Screen Sharing works for a Mac you reach remotely), then try again");
     expect(asked).toBe(0);
     let open = true;
     void request(box.agent.d.paths.socket, { op: "watch", app: true }, () => open).catch(() => undefined);
-    await until(fm, "Taskbox's watch", () => box.agent.appOpen === 1, 30);
+    await until(fm, "Workshop's watch", () => box.agent.appOpen === 1, 30);
     expect(await cli(fm, here, ["update", "box"])).toBe(0);
-    expect(here.out.at(-1)).toMatch(/^box: Taskbox is checking for a newer version/);
+    expect(here.out.at(-1)).toMatch(/^box: Workshop is checking for a newer version/);
     expect(asked).toBe(1);
-    // Taskbox quits: its watch closes at the next line it gets, and it is closed again.
+    // Workshop quits: its watch closes at the next line it gets, and it is closed again.
     open = false;
     box.agent.saidUpdate({ state: "failed", why: "the feed didn't answer" });
     await until(fm, "the watch to close", () => box.agent.appOpen === 0, 30);
@@ -113,7 +113,7 @@ describe("taskbox update MAC, with Taskbox closed there", () => {
   }, 30_000);
 });
 
-describe("taskbox vm list and vm stop", () => {
+describe("workshop vm list and vm stop", () => {
   e2e("a job's VM and a leaked clone show with what they're for; stopping them cancels the job and deletes the clone", async (fm) => {
     const { here, box } = await twoMacs(fm);
     fm.commands.set("long", (_a, c) => c.line(STARTED));
@@ -122,58 +122,58 @@ describe("taskbox vm list and vm stop", () => {
     await until(fm, "the job to run", () => box.agent.model.items.vmjob?.state === "running");
     // The box deletes a leaked clone at its next turn, and cli() moves fake time (a turn fires within it, however
     // slow the machine): the leak is listed and stopped with the clock still, then let go with it moving.
-    fm.vms.set("tb-leaked", new FakeVm("linux"));
+    fm.vms.set("wk-leaked", new FakeVm("linux"));
     here.out.length = 0;
     expect(await here.cli(["vm", "list", "box", "--json"])).toBe(0);
     const list = JSON.parse(here.out.at(-1)!) as { name: string; vms: { name: string; state: string; for: string; item?: string }[] };
     expect(list.name).toBe("box");
-    expect(list.vms).toContainEqual(expect.objectContaining({ name: "tb-vmjob", state: "running", item: "vmjob", for: "job vmjob (linux, from mac-a, running)" }));
-    expect(list.vms).toContainEqual(expect.objectContaining({ name: "tb-leaked", state: "stopped", for: "nothing: no work owns it, so taskbox deletes it" }));
+    expect(list.vms).toContainEqual(expect.objectContaining({ name: "wk-vmjob", state: "running", item: "vmjob", for: "job vmjob (linux, from mac-a, running)" }));
+    expect(list.vms).toContainEqual(expect.objectContaining({ name: "wk-leaked", state: "stopped", for: "nothing: no work owns it, so Workshop deletes it" }));
     expect(box.logs).toContain("mac-a listed this Mac's VMs");
-    // taskbox deletes a leaked clone by itself at its next turn; vm stop does it now.
-    expect(await here.cli(["vm", "stop", "tb-leaked", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: stopping and deleting tb-leaked (nothing: no work owns it, so taskbox deletes it)");
-    await until(fm, "the leaked clone to go", () => !fm.vms.has("tb-leaked"));
+    // Workshop deletes a leaked clone by itself at its next turn; vm stop does it now.
+    expect(await here.cli(["vm", "stop", "wk-leaked", "box"])).toBe(0);
+    expect(here.out.at(-1)).toBe("box: stopping and deleting wk-leaked (nothing: no work owns it, so Workshop deletes it)");
+    await until(fm, "the leaked clone to go", () => !fm.vms.has("wk-leaked"));
 
     here.out.length = 0;
-    expect(await cli(fm, here, ["vm", "stop", "tb-vmjob", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: tb-vmjob runs vmjob: cancelled it, and its VM is deleted as it ends");
-    expect(box.agent.notices.map((n) => n.text)).toContain("mac-a stopped tb-vmjob: job vmjob (linux, from mac-a, running)");
+    expect(await cli(fm, here, ["vm", "stop", "wk-vmjob", "box"])).toBe(0);
+    expect(here.out.at(-1)).toBe("box: wk-vmjob runs vmjob: cancelled it, and its VM is deleted as it ends");
+    expect(box.agent.notices.map((n) => n.text)).toContain("mac-a stopped wk-vmjob: job vmjob (linux, from mac-a, running)");
     await until(fm, "the job to end", () => box.agent.model.items.vmjob?.state === "cancelled");
-    expect(fm.vms.has("tb-vmjob")).toBe(false);
+    expect(fm.vms.has("wk-vmjob")).toBe(false);
 
     expect(await cli(fm, here, ["vm", "stop", "someone-elses", "box"])).toBe(1);
-    expect(here.out.at(-1)).toMatch(/isn't one of taskbox's VMs.*never touches any other/);
-    expect(await cli(fm, here, ["vm", "stop", "tb-nothing", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe("box has no VM tb-nothing: taskbox vm list box shows them");
+    expect(here.out.at(-1)).toMatch(/isn't one of Workshop's VMs.*never touches any other/);
+    expect(await cli(fm, here, ["vm", "stop", "wk-nothing", "box"])).toBe(1);
+    expect(here.out.at(-1)).toBe("box has no VM wk-nothing: workshop vm list box shows them");
   }, 30_000);
 });
 
-describe("taskbox vm stop, a clone in progress", () => {
+describe("workshop vm stop, a clone in progress", () => {
   e2e("a job's VM still cloning its image lists as cloning; stopping it ends the clone and cancels the job", async (fm) => {
     const { here, box } = await twoMacs(fm);
     fm.holdClones = true;
     expect(await cli(fm, here, ["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "slow", "--on", "box", "--detach", "--", "make"])).toBe(0);
-    await until(fm, "the clone to start", () => fm.children.some((c) => c.o.argv[1] === "clone" && c.o.argv.includes("tb-slow")));
+    await until(fm, "the clone to start", () => fm.children.some((c) => c.o.argv[1] === "clone" && c.o.argv.includes("wk-slow")));
     here.out.length = 0;
     expect(await cli(fm, here, ["vm", "list", "box"])).toBe(0);
-    expect(here.out).toContainEqual(expect.stringMatching(/^tb-slow +cloning +since \d\d:\d\d +job slow \(linux, from mac-a, starting\)$/));
-    expect(await cli(fm, here, ["vm", "stop", "tb-slow", "box"])).toBe(0);
+    expect(here.out).toContainEqual(expect.stringMatching(/^wk-slow +cloning +since \d\d:\d\d +job slow \(linux, from mac-a, starting\)$/));
+    expect(await cli(fm, here, ["vm", "stop", "wk-slow", "box"])).toBe(0);
     await until(fm, "the job to be cancelled", () => box.agent.model.items.slow?.state === "cancelled");
-    expect(fm.children.find((c) => c.o.argv[1] === "clone" && c.o.argv.includes("tb-slow"))!.killed).toEqual(["KILL"]);
-    expect(fm.vms.has("tb-slow")).toBe(false);
+    expect(fm.children.find((c) => c.o.argv[1] === "clone" && c.o.argv.includes("wk-slow"))!.killed).toEqual(["KILL"]);
+    expect(fm.vms.has("wk-slow")).toBe(false);
   }, 30_000);
 });
 
-describe("taskbox exec", () => {
+describe("workshop exec", () => {
   e2e("one command on a paired Mac: its output here, its exit status, no code sent; logged and shown there", async (fm) => {
     const { here, box } = await twoMacs(fm);
     fm.commands.set("fails", (a, c) => (c.err(STARTED), c.line(`said ${a.slice(1).join(" ")}`), c.err("warned on stderr"), c.exit({ code: 3 })));
     expect(await cli(fm, here, ["exec", "box", "--", "fails", "with", "three"])).toBe(3);
-    // stdout here on stdout; stderr and taskbox's own words on stderr.
+    // stdout here on stdout; stderr and Workshop's own words on stderr.
     expect(here.out).toEqual(["said with three"]);
     expect(here.err).toContain("warned on stderr");
-    expect(here.err.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ done: exit 3$/);
+    expect(here.err.at(-1)).toMatch(/^workshop: exec-[0-9a-f]+ done: exit 3$/);
     const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("exec-"))!;
     expect(box.agent.model.items[id]).toMatchObject({ kind: "host", from: "mac-a", state: "done", reason: "exit 3" });
     expect(box.agent.notices.map((n) => n.text)).toContain(`a host job from mac-a runs here: ${id}`);
@@ -195,7 +195,7 @@ describe("taskbox exec", () => {
     const { here, box } = await twoMacs(fm);
     fm.commands.set("hang", (_a, c) => c.line(STARTED));
     expect(await cli(fm, here, ["exec", "box", "--timeout", "30s", "--", "hang"])).toBe(124);
-    expect(here.err.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ ran past --timeout 30s: cancelled$/);
+    expect(here.err.at(-1)).toMatch(/^workshop: exec-[0-9a-f]+ ran past --timeout 30s: cancelled$/);
     const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("exec-"))!;
     await until(fm, "the command to be cancelled there", () => box.agent.model.items[id]?.state === "cancelled");
     expect(box.agent.model.items[id]!.reason).toBe("cancelled by mac-a");
@@ -210,11 +210,11 @@ describe("taskbox exec", () => {
   e2e("it's host jobs: a Mac that doesn't offer it says so, and with Ask first it waits for a person there", async (fm) => {
     const { here, box } = await twoMacs(fm, "vm");
     expect(await cli(fm, here, ["exec", "box", "--", "echo", "hi"])).toBe(1);
-    expect(here.out.at(-1)).toBe("box didn't take it: this Mac doesn't offer host jobs: turn it on in this Mac's Taskbox menu, under Settings, then run it again");
+    expect(here.out.at(-1)).toBe("box didn't take it: this Mac doesn't offer host jobs: turn it on in this Mac's Workshop menu, under Settings, then run it again");
     expect(await box.cli(["offer", "vm,host,ask"])).toBe(0);
     here.out.length = 0;
     expect(await cli(fm, here, ["exec", "box", "--timeout", "1m", "--", "echo", "hi"])).toBe(124);
-    expect(here.err).toContainEqual(expect.stringMatching(/^taskbox: exec-[0-9a-f]+ is waiting for a person to approve it\.\.\.$/));
+    expect(here.err).toContainEqual(expect.stringMatching(/^workshop: exec-[0-9a-f]+ is waiting for a person to approve it\.\.\.$/));
     expect(Object.values(box.agent.model.items).find((i) => i.id.startsWith("exec-"))?.state).toBe("cancelled");
     expect(box.logs).toContainEqual(expect.stringMatching(/^a host job from mac-a asks to run here: exec-[0-9a-f]+$/));
     expect(box.logs.join("\n")).not.toContain("echo hi");
@@ -250,27 +250,27 @@ describe("secrets never leave in log or about", () => {
 
 describe("what about reads", () => {
   test("launchd's, the pkg receipt's and the agent's own words", () => {
-    const text = "gui/501/is.seams.taskbox.agent = {\n\tactive count = 1\n\tstate = running\n\n\tprogram identifier = Contents/Helpers/taskbox (mode: 2)\n\tpid = 4242\n\tlast exit code = 0\n\tendpoints = {\n\t\tstate = active\n\t}\n}";
-    expect(launchdOf("is.seams.taskbox.agent", text)).toEqual({ label: "is.seams.taskbox.agent", state: "running", pid: 4242, lastExit: "0" });
-    expect(launchdOf("is.seams.taskbox.agent", undefined)).toEqual({ label: "is.seams.taskbox.agent", state: "not loaded" });
-    expect(pkgOf("package-id: is.seams.taskbox\nversion: 4.0.0-rc.3\nvolume: /\nlocation: /\ninstall-time: 1765100000\n")).toEqual({ version: "4.0.0-rc.3", at: 1765100000_000 });
-    expect(pkgOf("No receipt for 'is.seams.taskbox' found at '/'.")).toBeUndefined();
+    const text = "gui/501/is.seams.workshop.agent = {\n\tactive count = 1\n\tstate = running\n\n\tprogram identifier = Contents/Helpers/workshop (mode: 2)\n\tpid = 4242\n\tlast exit code = 0\n\tendpoints = {\n\t\tstate = active\n\t}\n}";
+    expect(launchdOf("is.seams.workshop.agent", text)).toEqual({ label: "is.seams.workshop.agent", state: "running", pid: 4242, lastExit: "0" });
+    expect(launchdOf("is.seams.workshop.agent", undefined)).toEqual({ label: "is.seams.workshop.agent", state: "not loaded" });
+    expect(pkgOf("package-id: is.seams.workshop\nversion: 4.0.0-rc.3\nvolume: /\nlocation: /\ninstall-time: 1765100000\n")).toEqual({ version: "4.0.0-rc.3", at: 1765100000_000 });
+    expect(pkgOf("No receipt for 'is.seams.workshop' found at '/'.")).toBeUndefined();
   });
 
-  test("every tool it runs is Apple's, by full path, or taskbox's own CLI; it changes nothing", async () => {
+  test("every tool it runs is Apple's, by full path, or Workshop's own CLI; it changes nothing", async () => {
     const ran: string[][] = [];
     const run = async (argv: string[]) => (ran.push(argv), { code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
-    const m = await readMac({ run, uid: 501, label: "is.seams.taskbox.agent", identity: "release", app: "/nonexistent/Taskbox.app", cli: "/nonexistent/taskbox", pkgId: "is.seams.taskbox", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "not-up", address: () => undefined });
+    const m = await readMac({ run, uid: 501, label: "is.seams.workshop.agent", identity: "release", app: "/nonexistent/Workshop.app", cli: "/nonexistent/workshop", pkgId: "is.seams.workshop", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "not-up", address: () => undefined });
     expect(ran.map((a) => a[0])).toEqual(["/bin/launchctl", "/usr/bin/plutil", "/usr/sbin/pkgutil", "/usr/bin/sw_vers", "/usr/bin/osascript", "/usr/sbin/sysctl", "/usr/sbin/sysctl"]);
-    expect(ran.find((a) => a[0] === "/bin/launchctl")).toEqual(["/bin/launchctl", "print", "gui/501/is.seams.taskbox.agent"]);
+    expect(ran.find((a) => a[0] === "/bin/launchctl")).toEqual(["/bin/launchctl", "print", "gui/501/is.seams.workshop.agent"]);
     expect(m).toMatchObject({ identity: "release", launchd: { state: "not loaded" }, tart: { present: false }, softnet: false, disk: {}, tailscale: { state: "not-up" } });
   });
 
-  // ps names the process as launchd started it ("taskbox"), not by path: the agent says the file it runs from.
+  // ps names the process as launchd started it ("workshop"), not by path: the agent says the file it runs from.
   test("runs from: the agent's own executable, read when it started", async () => {
     const run = async () => ({ code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
-    const exe = "/Applications/Taskbox.app/Contents/Helpers/taskbox";
-    const m = await readMac({ run, uid: 501, exe, label: "is.seams.taskbox.agent", identity: "release", app: "/nonexistent/Taskbox.app", cli: "/nonexistent/taskbox", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "up", address: () => undefined });
+    const exe = "/Applications/Workshop.app/Contents/Helpers/workshop";
+    const m = await readMac({ run, uid: 501, exe, label: "is.seams.workshop.agent", identity: "release", app: "/nonexistent/Workshop.app", cli: "/nonexistent/workshop", tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "up", address: () => undefined });
     expect(m.path).toBe(exe);
     const lines = aboutLines({ name: "mac-a", version: "4.0.0", pid: 1, started: { at: 0, why: "first start" }, install: { state: "installed", version: "4.0.0" }, ...m });
     expect(lines).toContain(`  runs from  ${exe}`);
@@ -279,13 +279,13 @@ describe("what about reads", () => {
   test("a dev build reads its own app and agent, and no pkg receipt, and says it's a dev build", async () => {
     const ran: string[][] = [];
     const run = async (argv: string[]) => (ran.push(argv), { code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });
-    const app = "/tmp/build/Taskbox.app";
-    const m = await readMac({ run, uid: 501, label: "is.seams.taskbox.dev.agent", identity: "dev", app, cli: `${app}/Contents/Helpers/taskbox`, tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "up", address: () => undefined });
+    const app = "/tmp/build/Workshop.app";
+    const m = await readMac({ run, uid: 501, label: "is.seams.workshop.dev.agent", identity: "dev", app, cli: `${app}/Contents/Helpers/workshop`, tart: { path: "/nonexistent/tart", version: "2.41.1" }, softnet: () => false, tailscale: async () => "up", address: () => undefined });
     expect(ran.some((a) => a[0] === "/usr/sbin/pkgutil")).toBe(false);
-    expect(ran).toContainEqual(["/bin/launchctl", "print", "gui/501/is.seams.taskbox.dev.agent"]);
+    expect(ran).toContainEqual(["/bin/launchctl", "print", "gui/501/is.seams.workshop.dev.agent"]);
     expect(ran).toContainEqual(["/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", `${app}/Contents/Info.plist`]);
     const lines = aboutLines({ name: "mac-a", version: "4.0.0-rc.4", pid: 1, started: { at: 0, why: "first start" }, install: { state: "installed", version: "4.0.0-rc.4" }, ...m });
-    expect(lines[0]).toBe("mac-a: taskbox 4.0.0-rc.4 (dev build), installed");
+    expect(lines[0]).toBe("mac-a: Workshop 4.0.0-rc.4 (dev build), installed");
     expect(lines.join("\n")).toContain("a dev build, built with app/build.sh");
     expect(lines.join("\n")).toContain(`app        not found at ${app}`);
   });
@@ -293,6 +293,6 @@ describe("what about reads", () => {
   e2e("a Mac partway through setup still answers about", async (fm) => {
     const m = await macAt("fresh", fm, false);
     expect(await cli(fm, m, ["about"])).toBe(0);
-    expect(m.out[0]).toBe(`fresh: taskbox ${m.agent.d.version}, not-installed`);
+    expect(m.out[0]).toBe(`fresh: Workshop ${m.agent.d.version}, not-installed`);
   }, 30_000);
 });

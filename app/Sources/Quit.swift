@@ -1,7 +1,7 @@
-// Quit stops taskbox on this Mac, not just this menu: the background process too, as taskbox quit does
+// Quit stops Workshop on this Mac, not just this menu: the background process too, as workshop quit does
 // (src/shell/service.ts). With work running it asks first, naming what ends, with Cancel the default; with
 // nothing running it just quits. The background process exits 0, which launchd leaves stopped (the plist's
-// KeepAlive restarts only a crash) until Taskbox opens again or the next login.
+// KeepAlive restarts only a crash) until Workshop opens again or the next login.
 import AppKit
 
 @MainActor
@@ -23,7 +23,7 @@ enum Quitter {
     // logout does, and it exits 0, so it stays stopped. Whatever ran is put right at its next start.
     if !r.ok { Background.stop() }
     // Loaded as it was before Quit existed, launchd would start it again: once it has finished and closed its
-    // socket (at most 60 s), it's taken out of launchd. Next login, or opening Taskbox, loads it as it is now.
+    // socket (at most 60 s), it's taken out of launchd. Next login, or opening Workshop, loads it as it is now.
     if Background.alwaysRestarts() {
       await Task.detached { Background.unloadOnceGone() }.value
     }

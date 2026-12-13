@@ -10,8 +10,8 @@ export interface MacRow {
   online: boolean;
   lastSeen?: number;
   paired: boolean;
-  // What its taskbox said to hello: set up, setting up, or not set up yet. Absent: it didn't answer (or wasn't asked).
-  taskbox?: "installed" | "setting-up" | "not-set-up";
+  // What its Workshop said to hello: set up, setting up, or not set up yet. Absent: it didn't answer (or wasn't asked).
+  workshop?: "installed" | "setting-up" | "not-set-up";
   why?: string; // why it can't be picked
 }
 
@@ -34,7 +34,7 @@ const label = (a: string): string => {
   return ip ? h : h.split(".")[0]!;
 };
 
-const taskboxOf = (h: Hello): MacRow["taskbox"] => (h === undefined ? undefined : h.install === "installed" ? "installed" : h.install === "setting-up" ? "setting-up" : "not-set-up");
+const workshopOf = (h: Hello): MacRow["workshop"] => (h === undefined ? undefined : h.install === "installed" ? "installed" : h.install === "setting-up" ? "setting-up" : "not-set-up");
 
 // Tailscale's read to rows. Pure: hello answers come in by address.
 export function macsOf(t: StatusRead, known: Known, answers: Record<string, Hello> = {}): MacList {
@@ -51,9 +51,9 @@ export function macsOf(t: StatusRead, known: Known, answers: Record<string, Hell
     if (p.node === t.state.selfNode || (p.address && p.address === t.state.self)) continue;
     const said = p.address ? answers[p.address] : undefined;
     const paired = (p.address !== null && addrs.has(p.address)) || addrs.has(p.name.toLowerCase()) || (typeof said?.name === "string" && names.has(said.name.toLowerCase()));
-    const taskbox = taskboxOf(said);
+    const workshop = workshopOf(said);
     const why = paired ? say("macs.paired") : !p.online ? say("macs.offline") : !p.address ? say("macs.no-ipv4") : undefined;
-    rows.push({ name: p.name, address: p.address, online: p.online, ...(p.lastSeen ? { lastSeen: p.lastSeen } : {}), paired, ...(taskbox ? { taskbox } : {}), ...(why ? { why } : {}) });
+    rows.push({ name: p.name, address: p.address, online: p.online, ...(p.lastSeen ? { lastSeen: p.lastSeen } : {}), paired, ...(workshop ? { workshop } : {}), ...(why ? { why } : {}) });
   }
   // Ones to pick first, then offline ones, then paired; by name, online before offline within a name.
   const rank = (r: MacRow) => (r.paired ? 2 : r.why ? 1 : 0);
@@ -71,10 +71,10 @@ export function pick(macs: MacRow[], typed: string): { mac: MacRow } | { why: st
   return m.why ? { why: say("macs.is", { mac: m.name, why: m.why }) } : { mac: m };
 }
 
-// Each Mac's line, for the CLI: "mac-b        online, taskbox set up".
+// Each Mac's line, for the CLI: "mac-b        online, Workshop set up".
 export function rowLine(m: MacRow, now: number, width = 14): string {
   const where = m.online ? say("macs.online") : m.lastSeen ? say("macs.last-seen", { when: since(now, m.lastSeen) }) : say("macs.offline-row");
-  const tb = m.taskbox === "installed" ? say("macs.set-up") : m.taskbox === "setting-up" ? say("macs.setting-up") : m.taskbox === "not-set-up" ? say("macs.not-set-up") : m.online && !m.paired ? say("macs.not-answering") : "";
+  const tb = m.workshop === "installed" ? say("macs.set-up") : m.workshop === "setting-up" ? say("macs.setting-up") : m.workshop === "not-set-up" ? say("macs.not-set-up") : m.online && !m.paired ? say("macs.not-answering") : "";
   return `${m.name.padEnd(width)} ${m.paired ? say("macs.paired") : [where, tb].filter(Boolean).join(", ")}`;
 }
 
@@ -97,7 +97,7 @@ export async function listMacs(read: () => Promise<StatusRead>, hello: (address:
     ask.map(async (a) => {
       try {
         const h = (await hello(a)) as Record<string, unknown> | undefined;
-        if (h && h.taskbox === 1) answers[a] = { name: h.name, install: h.install };
+        if (h && h.workshop === 1) answers[a] = { name: h.name, install: h.install };
       } catch {}
     }),
   );

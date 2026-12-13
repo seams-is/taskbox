@@ -8,7 +8,7 @@ import { appcast, bundleVersion, feedProblem, feedSignedBy, fill, itemsOf, KEEP,
 
 const REPO = join(import.meta.dir, "..");
 const sig = "A".repeat(86) + "==";
-const item = (version: string, date = new Date("2026-12-09T10:00:00Z")) => ({ version, zip: `Taskbox-v${version}.zip`, edSignature: sig, length: 1234, date });
+const item = (version: string, date = new Date("2026-12-09T10:00:00Z")) => ({ version, zip: `Workshop-v${version}.zip`, edSignature: sig, length: 1234, date });
 
 describe("the bundle version", () => {
   test("is numeric, a candidate before its release, as Sparkle compares (it reads nothing after a -)", () => {
@@ -32,7 +32,7 @@ describe("the appcast", () => {
     expect(rc).toContain("<sparkle:version>4.0.0.7</sparkle:version>");
     expect(rc).toContain("<sparkle:shortVersionString>4.0.0-rc.7</sparkle:shortVersionString>");
     expect(rc).toContain("<sparkle:channel>beta</sparkle:channel>");
-    expect(rc).toContain(`<enclosure url="https://github.com/seams-is/taskbox/releases/download/v4.0.0-rc.7/Taskbox-v4.0.0-rc.7.zip" length="1234" type="application/octet-stream" sparkle:edSignature="${sig}"/>`);
+    expect(rc).toContain(`<enclosure url="https://github.com/seams-is/workshop/releases/download/v4.0.0-rc.7/Workshop-v4.0.0-rc.7.zip" length="1234" type="application/octet-stream" sparkle:edSignature="${sig}"/>`);
     expect(rc).toContain("<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>");
     expect(rc).toContain("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>");
     expect(appcast(item("4.0.0"))).not.toContain("sparkle:channel");

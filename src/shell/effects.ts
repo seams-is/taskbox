@@ -52,11 +52,11 @@ export interface Executor {
   halt?(): Promise<void>;
   // Each turn: what this executor sees on the host, such as every running VM (the person's own too).
   observe?(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>>;
-  // taskbox vm list: every VM of taskbox's this executor sees or is making, clones in progress included.
+  // workshop vm list: every VM of Workshop's this executor sees or is making, clones in progress included.
   vms?(): Promise<VmSeen[]>;
 }
 
-// One of taskbox's VMs as the executor sees it: waiting for its image's download, its image being cloned,
+// One of Workshop's VMs as the executor sees it: waiting for its image's download, its image being cloned,
 // starting, running, being stopped, or a stopped clone. progress: how far the download is ("42% of 3.1 GB").
 // pid: the clone's or the VM's process.
 export interface VmSeen {

@@ -215,10 +215,10 @@ export function personDep(k = personKey()): () => string {
   return f;
 }
 
-// A test agent's own figures: fixed, so a test process's real memory never raises check taskbox-memory.
+// A test agent's own figures: fixed, so a test process's real memory never raises check workshop-memory.
 export const fakeStats = () => ({ footprint: 50e6, rss: 60e6, cpu: { user: 1.5, system: 0.5 }, uptime: 600 });
 
-// Every Mac has a person key, as Taskbox.app makes on every Mac; person: null is one whose app hasn't made it yet.
+// Every Mac has a person key, as Workshop.app makes on every Mac; person: null is one whose app hasn't made it yet.
 export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null; connect?: AgentDeps["connect"]; restartDue?: AgentDeps["restartDue"]; stats?: AgentDeps["stats"]; appStats?: AgentDeps["appStats"] } = { clock: new FakeClock() }): Mac {
   const dir = o.dir ?? tmp(`shell-${name}-`);
   const paths = pathsFor(dir, join(dir, "state"));
@@ -239,7 +239,7 @@ export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string
   return { agent, host, exec, key, dir, notices, logs, ...(person ? { person } : {}) };
 }
 
-// A person's yes at m, as Taskbox.app sends it: for action on box (m itself by default) about id.
+// A person's yes at m, as Workshop.app sends it: for action on box (m itself by default) about id.
 export function yes(m: Mac, action: Proof["action"], id: string, on = m.agent.model.self.name, at = m.agent.now): Promise<Proof> {
   if (!m.person) throw new Error(`${m.agent.model.self.name} has no person key`);
   return proof(m.person, { mac: m.agent.model.self.name, on, action, id, at });
@@ -250,9 +250,9 @@ export async function confirm(m: Mac, peer: string, code: string) {
   return m.agent.confirm(peer, code, await yes(m, "confirm-code", peer));
 }
 
-// A person key, as Touch ID signs: the user-present flag set, under taskbox-person.
+// A person key, as Touch ID signs: the user-present flag set, under workshop-person.
 export const personKey = () => testKey(1, PERSON_NS);
-// What Taskbox.app sends for a person's yes at mac, to do action on box.
+// What Workshop.app sends for a person's yes at mac, to do action on box.
 export async function proof(person: DeviceKey, p: Omit<Proof, "sig">): Promise<Proof> {
   return { ...p, sig: await person.sign(proofText(p)) };
 }
@@ -273,7 +273,7 @@ export function personYes(a: Agent, action: ProofAction, id: string): Proof | un
   return { ...p, sig: k.signNow(proofText(p)) };
 }
 
-// Taskbox.app on a Mac, as far as asks go: it watches over the socket and answers each ask from the command line with
+// Workshop.app on a Mac, as far as asks go: it watches over the socket and answers each ask from the command line with
 // the person's yes, as Touch ID gives it. Ends when stop() says so or the socket closes.
 export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () => number): { stop(): void } {
   let stopped = false;

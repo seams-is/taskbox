@@ -38,10 +38,10 @@ export function setupProblem(v: unknown): string | undefined {
 let dropStart: () => void = () => {};
 
 export function openPrivately(url: string, opener: (file: string) => void = (f) => void spawnSync("/usr/bin/open", [f], { env: {}, stdio: "ignore" }), clock: Clock = realClock): void {
-  const dir = mkdtempSync(join(tmpdir(), "taskbox-connect-"));
+  const dir = mkdtempSync(join(tmpdir(), "workshop-connect-"));
   const file = join(dir, "start.html");
   // not copy: a page's markup, which only sends the browser on
-  writeFileSync(file, `<!doctype html><meta http-equiv="refresh" content="0;url=${url.replace(/[^A-Za-z0-9:/._-]/g, "")}"><title>taskbox</title>`, { mode: 0o600 });
+  writeFileSync(file, `<!doctype html><meta http-equiv="refresh" content="0;url=${url.replace(/[^A-Za-z0-9:/._-]/g, "")}"><title>Workshop</title>`, { mode: 0o600 });
   opener(file);
   const gone = () => rmSync(dir, { recursive: true, force: true });
   dropStart = gone;
@@ -87,7 +87,7 @@ export function serveOnce(s: ListenSetup, emit: (e: ListenEvent) => void, o: Ser
         emit({ code, state });
         clock.after(50, () => stop());
         // not copy: the page's markup; its words are said
-        return new Response(`<!doctype html><title>taskbox</title><p>${say("connect.page-done")}</p>`, { headers: pageHeaders() });
+        return new Response(`<!doctype html><title>Workshop</title><p>${say("connect.page-done")}</p>`, { headers: pageHeaders() });
       }
       return no();
     },

@@ -43,7 +43,7 @@ case "$6" in UniqueID) echo "UniqueID: $2" ;; GeneratedUID) echo "GeneratedUID: 
 }
 
 function run(root: string, bin: string) {
-  const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", root], { env: { TASKBOX_PREINSTALL_TEST: bin, TMPDIR: bin }, encoding: "utf8" });
+  const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", root], { env: { WORKSHOP_PREINSTALL_TEST: bin, TMPDIR: bin }, encoding: "utf8" });
   const calls = existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8") : "";
   return { code: r.status, out: r.stdout + r.stderr, calls };
 }
@@ -66,15 +66,15 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     const r = run(root, bin);
     expect(r.code).toBe(0);
     expect(r.calls).toBe("");
-    expect(there(root, "Library/Application Support/Taskbox/moved-from-v3.txt")).toBe(false);
+    expect(there(root, "Library/Application Support/Workshop/moved-from-v3.txt")).toBe(false);
     expect(there(root, "Users/alice/Library/Application Support/taskbox/state.json")).toBe(true);
   });
 
-  test("v3's command link goes; taskbox v4's stays, into /Applications or an account's ~/Applications", () => {
+  test("the old command link goes, v3's or taskbox v4's: Workshop's is /usr/local/bin/workshop", () => {
     for (const [target, kept] of [
       ["/opt/taskbox/bin/taskbox", false],
-      ["/Applications/Taskbox.app/Contents/Helpers/taskbox", true],
-      ["/Users/alice/Applications/Taskbox.app/Contents/Helpers/taskbox", true],
+      ["/Applications/Taskbox.app/Contents/Helpers/taskbox", false],
+      ["/Users/alice/Applications/Taskbox.app/Contents/Helpers/taskbox", false],
     ] as const) {
       const root = tmp("pre-root-");
       const bin = tmp("pre-bin-");
@@ -146,7 +146,7 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     expect(deleted).toEqual(["sysadminctl -deleteUser taskbox-agent -keepHome", "sysadminctl -deleteUser taskbox-agents -keepHome", "sysadminctl -deleteUser taskboxnet -keepHome", "sysadminctl -deleteUser taskboxpool1 -keepHome"]);
     expect(r.calls).toContain("dseditgroup -o delete taskbox-pool");
     // The report, which the app shows once.
-    const report = readFileSync(join(root, "Library/Application Support/Taskbox/moved-from-v3.txt"), "utf8");
+    const report = readFileSync(join(root, "Library/Application Support/Workshop/moved-from-v3.txt"), "utf8");
     expect(report).toContain("the LaunchDaemon local.taskbox.guard");
     expect(report).toContain("the account taskboxpool1, which taskbox v3 made (its home folder /Users/taskboxpool1 is kept");
     expect(report).toContain("- the account taskboxnet, which taskbox v3 made\n"); // no home folder worth a word
@@ -179,17 +179,17 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     for (const f of v3) expect([f, there(root, `private/var/root/${f}`)]).toEqual([f, true]);
     for (const f of v3) expect([f, there(root, `Users/alice/${f}`)]).toEqual([f, false]);
     expect(r.calls).toContain(`sudo -n -u #${process.getuid!()} -- /bin/rm -rf -- ${root}/Users/alice/Library/Application Support/taskbox/current`);
-    const report = readFileSync(join(root, "Library/Application Support/Taskbox/moved-from-v3.txt"), "utf8");
+    const report = readFileSync(join(root, "Library/Application Support/Workshop/moved-from-v3.txt"), "utf8");
     expect(report).toContain(`${root}/Users/mallory/Library/LaunchAgents/local.taskbox.notify.plist wasn't deleted: a folder on its way is a symlink`);
     expect(report).toContain(`taskbox v3's files in ${root}/Users/mallory/Library/Application Support/taskbox weren't deleted`);
     expect(report).toContain(`taskbox v3's files in ${root}/Users/carol/Library/Application Support/taskbox weren't deleted`);
   });
-  test("before Installer places anything: taskbox's folder is made root's alone, and a symlink or a folder others may write stops the install", () => {
+  test("before Installer places anything: Workshop's folder is made root's alone, and a symlink or a folder others may write stops the install", () => {
     const root = tmp("pre-root-");
     const bin = tmp("pre-bin-");
     stubs(bin, {});
     expect(run(root, bin).code).toBe(0);
-    const dir = join(root, "Library/Application Support/Taskbox");
+    const dir = join(root, "Library/Application Support/Workshop");
     expect(lstatSync(dir).isDirectory()).toBe(true);
     expect(lstatSync(dir).mode & 0o777).toBe(0o755);
 
@@ -209,10 +209,10 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
 
     rmSync(dir);
     mkdirSync(join(root, "Applications"));
-    symlinkSync(elsewhere, join(root, "Applications/Taskbox.app"));
+    symlinkSync(elsewhere, join(root, "Applications/Workshop.app"));
     r = run(root, bin);
     expect(r.code).toBe(1);
-    expect(r.out).toContain("Taskbox.app is a symlink, so taskbox wasn't installed");
+    expect(r.out).toContain("Workshop.app is a symlink, so Workshop wasn't installed");
   });
 
   test("v3's files outside a home are removed only from folders of root's alone; others are named, not removed", () => {
@@ -226,7 +226,7 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     expect(r.code).toBe(0);
     expect(there(root, "etc/sudoers.d/taskbox-agents")).toBe(true);
     expect(there(root, "Library/LaunchDaemons/local.taskbox.guard.plist")).toBe(false);
-    expect(readFileSync(join(root, "Library/Application Support/Taskbox/moved-from-v3.txt"), "utf8")).toContain(`${root}/etc/sudoers.d/taskbox-agents wasn't deleted: its folder isn't root's alone`);
+    expect(readFileSync(join(root, "Library/Application Support/Workshop/moved-from-v3.txt"), "utf8")).toContain(`${root}/etc/sudoers.d/taskbox-agents wasn't deleted: its folder isn't root's alone`);
   });
 
   test("not root and not a test: it refuses", () => {
@@ -234,5 +234,31 @@ describe("the move from taskbox v3 (the pkg's preinstall)", () => {
     const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", "/"], { env: {}, encoding: "utf8" });
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("only Installer runs this");
+  });
+});
+
+// TEMPORARY, the rename release only: delete with the preinstall's move from taskbox v4.
+describe("the move from taskbox v4, Workshop's old name (the pkg's preinstall)", () => {
+  test("its agent stops and its app quits; its root folder becomes Workshop's; its apps and command go; a person's files stay", () => {
+    const root = tmp("pre-root-");
+    const bin = tmp("pre-bin-");
+    chmodSync(root, 0o755);
+    stubs(bin, { alice: { uid: 501, guid: "00000001-AAAA-BBBB-CCCC-DDDDDDDDDDDD" } });
+    put(root, "Library/Application Support/Taskbox/binding.json", '{"uid":501}');
+    chmodSync(join(root, "Library/Application Support/Taskbox"), 0o755);
+    put(root, "Applications/Taskbox.app/Contents/Info.plist");
+    put(root, "Users/alice/Applications/Taskbox.app/Contents/Info.plist");
+    put(root, "Users/alice/Library/Application Support/taskbox/state.json", "{}");
+    mkdirSync(join(root, "usr/local/bin"), { recursive: true, mode: 0o755 });
+    symlinkSync("/Applications/Taskbox.app/Contents/Helpers/taskbox", join(root, "usr/local/bin/taskbox"));
+    const r = run(root, bin);
+    expect(r.code).toBe(0);
+    expect(r.calls).toContain("launchctl bootout gui/501/is.seams.taskbox.agent");
+    expect(r.calls).toContain("pkill -x Taskbox");
+    expect(readFileSync(join(root, "Library/Application Support/Workshop/binding.json"), "utf8")).toBe('{"uid":501}');
+    for (const gone of ["Library/Application Support/Taskbox", "Applications/Taskbox.app", "Users/alice/Applications/Taskbox.app", "usr/local/bin/taskbox"]) expect([gone, there(root, gone)]).toEqual([gone, false]);
+    // The engine's folder is the engine's to carry (src/shell/old-name.ts).
+    expect(there(root, "Users/alice/Library/Application Support/taskbox/state.json")).toBe(true);
+    expect(r.out).toContain("taskbox, Workshop's old name, is on this Mac: Workshop replaces it");
   });
 });

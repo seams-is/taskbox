@@ -34,8 +34,8 @@ describe("the kit", () => {
 
   test("the repo comes from the git remote", () => {
     // The ssh form, its "@" apart so the PR check's email search doesn't read it as an address.
-    expect(repoSlug(`git${"@"}github.com:seams-is/taskbox.git`)).toBe("seams-is/taskbox");
-    expect(repoSlug("https://github.com/seams-is/taskbox")).toBe("seams-is/taskbox");
+    expect(repoSlug(`git${"@"}github.com:seams-is/workshop.git`)).toBe("seams-is/workshop");
+    expect(repoSlug("https://github.com/seams-is/workshop")).toBe("seams-is/workshop");
     expect(repoSlug("https://example.com/x/y")).toBeUndefined();
   });
 
@@ -44,30 +44,30 @@ describe("the kit", () => {
   // few seconds alone and far longer beside the whole suite.
   test.serial.skipIf(!V3)("a built v3 release passes install's checks against its own signers file, and only that file changed", async () => {
     {
-      const out = tmp("taskbox-kit-test-");
+      const out = tmp("workshop-kit-test-");
       const key = newKey();
       const { tree } = buildRelease(REPO, "9.9.9-rc.9", key, out, V3_COMMIT);
       const statement = new Uint8Array(readFileSync(join(out, "statement.json")));
       const s = parseStatement(new TextDecoder().decode(statement));
       expect(s?.version).toBe("9.9.9-rc.9");
       expect(s?.tree).toBe(tree);
-      const tarball = new Uint8Array(readFileSync(join(out, "taskbox-v9.9.9-rc.9.tar.gz")));
+      const tarball = new Uint8Array(readFileSync(join(out, "workshop-v9.9.9-rc.9.tar.gz")));
       const { createHash } = await import("node:crypto");
-      const v = await verifyRelease(realKeygen, { statement, signature: new Uint8Array(readFileSync(join(out, "statement.json.sig"))), pinned: signersText(key), workRoot: tmp("taskbox-kit-v-"), installed: null, tarballSha256: createHash("sha256").update(tarball).digest("hex") });
+      const v = await verifyRelease(realKeygen, { statement, signature: new Uint8Array(readFileSync(join(out, "statement.json.sig"))), pinned: signersText(key), workRoot: tmp("workshop-kit-v-"), installed: null, tarballSha256: createHash("sha256").update(tarball).digest("hex") });
       expect(v.ok ? "verified" : v.why).toBe("verified");
       // The unpacked tree hashes to the signed tree, and differs from the commit only in the signers file.
-      const dir = tmp("taskbox-kit-x-");
-      spawnSync("/usr/bin/tar", ["-xzf", join(out, "taskbox-v9.9.9-rc.9.tar.gz"), "-C", dir, "--strip-components", "1"]);
+      const dir = tmp("workshop-kit-x-");
+      spawnSync("/usr/bin/tar", ["-xzf", join(out, "workshop-v9.9.9-rc.9.tar.gz"), "-C", dir, "--strip-components", "1"]);
       expect(gitTreeSha(dir)).toBe(tree);
       const diff = spawnSync("/usr/bin/git", ["-C", REPO, "diff", "--name-only", V3_COMMIT, tree]).stdout.toString().trim();
       expect(diff).toBe("signers/allowed_signers");
-      expect(readFileSync(join(out, "taskbox.json.commit"), "utf8").trim()).toBe(V3_COMMIT);
+      expect(readFileSync(join(out, "workshop.json.commit"), "utf8").trim()).toBe(V3_COMMIT);
       expect(readFileSync(join(out, "settings-repo"), "utf8").trim()).toMatch(/^[^/\s]+\/[^/\s]+$/);
     }
   }, 180_000);
 
   test("a release whose tag isn't fetched says how to fetch it", () => {
-    expect(() => buildRelease(REPO, "0.0.1", newKey(), tmp("taskbox-kit-none-"))).toThrow("git fetch origin tag v0.0.1");
+    expect(() => buildRelease(REPO, "0.0.1", newKey(), tmp("workshop-kit-none-"))).toThrow("git fetch origin tag v0.0.1");
   });
 });
 
@@ -79,9 +79,9 @@ describe("the scripts", () => {
   }
 
   test("the Mac's lease: a self-test VM's start time comes from its name, and an old one is past its lease", () => {
-    const r = sh("selftest-mac.sh", "--lease-test", "taskbox-selftest-1000-77-fresh", "20000");
+    const r = sh("selftest-mac.sh", "--lease-test", "workshop-selftest-1000-77-fresh", "20000");
     expect(r.stdout.trim()).toBe("past");
-    expect(sh("selftest-mac.sh", "--lease-test", "taskbox-selftest-1000-77-fresh", "2000").stdout.trim()).toBe("held");
+    expect(sh("selftest-mac.sh", "--lease-test", "workshop-selftest-1000-77-fresh", "2000").stdout.trim()).toBe("held");
     expect(sh("selftest-mac.sh", "--lease-test", "some-job-vm", "2000").stdout.trim()).toBe("not ours");
   });
 
@@ -100,7 +100,7 @@ describe("the scripts", () => {
   });
 
   test.serial("the terminal types each answer only once its prompt shows, and every key arrives", () => {
-    const kit = tmp("taskbox-pty-");
+    const kit = tmp("workshop-pty-");
     const log = join(kit, "t.tty");
     // A sudo-like prompt with echo off after a pause, then a typed yes.
     const cmd = `sleep 1; printf 'Password for me: '; stty -echo; read p; stty echo; echo; [ "$p" = "s3cr3t-Pw" ] && echo GOOD || echo "BAD:$p"; printf 'Type yes to go on: '; read y; [ "$y" = yes ] && echo YES`;
@@ -112,7 +112,7 @@ describe("the scripts", () => {
   }, 30_000);
 
   test.serial("the guest's environment snapshot sees a changed PATH, a new file in ~/.ssh and a new ssh first on PATH", () => {
-    const home = tmp("taskbox-env-");
+    const home = tmp("workshop-env-");
     const snap = () => spawnSync("/bin/sh", [join(REPO, "release/selftest-guest.sh"), "--env-snapshot"], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } }).stdout;
     const before = snap();
     expect(before).toContain("PATH=/usr/bin:/bin");
@@ -132,10 +132,10 @@ test("the first app release upgrades from a stand-in one major below it, which t
   expect(standIn("5.2.0")).toBe("4.999.0");
 });
 
-// selftest-mac.sh against a fake Tart and taskbox: the slot, the VMs and the cleanup, with no Mac.
+// selftest-mac.sh against a fake Tart and workshop: the slot, the VMs and the cleanup, with no Mac.
 describe("the Mac's side", () => {
   function Mac(o: { state?: string; guest?: "passed" | "failed"; limit?: number }) {
-    const root = tmp("taskbox-Mac-");
+    const root = tmp("workshop-Mac-");
     const bin = join(root, "bin");
     const kit = join(root, "kit");
     const calls = join(root, "calls");
@@ -154,7 +154,7 @@ describe("the Mac's side", () => {
   exec) case "$*" in *selftest-guest.sh*) echo "selftest: ${o.guest ?? "passed"}"; [ "${o.guest ?? "passed"}" = passed ] ;; *-i*) cat > /dev/null ;; esac ;;
   run) exec /bin/sleep 30 ;;
 esac`);
-    fake("taskbox", `case "$1" in status) echo '{"view":{"self":{"word":"${o.state ?? "Ready"}"}}}' ;; esac`);
+    fake("workshop", `case "$1" in status) echo '{"view":{"self":{"word":"${o.state ?? "Ready"}"}}}' ;; esac`);
     const r = spawnSync("/bin/sh", [join(kit, "selftest-mac.sh"), "ghcr.io/x/y@sha256:" + "0".repeat(64), join(bin, "tart")], { cwd: kit, encoding: "utf8", env: { HOME: root, LIMIT_S: String(o.limit ?? 60) }, timeout: 30_000 });
     return { r, calls: existsSync(calls) ? readFileSync(calls, "utf8") : "", kitGone: !existsSync(kit) };
   }
@@ -162,18 +162,18 @@ esac`);
   test.serial("it pauses the Mac, runs both VMs, deletes them, resumes the Mac and removes the kit", () => {
     const b = Mac({});
     expect(b.r.status).toBe(0);
-    expect(b.calls).toContain("taskbox pause");
+    expect(b.calls).toContain("workshop pause");
     expect(b.calls.match(/^tart clone /gm)?.length).toBe(3);
-    expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(3);
-    expect(b.calls.trim().split("\n").at(-1)).toBe("taskbox resume");
+    expect(b.calls.match(/^tart delete workshop-selftest-/gm)?.length).toBe(3);
+    expect(b.calls.trim().split("\n").at(-1)).toBe("workshop resume");
     expect(b.kitGone).toBe(true);
   }, 40_000);
 
   test.serial("a failed scenario fails the run, and the VMs and the pause are still undone", () => {
     const b = Mac({ guest: "failed" });
     expect(b.r.status).toBe(1);
-    expect(b.calls.match(/^tart delete taskbox-selftest-/gm)?.length).toBe(3);
-    expect(b.calls).toContain("taskbox resume");
+    expect(b.calls.match(/^tart delete workshop-selftest-/gm)?.length).toBe(3);
+    expect(b.calls).toContain("workshop resume");
   }, 40_000);
 
   test.serial("a Mac someone else paused is waited for, never used or resumed", () => {
@@ -181,7 +181,7 @@ esac`);
     expect(b.r.status).not.toBe(0);
     expect(b.r.stdout).toContain("waiting: the Mac is paused");
     expect(b.calls).not.toContain("tart clone");
-    expect(b.calls).not.toContain("taskbox pause");
-    expect(b.calls).not.toContain("taskbox resume");
+    expect(b.calls).not.toContain("workshop pause");
+    expect(b.calls).not.toContain("workshop resume");
   }, 40_000);
 });

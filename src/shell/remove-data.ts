@@ -1,8 +1,8 @@
-// Remove's data: the Tart VMs and images taskbox pulled or made, which Remove everything deletes and Remove
-// taskbox, keep my data lists. Only what is provably taskbox's counts: an image of one of the repositories
+// Remove's data: the Tart VMs and images Workshop pulled or made, which Remove everything deletes and Remove
+// workshop, keep my data lists. Only what is provably Workshop's counts: an image of one of the repositories
 // versions.json pins (by this release's digest, or an older release's tag or digest: ownImage), or a VM named by
-// taskbox's own scheme, now or in an older version. Everything else in ~/.tart is the person's and is never
-// touched: it is listed as not taskbox's, left alone.
+// Workshop's own scheme, now or in an older version. Everything else in ~/.tart is the person's and is never
+// touched: it is listed as not Workshop's, left alone.
 // rc.7's kept storage (a workspace's saved disk) joins ours here as its own kind, by its own record, so Remove
 // everything deletes it and keep my data lists it.
 import { lstatSync, readdirSync } from "node:fs";
@@ -16,7 +16,7 @@ import type { Tart } from "./work/tart.ts";
 // The VMs older versions named (src/jobs.ts, src/loop.ts, src/tools/base.ts before v4): v3's job VMs and tool bases,
 // and v2's job VMs.
 const OLDER_VMS = [/^job-j_[0-9abcdefghjkmnpqrstvwxyz]{8}$/, /^base-(macos|linux)-[0-9a-f]{12}-[0-9a-f]{12}$/, /^job-[0-9a-z]{1,12}-[0-9a-f]{6}$/];
-export const taskboxVm = (name: string): boolean => OWN_VM.test(name) || OLDER_VMS.some((r) => r.test(name));
+export const workshopVm = (name: string): boolean => OWN_VM.test(name) || OLDER_VMS.some((r) => r.test(name));
 
 // The images this release pulls, each by its digest (versions.json images).
 export const PINNED: string[] = Object.values(IMAGES).map((i) => i.image);
@@ -29,10 +29,10 @@ export interface Entry {
 }
 
 export interface Plan {
-  ours: Entry[]; // taskbox's: Remove everything deletes them
-  notOurs: Entry[]; // the person's, or not provably taskbox's: never touched
+  ours: Entry[]; // Workshop's: Remove everything deletes them
+  notOurs: Entry[]; // the person's, or not provably Workshop's: never touched
   running: string[]; // of ours, those running now: stopped before they are deleted
-  unread?: string; // Tart's list couldn't be read: nothing is taskbox's to delete
+  unread?: string; // Tart's list couldn't be read: nothing is Workshop's to delete
 }
 
 export interface Report extends Plan {
@@ -70,8 +70,8 @@ export function sizeOf(path: string): number | undefined {
   }
 }
 
-// What Tart lists, split into taskbox's and the rest. An image is by its repository: each of taskbox's, by tag or
-// digest, the old ones from before v4.0.0-rc.6 (pulled as :latest) included, is taskbox's.
+// What Tart lists, split into Workshop's and the rest. An image is by its repository: each of Workshop's, by tag or
+// digest, the old ones from before v4.0.0-rc.6 (pulled as :latest) included, is Workshop's.
 export function classify(vms: { Name: string; Running?: boolean }[], tartHome: string): Plan {
   const plan: Plan = { ours: [], notOurs: [], running: [] };
   for (const v of vms) {
@@ -80,7 +80,7 @@ export function classify(vms: { Name: string; Running?: boolean }[], tartHome: s
     const entry: Entry = { name, path: pathOf(tartHome, name) };
     const bytes = sizeOf(entry.path);
     if (bytes !== undefined) entry.bytes = bytes;
-    if (ownImage(name) || (!name.includes("/") && taskboxVm(name))) {
+    if (ownImage(name) || (!name.includes("/") && workshopVm(name))) {
       plan.ours.push(entry);
       if (v.Running) plan.running.push(name);
     } else plan.notOurs.push(entry);
@@ -96,7 +96,7 @@ export async function plan(d: DataDeps): Promise<Plan> {
 
 export const total = (es: Entry[]): number => es.reduce((n, e) => n + (e.bytes ?? 0), 0);
 
-// Remove everything: each of taskbox's VMs and images, stopped if it runs, then deleted, saying each step. What
+// Remove everything: each of Workshop's VMs and images, stopped if it runs, then deleted, saying each step. What
 // Tart still lists afterwards is left, with why. Keep my data: the same list, deleted from nothing.
 export async function removeData(d: DataDeps, everything: boolean, step: (text: string) => void): Promise<Report> {
   const p = await plan(d);

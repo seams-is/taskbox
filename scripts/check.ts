@@ -34,7 +34,7 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 // A change to one of these can change any test's result.
 const WHOLE = new Set(["package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "test/setup.ts", "test/tmpclean.ts", "scripts/check.ts", "scripts/check.sh"]);
-const TIMES = "node_modules/.cache/taskbox-check/timings.json"; // each test file's time in the last run
+const TIMES = "node_modules/.cache/workshop-check/timings.json"; // each test file's time in the last run
 const wholeSuite = (f: string) => WHOLE.has(f) || /^test\/[^/]+-kit\.ts$/.test(f);
 
 function git(...a: string[]): string {
@@ -88,15 +88,15 @@ function affected(base: string): string[] | "all" {
 // The run, in a macOS VM on mac: the working tree as it is (tracked and new files, not ignored ones), and the
 // tests picked here.
 async function onMac(mac: string, rest: string[]): Promise<number> {
-  const stage = mkdtempSync(join(tmpdir(), "taskbox-check-"));
+  const stage = mkdtempSync(join(tmpdir(), "workshop-check-"));
   try {
     // The Swift probes' builds and the tests' times go too: a VM starts with neither.
-    const kept = ["node_modules/.cache/taskbox-swift", TIMES].filter((f) => existsSync(join(REPO, f)));
+    const kept = ["node_modules/.cache/workshop-swift", TIMES].filter((f) => existsSync(join(REPO, f)));
     const list = [...trackedAndNew(), ...kept].join("\0");
     const pack = Bun.spawn(["/usr/bin/tar", "-cf", "-", "--null", "-T", "-"], { cwd: REPO, stdin: new Blob([list]), stdout: "pipe" });
     const unpack = Bun.spawn(["/usr/bin/tar", "-xf", "-", "-C", stage], { stdin: pack.stdout });
     if ((await pack.exited) !== 0 || (await unpack.exited) !== 0) die("couldn't copy the working tree to send it");
-    const argv = ["taskbox", "run", "--kind", "macos", "--on", mac, "--no-secrets", "--memory", "8", "--source", stage, "--", "/bin/bash", "scripts/check.sh", ...rest];
+    const argv = ["workshop", "run", "--kind", "macos", "--on", mac, "--no-secrets", "--memory", "8", "--source", stage, "--", "/bin/bash", "scripts/check.sh", ...rest];
     console.log(`check: ${argv.join(" ")}`);
     return await Bun.spawn(argv, { stdio: ["ignore", "inherit", "inherit"] }).exited;
   } finally {

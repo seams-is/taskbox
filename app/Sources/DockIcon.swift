@@ -1,4 +1,4 @@
-// While any of Taskbox's windows is open (setup, Add a Mac, an alert), Taskbox shows in the Dock and ⌘-Tab, so a
+// While any of Workshop's windows is open (setup, Add a Mac, an alert), Workshop shows in the Dock and ⌘-Tab, so a
 // window behind other apps can be found again; once the last one closes it is menu-bar-only again. The menu's
 // own panel doesn't count: it comes and goes with a click on the icon.
 import AppKit

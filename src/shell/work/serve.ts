@@ -28,8 +28,8 @@ export const CHECK_EVERY_MS = 30_000; // after that: four misses in a row and th
 export const URL_WAIT_MS = 60_000; // a quick tunnel prints its URL within this
 
 const HOME = "/home/admin"; // GUEST.linux.home: vm.ts imports this file, so its values aren't read at load
-const TOOLS = `${HOME}/.taskbox`;
-export const SERVER_USER = "taskbox-server";
+const TOOLS = `${HOME}/.workshop`;
+export const SERVER_USER = "workshop-server";
 const WORK = `/home/${SERVER_USER}/work`;
 const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", SERVER_USER, "--"];
 const SYS_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
@@ -144,13 +144,13 @@ export class Services {
       if (why) return this.failed(run, why);
       if (run.cleaning) return;
       this.x.note(run, say("service.vm-up", { version: CLOUDFLARED.version, secs: ((this.d.procs.now() - t0) / 1000).toFixed(1) }));
-      const server = await this.launch(run, "server", [...AS_SERVER, ...GUEST.linux.login], o.command ?? ["python3", "-m", "http.server", String(s.port), "--bind", "127.0.0.1"], { TASKBOX_WORK: WORK, PORT: String(s.port) });
+      const server = await this.launch(run, "server", [...AS_SERVER, ...GUEST.linux.login], o.command ?? ["python3", "-m", "http.server", String(s.port), "--bind", "127.0.0.1"], { WORKSHOP_WORK: WORK, PORT: String(s.port) });
       if (typeof server === "string") return this.failed(run, server);
       let url: string | undefined = s.exit === "cloudflare-named" ? `https://${s.domain}` : undefined;
       let found: (u: string) => void = () => {};
       const seen = new Promise<string>((r) => (found = r));
       const tunnel = await this.launch(run, "tunnel", GUEST.linux.login, [`${TOOLS}/cloudflared`, "tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${s.port}`, ...(s.exit === "cloudflare-named" ? ["run"] : [])], {
-        TASKBOX_WORK: TOOLS,
+        WORKSHOP_WORK: TOOLS,
         ...(s.exit === "cloudflare-named" && o.token ? { TUNNEL_TOKEN: o.token } : {}),
       }, (l) => {
         const m = QUICK_URL.exec(l);

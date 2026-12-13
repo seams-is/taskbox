@@ -107,6 +107,6 @@ describe("sc_auth's names for Secure Enclave keys", () => {
     const q = s.subarray(4 + s.readUInt32BE(0) + 4 + 8 + 4, 4 + s.readUInt32BE(0) + 4 + 8 + 4 + 65);
     const hash = pointHash(k.key);
     expect(hash).toBe(createHash("sha1").update(q).digest("hex").toUpperCase());
-    expect(labelHashes(`Key Type  Public Key Hash  Label\nec-256  ${hash}  taskbox-device\ny ${hash.toLowerCase()} other\nz ${"B".repeat(40)} taskbox-device ${"C".repeat(40)}\n`, "taskbox-device")).toEqual([hash]);
+    expect(labelHashes(`Key Type  Public Key Hash  Label\nec-256  ${hash}  workshop-device\ny ${hash.toLowerCase()} other\nz ${"B".repeat(40)} workshop-device ${"C".repeat(40)}\n`, "workshop-device")).toEqual([hash]);
   });
 });

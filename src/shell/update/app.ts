@@ -1,4 +1,4 @@
-// Taskbox.app as the background process sees it: where it is, and which version it holds. Apple's own tools by
+// Workshop.app as the background process sees it: where it is, and which version it holds. Apple's own tools by
 // full path, read only. Sparkle, inside the app, replaces it with a new release (app/Sources/Updates.swift).
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,9 +8,9 @@ import { say } from "../../copy/copy.ts";
 
 // The two places a release runs from. The pkg puts the app where its account can update it, owned by that
 // account: Sparkle replaces an app with no admin only when the account may write the app's folder too. So
-// ~/Applications for a standard account (or one that keeps Taskbox there already), else /Applications.
-export const SYSTEM_APP = "/Applications/Taskbox.app";
-export const homeApp = (home: string): string => join(home, "Applications", "Taskbox.app");
+// ~/Applications for a standard account (or one that keeps Workshop there already), else /Applications.
+export const SYSTEM_APP = "/Applications/Workshop.app";
+export const homeApp = (home: string): string => join(home, "Applications", "Workshop.app");
 export const installedApps = (home: string): string[] => [homeApp(home), SYSTEM_APP];
 
 // The installed app: the copy in ~/Applications when there is one, else the one in /Applications.
@@ -36,19 +36,19 @@ export async function versionIn(run: Runner, contents: string): Promise<string |
   return found;
 }
 
-// The Developer ID team that signs taskbox's releases. The release run refuses a Developer ID of any other team
+// The Developer ID team that signs Workshop's releases. The release run refuses a Developer ID of any other team
 // (release/ci-keychain.sh), and Sparkle takes an update signed by the same team as the app it replaces.
 export const TEAM = "SY8YRQ698D";
 
-// What the agent asks of the app it takes this Mac's person key from (keys.ts appPersonKey): Taskbox, signed with
-// a Developer ID certificate from Apple for taskbox's team, and whole (codesign --verify --strict also checks the
+// What the agent asks of the app it takes this Mac's person key from (keys.ts appPersonKey): Workshop, signed with
+// a Developer ID certificate from Apple for Workshop's team, and whole (codesign --verify --strict also checks the
 // app against its own designated requirement and every file it seals). The dev build's app holds a stand-in key
 // (app/Sources/PersonKey.swift), so it is said explicitly and nothing is checked.
 export const RELEASE_REQUIREMENT =
-  `anchor apple generic and identifier "is.seams.taskbox" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${TEAM}"`; // not copy: codesign's requirement language
+  `anchor apple generic and identifier "is.seams.workshop" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${TEAM}"`; // not copy: codesign's requirement language
 export type AppTrust = "release" | "stand-in";
 
-// Why the app at app isn't the release, signed by taskbox's team; undefined when it is (or is the dev build's).
+// Why the app at app isn't the release, signed by Workshop's team; undefined when it is (or is the dev build's).
 export async function appProblem(run: Runner, app: string, trust: AppTrust): Promise<string | undefined> {
   if (trust === "stand-in") return undefined;
   if (!app) return say("key.no-app");

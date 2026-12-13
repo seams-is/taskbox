@@ -48,14 +48,14 @@ export type Opened = { ok: true; m: Message; key: string } | { ok: false; why: s
 // (the pinned key), or for a pair-ask by the key it carries. keyOf gets the message so a reply can be
 // checked against the key that answered, which P5 then compares with the pinned one.
 export function open(raw: unknown, me: string, now: number, keyOf: (m: Message) => string | undefined): Opened {
-  if (!raw || typeof raw !== "object" || typeof (raw as Envelope).m !== "string" || typeof (raw as Envelope).s !== "string") return { ok: false, why: say("wire.not-taskbox"), code: "not-taskbox" };
+  if (!raw || typeof raw !== "object" || typeof (raw as Envelope).m !== "string" || typeof (raw as Envelope).s !== "string") return { ok: false, why: say("wire.not-workshop"), code: "not-workshop" };
   const e = raw as Envelope;
   if (e.m.length > BODY_MAX || e.s.length > 4000) return { ok: false, why: say("wire.too-big"), code: "too-big" };
   let m: Message;
   try {
     m = JSON.parse(e.m) as Message;
   } catch {
-    return { ok: false, why: say("wire.not-taskbox"), code: "not-taskbox" };
+    return { ok: false, why: say("wire.not-workshop"), code: "not-workshop" };
   }
   if (m?.v !== 1 || !KINDS.includes(m.kind) || !isName(m.from) || m.to !== me || !Number.isFinite(m.at) || !ID.test(m.id) || typeof m.body !== "object" || m.body === null) return { ok: false, why: say("wire.not-for-here"), code: "not-for-here" };
   if (Math.abs(now - m.at) > SKEW_MS) return { ok: false, why: say("check.clock"), code: "clock" };
@@ -97,9 +97,9 @@ export class Seen {
 
 // Pairing's six digits. The asker commits to its nonce before it sees the other's, so a Mac in the middle
 // can't choose keys or nonces until both screens agree: it has one chance in a million.
-export const commit = (key: string, nonce: string) => createHash("sha256").update(`taskbox-pair-commit\n${key}\n${nonce}`).digest("hex");
+export const commit = (key: string, nonce: string) => createHash("sha256").update(`workshop-pair-commit\n${key}\n${nonce}`).digest("hex");
 export function code(a: { key: string; nonce: string }, b: { key: string; nonce: string }): string {
   const [x, y] = [a, b].sort((p, q) => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0));
-  const h = createHash("sha256").update(`taskbox-pair-code\n${x!.key}\n${x!.nonce}\n${y!.key}\n${y!.nonce}`).digest();
+  const h = createHash("sha256").update(`workshop-pair-code\n${x!.key}\n${x!.nonce}\n${y!.key}\n${y!.nonce}`).digest();
   return String(h.readUInt32BE(0) % 1_000_000).padStart(6, "0");
 }

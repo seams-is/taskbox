@@ -26,13 +26,13 @@ describe("help, from the table", () => {
       expect(flat).toContain(usageOf(c));
       expect(c.help().length).toBeGreaterThan(0);
     }
-    expect(USAGE).toContain("taskbox log [MAC] [--since 1h] [--follow] [--json]");
-    expect(USAGE).toContain("taskbox run --kind linux|macos|host [--on MAC]");
-    expect(USAGE).toContain("taskbox run --whole-mac --on MAC");
+    expect(USAGE).toContain("workshop log [MAC] [--since 1h] [--follow] [--json]");
+    expect(USAGE).toContain("workshop run --kind linux|macos|host [--on MAC]");
+    expect(USAGE).toContain("workshop run --whole-mac --on MAC");
   });
 
   test("hidden commands and flags stay out of it", () => {
-    expect(USAGE).not.toMatch(/taskbox (remove|approve|deny)\b|--workspace|quit \[--yes\] \[--force|pair confirm/);
+    expect(USAGE).not.toMatch(/workshop (remove|approve|deny)\b|--workspace|quit \[--yes\] \[--force|pair confirm/);
   });
 
   test("no line is longer than 100 columns", () => {
@@ -45,7 +45,7 @@ describe("help, from the table", () => {
     for (const n of names.filter((x) => x.includes(" "))) expect(names).toContain(n.split(" ")[0]!);
   });
 
-  test("taskbox help, with nothing or an unknown word, prints it all; with a command, that command's usage", async () => {
+  test("workshop help, with nothing or an unknown word, prints it all; with a command, that command's usage", async () => {
     const a = cli();
     expect(await a.go()).toBe(0);
     expect(a.out).toEqual([USAGE]);
@@ -54,11 +54,11 @@ describe("help, from the table", () => {
     expect(b.out).toEqual([USAGE]);
     const c = cli();
     expect(await c.go("help", "job", "list")).toBe(0);
-    expect(c.out[0]).toContain("taskbox job list [MAC] [--all]");
-    expect(c.out[0]).not.toContain("taskbox status");
+    expect(c.out[0]).toContain("workshop job list [MAC] [--all]");
+    expect(c.out[0]).not.toContain("workshop status");
     const d = cli();
     expect(await d.go("status", "--help")).toBe(0);
-    expect(d.out[0]).toContain("taskbox status [MAC] [--json]");
+    expect(d.out[0]).toContain("workshop status [MAC] [--json]");
     expect(d.calls).toEqual([]);
   });
 });
@@ -66,21 +66,21 @@ describe("help, from the table", () => {
 describe("refusing what a command doesn't take", () => {
   test("a flag it doesn't take: named, with the usage, and nothing sent", async () => {
     for (const [argv, flag, usage] of [
-      [["status", "--jsno"], "--jsno", "taskbox status [MAC] [--json]"],
-      [["status", "--now"], "--now", "taskbox status [MAC] [--json]"],
-      [["pause", "--json"], "--json", "taskbox pause [MAC] [--now]"],
-      [["job", "list", "--follow"], "--follow", "taskbox job list [MAC] [--all]"],
-      [["quit", "--now"], "--now", "taskbox quit"],
-      [["run", "--kind", "linux", "--bogus", "--", "true"], "--bogus", "taskbox run --kind linux|macos|host"],
-      [["setup", "--yes", "--offer", "vm", "--on", "mac-a"], "--on", "taskbox setup"],
-      [["version", "--json"], "--json", "taskbox version"],
-      [["serve", "dir", "80", "--kind", "linux"], "--kind", "taskbox serve"],
+      [["status", "--jsno"], "--jsno", "workshop status [MAC] [--json]"],
+      [["status", "--now"], "--now", "workshop status [MAC] [--json]"],
+      [["pause", "--json"], "--json", "workshop pause [MAC] [--now]"],
+      [["job", "list", "--follow"], "--follow", "workshop job list [MAC] [--all]"],
+      [["quit", "--now"], "--now", "workshop quit"],
+      [["run", "--kind", "linux", "--bogus", "--", "true"], "--bogus", "workshop run --kind linux|macos|host"],
+      [["setup", "--yes", "--offer", "vm", "--on", "mac-a"], "--on", "workshop setup"],
+      [["version", "--json"], "--json", "workshop version"],
+      [["serve", "dir", "80", "--kind", "linux"], "--kind", "workshop serve"],
     ] as [string[], string, string][]) {
       const c = cli();
       expect(await c.go(...argv)).toBe(1);
       expect(c.calls).toEqual([]);
       expect(c.out).toHaveLength(1);
-      expect(c.out[0]).toContain(`${flag} isn't a flag of taskbox ${argv[0] === "job" ? "job list" : argv[0]}`);
+      expect(c.out[0]).toContain(`${flag} isn't a flag of workshop ${argv[0] === "job" ? "job list" : argv[0]}`);
       expect(c.out[0]).toContain(usage);
     }
   });
@@ -88,7 +88,7 @@ describe("refusing what a command doesn't take", () => {
   test("-- COMMAND... only where a command runs one", async () => {
     const c = cli();
     expect(await c.go("status", "--", "ls")).toBe(1);
-    expect(c.out[0]).toContain("-- isn't a flag of taskbox status");
+    expect(c.out[0]).toContain("-- isn't a flag of workshop status");
     const d = cli();
     expect(await d.go("run", "--kind", "linux")).toBe(1);
     expect(d.out[0]).toContain("the command to run");
@@ -96,15 +96,15 @@ describe("refusing what a command doesn't take", () => {
 
   test("an argument it doesn't take: named, with the usage, and nothing sent", async () => {
     for (const [argv, word, usage] of [
-      [["status", "mac-a", "mac-b"], "mac-b", "taskbox status [MAC]"],
-      [["watch", "mac-a"], "mac-a", "taskbox watch"],
-      [["setup", "now"], "now", "taskbox setup"],
-      [["run", "extra", "--kind", "linux", "--", "true"], "extra", "taskbox run"],
-      [["version", "x"], "x", "taskbox version"],
-      [["job", "show", "id", "mac-a", "more"], "more", "taskbox job show ID [MAC]"],
-      [["pair", "mac-a", "mac-b"], "mac-b", "taskbox pair [MAC]"],
-      [["unpair", "mac-a", "mac-b"], "mac-b", "taskbox unpair MAC"],
-      [["close", "svc", "now"], "now", "taskbox close ID"],
+      [["status", "mac-a", "mac-b"], "mac-b", "workshop status [MAC]"],
+      [["watch", "mac-a"], "mac-a", "workshop watch"],
+      [["setup", "now"], "now", "workshop setup"],
+      [["run", "extra", "--kind", "linux", "--", "true"], "extra", "workshop run"],
+      [["version", "x"], "x", "workshop version"],
+      [["job", "show", "id", "mac-a", "more"], "more", "workshop job show ID [MAC]"],
+      [["pair", "mac-a", "mac-b"], "mac-b", "workshop pair [MAC]"],
+      [["unpair", "mac-a", "mac-b"], "mac-b", "workshop unpair MAC"],
+      [["close", "svc", "now"], "now", "workshop close ID"],
     ] as [string[], string, string][]) {
       const c = cli();
       expect(await c.go(...argv)).toBe(1);
@@ -117,13 +117,13 @@ describe("refusing what a command doesn't take", () => {
   test("a mistyped flag or command: the one meant is named, if one is close", async () => {
     const c = cli();
     expect(await c.go("status", "--jsno")).toBe(1);
-    expect(c.out[0]).toBe("--jsno isn't a flag of taskbox status. Did you mean --json? Use: taskbox status [MAC] [--json]");
+    expect(c.out[0]).toBe("--jsno isn't a flag of workshop status. Did you mean --json? Use: workshop status [MAC] [--json]");
     const d = cli();
     expect(await d.go("run", "--kind", "linux", "--detahc", "--", "true")).toBe(1);
     expect(d.out[0]).toContain("Did you mean --detach?");
     const e = cli();
     expect(await e.go("stauts")).toBe(1);
-    expect(e.out[0]).toStartWith(`taskbox doesn't know "stauts". Did you mean taskbox status?\n\n`);
+    expect(e.out[0]).toStartWith(`Workshop doesn't know "stauts". Did you mean workshop status?\n\n`);
     expect(e.calls).toEqual([]);
     expect(closest("pase", ["pause", "pair", "pause"])).toBe("pause");
     expect(closest("frobnicate", COMMANDS.map((x) => x.name))).toBeUndefined();
@@ -134,7 +134,7 @@ describe("refusing what a command doesn't take", () => {
     for (const cmd of ["quit", "start"]) {
       const c = cli();
       expect(await c.go(cmd, "mac-a")).toBe(1);
-      expect(c.out).toEqual([`taskbox ${cmd} acts on this Mac only: run it on mac-a, or use Taskbox's menu there.`]);
+      expect(c.out).toEqual([`workshop ${cmd} acts on this Mac only: run it on mac-a, or use Workshop's menu there.`]);
       expect(c.calls).toEqual([]);
     }
   });
@@ -142,7 +142,7 @@ describe("refusing what a command doesn't take", () => {
   test("an unknown command says so and shows the help; no undefined anywhere", async () => {
     const c = cli();
     expect(await c.go("frobnicate", "--json")).toBe(1);
-    expect(c.out[0]).toBe(`taskbox doesn't know "frobnicate".\n\n${USAGE}`);
+    expect(c.out[0]).toBe(`Workshop doesn't know "frobnicate".\n\n${USAGE}`);
     expect(c.out.join("\n")).not.toContain("undefined");
   });
 
@@ -159,9 +159,9 @@ describe("refusing what a command doesn't take", () => {
     expect(a.out).toEqual(["4.0.0"]);
     const b = cli();
     expect(await b.go("job", "frob")).toBe(1);
-    expect(b.out).toEqual(["taskbox job list, show, logs, outputs, cancel or end"]);
+    expect(b.out).toEqual(["workshop job list, show, logs, outputs, cancel or end"]);
     const c = cli();
     expect(await c.go("vm")).toBe(1);
-    expect(c.out).toEqual(["taskbox vm list [MAC], or taskbox vm stop VM [MAC]"]);
+    expect(c.out).toEqual(["workshop vm list [MAC], or workshop vm stop VM [MAC]"]);
   });
 });

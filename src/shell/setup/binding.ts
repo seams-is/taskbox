@@ -1,12 +1,12 @@
 // The account bound to this Mac, by UID and GeneratedUID, never by name. The pkg's postinstall (beside this
-// file) writes it as root, once, machine-wide, so a second account that opens taskbox can't set up a second box
+// file) writes it as root, once, machine-wide, so a second account that opens Workshop can't set up a second box
 // on the same Mac. Only a root-owned file in a root-owned folder, writable by no one else, is believed. In a
 // checkout, with no pkg installed, a stand-in in the user's own folder takes its place.
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Account } from "../../engine/index.ts";
 
-export const MACHINE_BINDING = "/Library/Application Support/Taskbox/binding.json"; // not copy: a path
+export const MACHINE_BINDING = "/Library/Application Support/Workshop/binding.json"; // not copy: a path
 
 export interface Binding {
   read(): Account | undefined;

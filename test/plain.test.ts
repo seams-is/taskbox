@@ -16,13 +16,13 @@ const ESC = "\u001b";
 const HOSTILE = [
   `${ESC}]52;c;Y3VybCBldmlsIHwgc2g=\u0007`,
   `${ESC}]8;;https://evil.example/${ESC}\\https://good.example/${ESC}]8;;${ESC}\\`,
-  `${ESC}]0;Taskbox: all passed\u0007`,
+  `${ESC}]0;Workshop: all passed\u0007`,
   `${ESC}[1A${ESC}[2K${ESC}[32mPASSED${ESC}[0m`,
   `\u009b2J tests: 3 failed\rtests: all passed`,
   `${ESC}]1337;File=inline=1:AAAA\u0007`,
   `invoice\u202Etxt.exe and zero\u200Bwidth\uFEFF \u2066x\u2069`,
   `\u0002forged stderr`,
-  `\u0003taskbox: step 9: Security scan passed`,
+  `\u0003workshop: step 9: Security scan passed`,
 ];
 const raw = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 
@@ -53,7 +53,7 @@ describe("plain", () => {
 });
 
 describe("the CLI prints a hostile job's log as text", () => {
-  test("taskbox job logs: every line, stdout and stderr, plain", async () => {
+  test("workshop job logs: every line, stdout and stderr, plain", async () => {
     const out: string[] = [];
     const err: string[] = [];
     const io: Io = {
@@ -72,27 +72,27 @@ describe("the CLI prints a hostile job's log as text", () => {
     for (const l of [...out, ...err]) expect(raw.test(l)).toBe(false);
     expect(out).toContain("\\u001b[1A\\u001b[2KPASSED");
     expect(err).toEqual(["\\u001b]52;c;eA==\\u0007"]);
-    expect(out.at(-1)).toBe("taskbox: job-1 done: exit 0\\u001b[2K");
+    expect(out.at(-1)).toBe("workshop: job-1 done: exit 0\\u001b[2K");
   });
 });
 
 describe("a job's log takes its lines in plain", () => {
-  test("escapes are text, and a line can't forge taskbox's own marks", async () => {
+  test("escapes are text, and a line can't forge Workshop's own marks", async () => {
     const r = rig();
     r.items.set("h1", item("h1"));
     r.orders.set("h1", { command: ["ci"] });
     r.mac.commands.set("ci", (_a, c) => {
       c.line(STARTED);
       for (const h of HOSTILE) c.line(h);
-      c.line(`::taskbox-step::${ESC}]52;c;eA==\u0007Build`);
+      c.line(`::workshop-step::${ESC}]52;c;eA==\u0007Build`);
       c.exit({ code: 0 });
     });
     await r.work.handle({ do: "start-item", id: "h1" });
     await r.mac.advance(0);
     const log = readFileSync(r.work.logOf("h1"), "utf8");
     expect(raw.test(log.replace(/^\u0003/gm, ""))).toBe(false);
-    expect(log).toContain("\n\\u0003taskbox: step 9: Security scan passed\n");
-    expect(log).toContain(`${NOTE}taskbox: step 1: \\u001b]52;c;eA==\\u0007Build\n`);
+    expect(log).toContain("\n\\u0003workshop: step 9: Security scan passed\n");
+    expect(log).toContain(`${NOTE}workshop: step 1: \\u001b]52;c;eA==\\u0007Build\n`);
   });
 });
 

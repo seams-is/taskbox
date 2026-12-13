@@ -1,16 +1,16 @@
-// A release runs only from Taskbox.app in ~/Applications or /Applications, as the engine does
+// A release runs only from Workshop.app in ~/Applications or /Applications, as the engine does
 // (src/shell/placement.ts): the pkg puts Softnet and the CLI link beside that copy, and macOS keeps one background item per bundle ID, so a copy
 // elsewhere would take it over without them. A dev build (its own bundle ID, Identity) and a build signed ad hoc
 // (the tests) run anywhere.
 import Foundation
 import Security
 
-// A dev build (app/build.sh's default) is its own app, as src/shell/dev.ts: bundle ID is.seams.taskbox.dev, its
-// own agent and folders named taskbox-dev, so it never registers over the installed app or shares its state.
+// A dev build (app/build.sh's default) is its own app, as src/shell/dev.ts: bundle ID is.seams.workshop.dev, its
+// own agent and folders named workshop-dev, so it never registers over the installed app or shares its state.
 enum Identity {
   static let dev = (Bundle.main.bundleIdentifier ?? "").hasSuffix(".dev")
   // The folder name under Application Support and Logs.
-  static let name = dev ? "taskbox-dev" : "taskbox"
+  static let name = dev ? "workshop-dev" : "workshop"
 }
 
 // What the app does when macOS says the background process is on but nothing answers.
@@ -31,9 +31,9 @@ enum Heal {
 enum Placement {
   // The two places a release runs from (src/shell/update/app.ts). Sparkle replaces an app with no admin only
   // when the account may write the app's folder too, so the pkg puts it in ~/Applications for a standard account
-  // (or one that keeps Taskbox there already), else in /Applications.
-  static let system = "/Applications/Taskbox.app"
-  static func home(_ dir: String = NSHomeDirectory()) -> String { dir + "/Applications/Taskbox.app" }
+  // (or one that keeps Workshop there already), else in /Applications.
+  static let system = "/Applications/Workshop.app"
+  static func home(_ dir: String = NSHomeDirectory()) -> String { dir + "/Applications/Workshop.app" }
   static var places: [String] { [home(), system] }
 
   // team: the team that signed this app, "" when ad hoc, nil when it can't be read (then it counts as a release).

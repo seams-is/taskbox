@@ -28,7 +28,7 @@ export async function cloneProblems(git: Git): Promise<string[]> {
   } else if (name !== "main") problems.push(`this clone is on branch ${name}, not main: run git switch main && git pull --ff-only`);
 
   const status = await git(["status", "--porcelain"]);
-  if (status.code !== 0) problems.push(`git status failed (${why(status)}): run this from your clone of taskbox`);
+  if (status.code !== 0) problems.push(`git status failed (${why(status)}): run this from your clone of workshop`);
   else {
     const files = status.stdout.split("\n").filter(Boolean).map((l) => l.slice(3));
     if (files.length) {

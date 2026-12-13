@@ -211,21 +211,21 @@ describe("one problem is said once, in plain words", () => {
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
     expect(said(b)).toEqual({
       self: { word: "Ready", detail: "waiting for work" },
-      needsYou: ["VM jobs: the VM network filter isn't installed. macOS protects it, so Taskbox's installer adds it, with an admin's approval once [Open installer]"],
-      rows: ["VM jobs: Waiting for setup, the VM network filter isn't installed. macOS protects it, so Taskbox's installer adds it, with an admin's approval once", "Host jobs: Active", "GitHub jobs: Waiting for setup, waiting for VM jobs"],
+      needsYou: ["VM jobs: the VM network filter isn't installed. macOS protects it, so Workshop's installer adds it, with an admin's approval once [Open installer]"],
+      rows: ["VM jobs: Waiting for setup, the VM network filter isn't installed. macOS protects it, so Workshop's installer adds it, with an admin's approval once", "Host jobs: Active", "GitHub jobs: Waiting for setup, waiting for VM jobs"],
     });
   });
 
-  test("taskbox check's fix for it: the release page at the screen; over ssh, the one command to paste", () => {
+  test("workshop check's fix for it: the release page at the screen; over ssh, the one command to paste", () => {
     const b = installed();
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
     const rows = offerRows(b.m);
     const io = (screen: boolean) => ({ version: "4.0.0-rc.6", screen: () => screen }) as unknown as Io;
     const [here] = checkLines("box", ["softnet"], rows, false, whereOf(io(true)));
-    expect(here).toContain("Fix: at the Mac, open https://github.com/seams-is/taskbox/releases/latest, download the Taskbox pkg and open it");
+    expect(here).toContain("Fix: at the Mac, open https://github.com/seams-is/workshop/releases/latest, download the Workshop pkg and open it");
     const [ssh] = checkLines("box", ["softnet"], rows, false, whereOf(io(false)));
     expect(ssh).toContain(
-      `Fix: Installer can't open over ssh. As an admin on the Mac, run: cd "$(mktemp -d)" && curl -fLO https://github.com/seams-is/taskbox/releases/download/v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.pkg && sudo installer -pkg "Taskbox-v4.0.0-rc.6.pkg" -target / Then`,
+      `Fix: Installer can't open over ssh. As an admin on the Mac, run: cd "$(mktemp -d)" && curl -fLO https://github.com/seams-is/workshop/releases/download/v4.0.0-rc.6/Workshop-v4.0.0-rc.6.pkg && sudo installer -pkg "Workshop-v4.0.0-rc.6.pkg" -target / Then`,
     );
     // No screen check (a test's Io, an older caller): the words for the screen.
     expect(whereOf({ version: "4.0.0-rc.6" } as unknown as Io)).toEqual({});
@@ -234,7 +234,7 @@ describe("one problem is said once, in plain words", () => {
   test("GitHub jobs offered without VM jobs says the reason itself", () => {
     const b = installed({ ...ALL_OFFERS, vm: false, host: false });
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
-    expect(said(b).needsYou).toEqual(["GitHub jobs: the VM network filter isn't installed. macOS protects it, so Taskbox's installer adds it, with an admin's approval once [Open installer]"]);
+    expect(said(b).needsYou).toEqual(["GitHub jobs: the VM network filter isn't installed. macOS protects it, so Workshop's installer adds it, with an admin's approval once [Open installer]"]);
   });
 
   test("a Mac's own problem is its headline's one reason; its services only say this Mac needs you", () => {

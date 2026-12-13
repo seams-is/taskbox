@@ -1,4 +1,4 @@
-# Sourced by taskbox's bash scripts, after set -euo pipefail. It gives each script the same three habits:
+# Sourced by Workshop's bash scripts, after set -euo pipefail. It gives each script the same three habits:
 #   step "doing X" ["what to do if it fails"]   says what runs next, live, on stderr
 #   fail "what happened. What to do."            stops the script with that, naming the step
 #   remove_at_exit PATH                          deletes PATH however the script ends (done, failed or ^C)

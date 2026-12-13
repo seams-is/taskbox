@@ -2,8 +2,8 @@
 // control .userPresence, so each signature needs Touch ID or this Mac's login password. Only the app signs with
 // it, after asking the person. The release keeps the key, and the pin of its public key, in the data protection
 // keychain under the app's own access group (keychain-access-groups, authorised by its Developer ID provisioning
-// profile: app/build.sh), so only Taskbox, signed by its team, can read, replace or plant either. No file holds
-// them. The agent asks the app for the key (Taskbox --person-key) and never reads one anywhere else.
+// profile: app/build.sh), so only Workshop, signed by its team, can read, replace or plant either. No file holds
+// them. The agent asks the app for the key (Workshop --person-key) and never reads one anywhere else.
 // A key that isn't the pinned one is "changed": nothing is approved with it until the person accepts it here,
 // with Touch ID (accept).
 // Before rc.6 the key was a Secure Enclave key whose handle was a file (key/person.key), and paired Macs pinned
@@ -39,12 +39,12 @@ protocol PersonKeyStore: Sendable {
 // The release's store: the Secure Enclave key and its pin, in the data protection keychain, in the app's
 // default access group (the first in its keychain-access-groups).
 struct DataProtectionStore: PersonKeyStore {
-  static let tag = Data("is.seams.taskbox.person".utf8)
+  static let tag = Data("is.seams.workshop.person".utf8)
   private var key: [String: Any] {
     [kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: Self.tag, kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecUseDataProtectionKeychain as String: true]
   }
   private var pinItem: [String: Any] {
-    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "taskbox-person-pin", kSecAttrAccount as String: "pin", kSecUseDataProtectionKeychain as String: true]
+    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "workshop-person-pin", kSecAttrAccount as String: "pin", kSecUseDataProtectionKeychain as String: true]
   }
 
   func load(asking reason: String?) throws -> PersonSigner? {
@@ -71,7 +71,7 @@ struct DataProtectionStore: PersonKeyStore {
     let attrs: [String: Any] = [
       kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256, kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
       kSecUseDataProtectionKeychain as String: true,
-      kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: true, kSecAttrApplicationTag as String: Self.tag, kSecAttrAccessControl as String: access, kSecAttrLabel as String: "taskbox-person"] as [String: Any],
+      kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: true, kSecAttrApplicationTag as String: Self.tag, kSecAttrAccessControl as String: access, kSecAttrLabel as String: "workshop-person"] as [String: Any],
     ]
     guard let made = SecKeyCreateRandomKey(attrs as CFDictionary, &error), let s = signer(made) else {
       throw PersonKey.Failure(why: Copy.appKeyNotMade(why: error?.takeRetainedValue().localizedDescription ?? Copy.appKeyNoReason))
@@ -111,7 +111,7 @@ struct DataProtectionStore: PersonKeyStore {
 }
 
 // A Secure Enclave key whose handle is a file: only for release/selftest-person.sh, a probe in a VM with no
-// provisioning profile, which checks the password in place of Touch ID (TASKBOX_PERSON_KEY=enclave).
+// provisioning profile, which checks the password in place of Touch ID (WORKSHOP_PERSON_KEY=enclave).
 struct EnclaveFileStore: PersonKeyStore {
   let handle: URL
 
@@ -170,8 +170,8 @@ struct StandInStore: PersonKeyStore {
 
 enum PersonKey {
   static let dir = URL(fileURLWithPath: Agent.socketPath).deletingLastPathComponent().appendingPathComponent("key")
-  static let application = "ssh:taskbox-person"
-  static let namespace = "taskbox-person"
+  static let application = "ssh:workshop-person"
+  static let namespace = "workshop-person"
   static let arg = "--person-key"
 
   // Whether this app was signed with a keychain access group, which only its provisioning profile allows.
@@ -182,7 +182,7 @@ enum PersonKey {
 
   static let store: any PersonKeyStore = {
     if Agent.override == nil && entitled { return DataProtectionStore() }
-    if Agent.override != nil && ProcessInfo.processInfo.environment["TASKBOX_PERSON_KEY"] == "enclave" { return EnclaveFileStore(handle: dir.appendingPathComponent("person.key")) }
+    if Agent.override != nil && ProcessInfo.processInfo.environment["WORKSHOP_PERSON_KEY"] == "enclave" { return EnclaveFileStore(handle: dir.appendingPathComponent("person.key")) }
     return StandInStore(dir: dir)
   }()
 
@@ -201,7 +201,7 @@ enum PersonKey {
     return (line, pin != line)
   }
 
-  // Taskbox --person-key: what the agent reads, "LINE" or "changed LINE", then, while the key from before rc.6
+  // Workshop --person-key: what the agent reads, "LINE" or "changed LINE", then, while the key from before rc.6
   // is here, a line for its handover.
   static func answer() -> Int32 {
     do {
@@ -219,7 +219,7 @@ enum PersonKey {
   static func accept(reason: String) throws {
     let s = try ensure()
     guard s.changed else { return }
-    _ = try sign("taskbox-person accept\n\(s.line)\n", reason: reason)
+    _ = try sign("workshop-person accept\n\(s.line)\n", reason: reason)
     try store.pin(s.line)
   }
 
@@ -248,7 +248,7 @@ enum PersonKey {
     let oldLine = SSHSig.publicLine(x963: old.x963, application: application)
     let sig: String
     do {
-      sig = try SSHSig.armoured(message: Data("taskbox-person handover v1\n\(oldLine)\n\(new)\n".utf8), namespace: namespace, x963: old.x963, application: application, flags: 0x01,
+      sig = try SSHSig.armoured(message: Data("workshop-person handover v1\n\(oldLine)\n\(new)\n".utf8), namespace: namespace, x963: old.x963, application: application, flags: 0x01,
                                 counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)), sign: old.sign)
     } catch {
       throw Failure(why: Copy.appKeyNotGiven)
@@ -262,7 +262,7 @@ enum PersonKey {
   static func forgetAsked(_ store: any PersonKeyStore = store, reason: String) -> Bool {
     let key: PersonSigner?
     do { key = try store.load(asking: reason) } catch { return false }
-    if let key, (try? key.sign(Data("taskbox-person remove\n".utf8))) == nil { return false }
+    if let key, (try? key.sign(Data("workshop-person remove\n".utf8))) == nil { return false }
     store.forget()
     return true
   }

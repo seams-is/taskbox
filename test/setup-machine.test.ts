@@ -33,10 +33,10 @@ describe("setup goes in order", () => {
 });
 
 describe("the whole-Mac account", () => {
-  test("only at this Mac; never the account taskbox runs as, nor one of macOS's own", () => {
+  test("only at this Mac; never the account Workshop runs as, nor one of macOS's own", () => {
     const b = paired(installed({ ...ALL_OFFERS, host: false }));
-    b.no({ type: "set-whole-mac", by: b.from(MAC_B), account: WHOLE_MAC }, /on the-box, use Taskbox's menu or taskbox on the-box itself/);
-    b.no({ type: "set-whole-mac", by: b.me(), account: { ...ACCOUNT } }, /the account taskbox runs as/);
+    b.no({ type: "set-whole-mac", by: b.from(MAC_B), account: WHOLE_MAC }, /on the-box, use Workshop's menu or Workshop on the-box itself/);
+    b.no({ type: "set-whole-mac", by: b.me(), account: { ...ACCOUNT } }, /the account Workshop runs as/);
     b.no({ type: "set-whole-mac", by: b.me(), account: { ...WHOLE_MAC, uid: 88, name: "_www" } }, /isn't an account on this Mac/);
     b.ok({ type: "set-whole-mac", by: b.me(), account: WHOLE_MAC });
     expect(b.m.settings.wholeMac).toEqual(WHOLE_MAC);
@@ -52,7 +52,7 @@ describe("the whole-Mac account", () => {
     b.no({ type: "set-whole-mac", by: b.me() }, /whole-Mac work is waiting or running here/);
   });
 
-  test("invariant 22: never the account taskbox runs as; never whole-Mac work taken with no account", () => {
+  test("invariant 22: never the account Workshop runs as; never whole-Mac work taken with no account", () => {
     const b = installed();
     const own = structuredClone(b.m);
     own.settings.wholeMac = { ...ACCOUNT };
@@ -93,7 +93,7 @@ describe("this Mac's accounts, read only", () => {
 });
 
 describe("FileVault, the person's choice", () => {
-  test("taskbox check says what it means, once, last, and never as something to fix", () => {
+  test("workshop check says what it means, once, last, and never as something to fix", () => {
     expect(checkLines("box", [], [], true)).toEqual(["box: every check passes.", `box: ${say("check.filevault")}`]);
     expect(checkLines("box", [], [], false)).toEqual(["box: every check passes."]);
     expect(checkLines("box", ["clock"], [], true).at(-1)).toBe(`box: ${say("check.filevault")}`);

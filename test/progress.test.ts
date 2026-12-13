@@ -25,25 +25,25 @@ function steps() {
 describe("the line protocol", () => {
   test("a step starts, the one before it is done; step-end marks one failed or skipped; exit closes the last", async () => {
     const t = steps();
-    expect(t.s.line("::taskbox-step::Fetch dependencies")).toBe(true);
+    expect(t.s.line("::workshop-step::Fetch dependencies")).toBe(true);
     await t.mac.advance(5 * S);
-    t.s.line("::taskbox-step::Build");
+    t.s.line("::workshop-step::Build");
     await t.mac.advance(5 * S);
-    t.s.line("::taskbox-step-end::skipped");
-    t.s.line("::taskbox-step::Test");
-    t.s.line("::taskbox-step-end::failed");
-    t.s.line("::taskbox-step::Package");
+    t.s.line("::workshop-step-end::skipped");
+    t.s.line("::workshop-step::Test");
+    t.s.line("::workshop-step-end::failed");
+    t.s.line("::workshop-step::Package");
     t.s.finish(true);
     expect(t.last().steps.map((s) => `${s.name}: ${s.state}`)).toEqual(["Fetch dependencies: done", "Build: skipped", "Test: failed", "Package: done"]);
-    expect(t.notes).toEqual(["taskbox: step 1: Fetch dependencies", "taskbox: step 2: Build", "taskbox: step 2 (Build) skipped", "taskbox: step 3: Test", "taskbox: step 3 (Test) failed", "taskbox: step 4: Package"]);
+    expect(t.notes).toEqual(["workshop: step 1: Fetch dependencies", "workshop: step 2: Build", "workshop: step 2 (Build) skipped", "workshop: step 3: Test", "workshop: step 3 (Test) failed", "workshop: step 4: Package"]);
     expect(t.last().steps[0]).toMatchObject({ at: t.mac.t - 10 * S, end: t.mac.t - 5 * S });
   });
 
   test("an exit that isn't 0 fails the open step; an ordinary line is the job's own", () => {
     const t = steps();
-    t.s.line("::taskbox-step::Test");
-    expect(t.s.line("ok 1 - ::taskbox-step::not at the start")).toBe(false);
-    expect(t.s.line("::taskbox-step::")).toBe(false); // no name: the job's own line, as it was
+    t.s.line("::workshop-step::Test");
+    expect(t.s.line("ok 1 - ::workshop-step::not at the start")).toBe(false);
+    expect(t.s.line("::workshop-step::")).toBe(false); // no name: the job's own line, as it was
     t.s.finish(false);
     expect(t.last().steps).toMatchObject([{ name: "Test", state: "failed" }]);
   });
@@ -59,17 +59,17 @@ describe("the line protocol", () => {
 
   test("a percentage is a whole number from 0 to 100, with text; anything else is ignored", () => {
     const t = steps();
-    t.s.line("::taskbox-progress::40 Frame 160 of 400");
+    t.s.line("::workshop-progress::40 Frame 160 of 400");
     expect(t.last()).toMatchObject({ percent: 40, text: "Frame 160 of 400" });
-    for (const bad of ["101", "-1", "4.5", "lots", ""]) expect(t.s.line(`::taskbox-progress::${bad}`)).toBe(true);
+    for (const bad of ["101", "-1", "4.5", "lots", ""]) expect(t.s.line(`::workshop-progress::${bad}`)).toBe(true);
     t.s.finish(true);
     expect(t.last()).toMatchObject({ percent: 40, text: "Frame 160 of 400" });
-    expect(t.notes).toEqual(["taskbox: 40%, Frame 160 of 400"]);
+    expect(t.notes).toEqual(["workshop: 40%, Frame 160 of 400"]);
   });
 
   test("names are made plain and cut to 80 characters", () => {
     const t = steps();
-    t.s.line(`::taskbox-step::\u001b[31mred\u001b[0m\tand ${"x".repeat(200)}`);
+    t.s.line(`::workshop-step::\u001b[31mred\u001b[0m\tand ${"x".repeat(200)}`);
     t.s.finish(true);
     const name = t.last().steps[0]!.name;
     expect(name.length).toBe(80);
@@ -79,16 +79,16 @@ describe("the line protocol", () => {
 
   test("a job that spams: 100 steps listed, the rest counted, and one report every 2 s at most", async () => {
     const t = steps();
-    for (let i = 1; i <= 50_000; i++) t.s.line(`::taskbox-step::step ${i}`);
+    for (let i = 1; i <= 50_000; i++) t.s.line(`::workshop-step::step ${i}`);
     expect(t.sent.length).toBe(1);
     await t.mac.advance(2 * S);
     expect(t.sent.length).toBe(2);
     expect(t.last().steps.length).toBe(100);
     expect(t.last().more).toBe(49_900);
-    expect(t.notes.at(-1)).toBe("taskbox: step 50000: step 50000");
+    expect(t.notes.at(-1)).toBe("workshop: step 50000: step 50000");
     expect(JSON.stringify(t.last()).length).toBeLessThan(20_000);
     t.s.stop();
-    t.s.line("::taskbox-step::after");
+    t.s.line("::workshop-step::after");
     await t.mac.advance(10 * S);
     expect(t.sent.length).toBe(2);
   });
@@ -107,9 +107,9 @@ describe("the executors", () => {
     r.orders.set("h1", { source: sent(r.root, "h1"), command: ["ci"] });
     r.mac.commands.set("ci", (_a, c) => {
       c.line(STARTED);
-      c.line("::taskbox-step::Build");
+      c.line("::workshop-step::Build");
       c.line("compiling");
-      c.line("::taskbox-step::Test");
+      c.line("::workshop-step::Test");
       c.exit({ code: 1 });
     });
     await r.work.handle({ do: "start-item", id: "h1" });
@@ -120,8 +120,8 @@ describe("the executors", () => {
     expect(r.events.findIndex((e) => e === last)).toBeLessThan(r.events.findIndex((e) => e.type === "item-finished"));
     expect(r.lines).toEqual([["h1", "compiling"]]);
     const log = readFileSync(r.work.logOf("h1"), "utf8");
-    expect(log).toContain(`${NOTE}taskbox: step 2: Build\ncompiling\n`);
-    expect(log).not.toContain("::taskbox-step::");
+    expect(log).toContain(`${NOTE}workshop: step 2: Build\ncompiling\n`);
+    expect(log).not.toContain("::workshop-step::");
     // The step names stay in the job's log: the Mac's own log never has them.
     expect(r.logs.join("\n")).not.toContain("Build");
   });
@@ -131,8 +131,8 @@ describe("the executors", () => {
     r.items.set("j1", item("j1", { kind: "linux", memoryGB: 4 }));
     r.orders.set("j1", { image: "ghcr.io/cirruslabs/ubuntu:latest", source: sent(r.root, "j1"), command: ["make"] });
     r.mac.images.add("ghcr.io/cirruslabs/ubuntu:latest");
-    r.mac.commands.set("make", (_a, c) => (c.line(STARTED), c.line("::taskbox-step::Test"), c.exit({ code: 0 })));
-    const started = r.work.handle({ do: "start-item", id: "j1", vm: "tb-j1" });
+    r.mac.commands.set("make", (_a, c) => (c.line(STARTED), c.line("::workshop-step::Test"), c.exit({ code: 0 })));
+    const started = r.work.handle({ do: "start-item", id: "j1", vm: "wk-j1" });
     await r.mac.advance(10_000);
     await started;
     await r.mac.advance(0);
@@ -151,7 +151,7 @@ describe("the executors", () => {
       c.exit({ code: 0 });
     };
     r.mac.commands.set("make", (_a, c) => (c.line(STARTED), c.exit({ code: 0 })));
-    const started = r.work.handle({ do: "start-item", id: "j2", vm: "tb-j2" });
+    const started = r.work.handle({ do: "start-item", id: "j2", vm: "wk-j2" });
     await r.mac.advance(10_000);
     await started;
     await r.mac.advance(0);
@@ -164,7 +164,7 @@ describe("the executors", () => {
     r.orders.set("j3", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
     r.mac.images.add("ghcr.io/cirruslabs/ubuntu:latest");
     r.mac.tartFails.set("clone", "no such image");
-    await r.work.handle({ do: "start-item", id: "j3", vm: "tb-j3" });
+    await r.work.handle({ do: "start-item", id: "j3", vm: "wk-j3" });
     await r.mac.advance(0);
     expect(of(r, "item-progress").at(-1)!.progress.steps).toMatchObject([{ name: "Make the VM", state: "failed" }]);
   });

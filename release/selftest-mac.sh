@@ -4,19 +4,19 @@
 # over ssh; nothing is installed on the Mac, and the kit's folder is removed at the end.
 #
 # The slot: macOS runs two macOS VMs at once, and the Mac's jobs use them. The self-test pauses the Mac
-# (taskbox pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the Mac at
+# (workshop pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the Mac at
 # the end. A running job is never stopped. A Mac already paused is left alone: the self-test waits.
 #
-# The lease: each VM is named taskbox-selftest-START-PID-MODE. Every exit, ^C or dropped ssh stops and
+# The lease: each VM is named workshop-selftest-START-PID-MODE. Every exit, ^C or dropped ssh stops and
 # deletes it and resumes the Mac. If even that can't run (the Mac lost power), the next self-test deletes
-# any self-test VM older than LEASE_S; the pause it left is the person's to lift (taskbox resume).
+# any self-test VM older than LEASE_S; the pause it left is the person's to lift (workshop resume).
 set -u
 LEASE_S=10800
 
 # lease NAME NOW: whether a VM is a self-test's, and if so whether it is past its lease. --lease-test runs it.
 lease() {
-  case "$1" in taskbox-selftest-*-*-*) ;; *) echo "not ours"; return ;; esac
-  s=${1#taskbox-selftest-}
+  case "$1" in workshop-selftest-*-*-*) ;; *) echo "not ours"; return ;; esac
+  s=${1#workshop-selftest-}
   s=${s%%-*}
   if [ $(($2 - s)) -gt $LEASE_S ]; then echo past; else echo held; fi
 }
@@ -27,7 +27,7 @@ TART=${2:?usage: sh selftest-mac.sh IMAGE TART}
 PATH="$(/usr/bin/dirname "$TART"):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 KIT=$(pwd -P)
-TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this account's PATH. Run the self-test as the account that runs the Mac's VMs."; exit 1; }
+WORKSHOP=$(command -v workshop) || { echo "failed: Workshop isn't on this account's PATH. Run the self-test as the account that runs the Mac's VMs."; exit 1; }
 [ -x "$TART" ] || { echo "failed: Tart isn't at $TART. Set TART in the self-test settings to the Mac's Tart."; exit 1; }
 [ -x /usr/bin/jq ] || { echo "failed: this Mac has no /usr/bin/jq (macOS 15 or later has it)."; exit 1; }
 
@@ -43,7 +43,7 @@ cleanup() {
     "$TART" delete "$VM" > /dev/null 2>&1 && echo "done: deleted the VM $VM"
   fi
   if [ $PAUSED -eq 1 ]; then
-    if "$TASKBOX" resume > /dev/null 2>&1; then echo "done: resumed the Mac"; else echo "failed: the Mac is still paused by the self-test. Type taskbox resume on the Mac."; fi
+    if "$WORKSHOP" resume > /dev/null 2>&1; then echo "done: resumed the Mac"; else echo "failed: the Mac is still paused by the self-test. Type workshop resume on the Mac."; fi
   fi
   [ -n "${WATCHDOG:-}" ] && kill "$WATCHDOG" 2>/dev/null
   [ -n "$NAP" ] && kill "$NAP" 2>/dev/null
@@ -57,7 +57,7 @@ trap 'echo "failed: stopped before the end"; exit 1' INT TERM HUP
 ( trap 'kill $s 2>/dev/null; exit 0' TERM; /bin/sleep "${LIMIT_S:-7200}" & s=$!; wait $s && kill -TERM $$ 2>/dev/null ) > /dev/null 2>&1 &
 WATCHDOG=$!
 
-ours() { "$TART" list --format json | /usr/bin/jq -r '.[].Name' | /usr/bin/grep '^taskbox-selftest-' || true; }
+ours() { "$TART" list --format json | /usr/bin/jq -r '.[].Name' | /usr/bin/grep '^workshop-selftest-' || true; }
 macos_running() {
   n=0
   for v in $("$TART" list --format json | /usr/bin/jq -r '.[] | select(.Running == true or .State == "running") | .Name'); do
@@ -65,7 +65,7 @@ macos_running() {
   done
   echo $n
 }
-status_json() { "$TASKBOX" status --json 2>/dev/null; }
+status_json() { "$WORKSHOP" status --json 2>/dev/null; }
 
 # 1. Leftovers from a self-test that couldn't clean up.
 for v in $(ours); do
@@ -84,11 +84,11 @@ while :; do
     case "$word" in
       Paused)
         if [ $PAUSED -eq 1 ]; then w=""
-        else w="the Mac is paused; the self-test doesn't use a paused Mac, and starts once it's resumed (taskbox resume)"; fi ;;
-      "") w="taskbox status didn't answer; it's asked again in a minute" ;;
+        else w="the Mac is paused; the self-test doesn't use a paused Mac, and starts once it's resumed (workshop resume)"; fi ;;
+      "") w="workshop status didn't answer; it's asked again in a minute" ;;
       *)
         if [ $PAUSED -eq 0 ]; then
-          "$TASKBOX" pause > /dev/null 2>&1 || { echo "failed: taskbox pause refused. Run the self-test as the Mac's account."; exit 1; }
+          "$WORKSHOP" pause > /dev/null 2>&1 || { echo "failed: workshop pause refused. Run the self-test as the Mac's account."; exit 1; }
           PAUSED=1
           echo "done: paused the Mac (running jobs go on; no new job starts until the self-test ends)"
         fi
@@ -112,7 +112,7 @@ echo "done: a macOS VM slot is free"
 # 3. One fresh VM per mode, from the pinned image; each deleted before the next.
 result=0
 for mode in fresh upgrade move; do
-  VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
+  VM="workshop-selftest-$(/bin/date +%s)-$$-$mode"
   echo "$mode: cloning $IMAGE"
   "$TART" clone "$IMAGE" "$VM" || { echo "failed: Tart couldn't clone $IMAGE. Check IMAGE in the self-test settings; the Mac must have pulled it."; exit 1; }
   "$TART" run "$VM" --no-graphics --no-audio --no-clipboard --net-softnet > "$KIT/$mode-run.log" 2>&1 &

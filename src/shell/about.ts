@@ -1,5 +1,5 @@
-// taskbox about: what this Mac's taskbox is, read now, for a person or an agent diagnosing it. Every read is
-// Apple's own tool by full path, or a file taskbox placed or read at start; nothing is changed. No key, token or secret is in it.
+// workshop about: what this Mac's Workshop is, read now, for a person or an agent diagnosing it. Every read is
+// Apple's own tool by full path, or a file Workshop placed or read at start; nothing is changed. No key, token or secret is in it.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { LABEL } from "./launchagent.ts";
 import type { Runner } from "./run.ts";
@@ -16,16 +16,16 @@ export interface AgentPart {
   pid: number;
   started: { at: number; why: string };
   install: { state: string; version: string };
-  // Taskbox.app checks for updates (Sparkle, app/Sources/Updates.swift): whether it is open here, and what it said
+  // Workshop.app checks for updates (Sparkle, app/Sources/Updates.swift): whether it is open here, and what it said
   // of its last check. None from a Mac too old to say.
   updates?: { open: boolean; said?: UpdateSaid };
-  // taskbox's own health since it started (telemetry.ts): OTel's names, for a person or an exporter. None from a Mac too old to say.
+  // Workshop's own health since it started (telemetry.ts): OTel's names, for a person or an exporter. None from a Mac too old to say.
   telemetry?: Snapshot;
   // Share health and logs: whether paired Macs may read its own log and telemetry. None from a Mac too old to say.
   shares?: boolean;
 }
 
-// What Taskbox said of its last update check (the update-said op): newer one found and installing (or waiting for
+// What Workshop said of its last update check (the update-said op): newer one found and installing (or waiting for
 // the person: waits, with Install updates automatically off), none newer, or failed and why (Sparkle's own words).
 export type UpdateSaid = { at: number; state: "found" | "up-to-date" | "checked" | "failed"; version?: string; why?: string; waits?: boolean };
 export const UPDATE_STATES = ["found", "up-to-date", "checked", "failed"] as const;
@@ -61,11 +61,11 @@ export interface AboutReads {
   run: Runner;
   uid: number;
   exe?: string; // the file the agent runs from, as it read it at start (bin.ts)
-  label: string; // is.seams.taskbox.agent, or a dev build's is.seams.taskbox.dev.agent
+  label: string; // is.seams.workshop.agent, or a dev build's is.seams.workshop.dev.agent
   identity: "dev" | "release";
-  app: string; // /Applications/Taskbox.app, or the dev build's own app
-  cli: string; // /usr/local/bin/taskbox, or the dev build's engine
-  pkgId?: string; // is.seams.taskbox; a dev build has no pkg
+  app: string; // /Applications/Workshop.app, or the dev build's own app
+  cli: string; // /usr/local/bin/workshop, or the dev build's engine
+  pkgId?: string; // is.seams.workshop; a dev build has no pkg
   tart: { path: string; version: string };
   softnet(): boolean;
   tailscale(): Promise<string>;
@@ -165,7 +165,7 @@ export const UNREAD: MacPart = {
 
 const when = (t: number) => new Date(t).toISOString().replace("T", " ").slice(0, 16);
 
-// The answer as a person reads it, one line a row: the same text in the CLI and in Taskbox's menu.
+// The answer as a person reads it, one line a row: the same text in the CLI and in Workshop's menu.
 export function aboutLines(a: About): string[] {
   const l = a.launchd;
   const pad = (k: string) => k.padEnd(10);
@@ -197,7 +197,7 @@ const mb = (bytes: number) => say("unit.mb", { n: Math.round(bytes / 1e6) });
 // An uptime in seconds as about says it: minutes under an hour, then hours, then days.
 const span = (secs: number) => (secs < 3600 ? say("about.mins", { n: Math.floor(secs / 60) }) : secs < 86_400 ? say("about.hours", { n: Math.floor(secs / 3600) }) : say("about.days", { n: Math.floor(secs / 86_400) }));
 
-// A few plain rows of the snapshot: taskbox's and the app's memory, the work here, and the paired Macs.
+// A few plain rows of the snapshot: Workshop's and the app's memory, the work here, and the paired Macs.
 export function telemetryLines(t: Snapshot): [Extract<Id, `about.label-${string}`>, string][] {
   const p = t.process;
   const using = [

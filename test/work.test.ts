@@ -44,7 +44,7 @@ describe("host jobs", () => {
     expect(r.lines).toEqual([["h1", "frame 1 done"]]);
     const zsh = r.mac.argvs.find((a) => a[0] === "/bin/zsh")!;
     expect(zsh.slice(0, 3)).toEqual(["/bin/zsh", "-l", "-c"]);
-    expect(zsh.slice(4)).toEqual(["taskbox", "render", "-b"]);
+    expect(zsh.slice(4)).toEqual(["workshop", "render", "-b"]);
     const child = r.mac.children.find((c) => c.o.argv[0] === "/bin/zsh")!;
     expect(child.o.group).toBe(true);
     expect(child.o.stdin).toContain("export SCENE='a'");
@@ -75,7 +75,7 @@ describe("host jobs", () => {
     await r.mac.advance(0);
     const kids = r.mac.children.filter((c) => c.o.argv[0] === "/bin/zsh");
     expect(kids).toHaveLength(2);
-    const where = kids.map((c) => ({ cwd: c.o.cwd, tmp: c.o.env?.TMPDIR, work: /TASKBOX_WORK='([^']+)'/.exec(String(c.o.stdin))?.[1] }));
+    const where = kids.map((c) => ({ cwd: c.o.cwd, tmp: c.o.env?.TMPDIR, work: /WORKSHOP_WORK='([^']+)'/.exec(String(c.o.stdin))?.[1] }));
     expect(where).toEqual(["j1", "j2"].map((id) => ({ cwd: join(r.root, "items", id, "src"), tmp: join(r.root, "items", id, "tmp"), work: join(r.root, "items", id, "src") })));
     for (const w of where) {
       const st = lstatSync(w.tmp!);
@@ -105,7 +105,7 @@ describe("host jobs", () => {
     r.items.set("h2", item("h2"));
     r.orders.set("h2", { command: ["nope"] });
     r.mac.commands.set("nope", (_a, c) => {
-      c.line("taskbox: nope: command not found");
+      c.line("workshop: nope: command not found");
       c.exit({ code: 0 });
     });
     await r.work.handle({ do: "start-item", id: "h2" });
@@ -163,7 +163,7 @@ describe("host jobs", () => {
     expect(types(r).at(-1)).toBe("cleaned-up");
   });
 
-  test("a host command ended by a signal taskbox didn't send is lost, never Done", async () => {
+  test("a host command ended by a signal Workshop didn't send is lost, never Done", async () => {
     const r = rig();
     r.items.set("k", item("k"));
     r.orders.set("k", { command: ["long"] });
@@ -236,28 +236,28 @@ describe("VM jobs", () => {
       c.line("ok 1");
       c.exit({ code: 0 });
     });
-    const started = r.work.handle({ do: "start-item", id: "j1", vm: "tb-j1" });
+    const started = r.work.handle({ do: "start-item", id: "j1", vm: "wk-j1" });
     await r.mac.advance(10_000);
     await started;
     await r.mac.advance(0);
     expect(types(r)).toEqual(["item-up", "item-beat", "item-finished"]);
     expect(of(r, "item-finished")[0]!.result).toBe("exit 0");
-    expect(r.mac.tartArgvs("clone")[0]).toEqual([TART, "clone", "ghcr.io/cirruslabs/ubuntu@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tb-j1"]);
-    expect(r.mac.tartArgvs("set")[0]).toEqual([TART, "set", "tb-j1", "--memory", "4096", "--cpu", "2"]);
+    expect(r.mac.tartArgvs("clone")[0]).toEqual([TART, "clone", "ghcr.io/cirruslabs/ubuntu@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "wk-j1"]);
+    expect(r.mac.tartArgvs("set")[0]).toEqual([TART, "set", "wk-j1", "--memory", "4096", "--cpu", "2"]);
     const run = r.mac.tartArgvs("run")[0]!;
     expect(run).toContain("--net-softnet");
     expect(run.find((a) => a.startsWith("--net-softnet-block="))).toContain("@host");
     const boot = r.mac.children.find((c) => c.o.argv[1] === "run")!;
-    expect(boot.o.env.PATH!.split(":")[0]).toBe("/Library/Application Support/Taskbox/network");
+    expect(boot.o.env.PATH!.split(":")[0]).toBe("/Library/Application Support/Workshop/network");
     expect(r.mac.tartArgvs("exec").some((a) => a.includes("/usr/sbin/chpasswd"))).toBe(true);
     expect(r.mac.tartArgvs("exec").some((a) => a.includes(LINUX_DNS) && a.slice(-PUBLIC_DNS.length).join() === PUBLIC_DNS.join())).toBe(true);
     await r.work.handle({ do: "clean-up", id: "j1" });
     expect(types(r).at(-1)).toBe("cleaned-up");
     expect(r.work.outputs("j1")).toBeDefined();
     expect(r.mac.tartArgvs("stop").length).toBe(1);
-    expect(r.mac.vms.has("tb-j1")).toBe(false);
+    expect(r.mac.vms.has("wk-j1")).toBe(false);
     // The box log's last word on the VM is that it went.
-    expect(r.logs.filter((l) => l.startsWith("tb-j1: ")).at(-1)).toBe("tb-j1: deleted");
+    expect(r.logs.filter((l) => l.startsWith("wk-j1: ")).at(-1)).toBe("wk-j1: deleted");
     expect(await r.work.alive()).toEqual([]);
   });
 
@@ -266,7 +266,7 @@ describe("VM jobs", () => {
     r.items.set("j2", item("j2", { kind: "linux" }));
     r.orders.set("j2", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
     r.mac.tartFails.set("clone", "no such image");
-    await r.work.handle({ do: "start-item", id: "j2", vm: "tb-j2" });
+    await r.work.handle({ do: "start-item", id: "j2", vm: "wk-j2" });
     expect(of(r, "item-start-failed")).toEqual([{ type: "item-start-failed", id: "j2", reason: "vm", why: expect.stringMatching(/^the Linux image \(ghcr.io\/cirruslabs\/ubuntu:latest\) is on this Mac but couldn't be copied into a VM: Tart ended with exit 1: no such image\. Check the Mac has free space/) }]);
     await r.work.handle({ do: "clean-up", id: "j2" });
     expect(types(r).at(-1)).toBe("cleaned-up");
@@ -277,9 +277,9 @@ describe("VM jobs", () => {
     r.items.set("j3", item("j3", { kind: "linux" }));
     r.orders.set("j3", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["long"] });
     r.mac.commands.set("long", (_a, c) => c.line(STARTED));
-    await r.work.handle({ do: "start-item", id: "j3", vm: "tb-j3" });
+    await r.work.handle({ do: "start-item", id: "j3", vm: "wk-j3" });
     r.items.get("j3")!.state = "running";
-    r.mac.vms.get("tb-j3")!.child!.exit({ signal: "KILL" });
+    r.mac.vms.get("wk-j3")!.child!.exit({ signal: "KILL" });
     await r.mac.advance(0);
     expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "j3", reason: "vm" }]);
     await r.mac.advance(5 * 60_000);
@@ -292,10 +292,10 @@ describe("VM jobs", () => {
     const r = rig();
     r.items.set("sb", item("sb", { kind: "macos", shape: "workspace" }));
     r.orders.set("sb", { image: "ghcr.io/cirruslabs/macos-tahoe-base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", command: [] });
-    await r.work.handle({ do: "start-item", id: "sb", vm: "tb-sb" });
+    await r.work.handle({ do: "start-item", id: "sb", vm: "wk-sb" });
     expect(types(r)).toEqual(["item-up", "item-beat"]);
     expect(r.mac.tartArgvs("exec").some((a) => a.includes("system/com.openssh.sshd"))).toBe(true);
-    expect(await r.work.alive()).toEqual(["sb", "tb-sb"]);
+    expect(await r.work.alive()).toEqual(["sb", "wk-sb"]);
     await r.mac.advance(3 * 60_000);
     expect(of(r, "item-beat").length).toBe(4);
     await r.work.handle({ do: "clean-up", id: "sb" });
@@ -306,7 +306,7 @@ describe("VM jobs", () => {
     const r = rig();
     r.items.set("sb2", item("sb2", { kind: "macos", shape: "workspace" }));
     r.orders.set("sb2", { image: "ghcr.io/cirruslabs/macos-tahoe-base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", command: [] });
-    await r.work.handle({ do: "start-item", id: "sb2", vm: "tb-sb2" });
+    await r.work.handle({ do: "start-item", id: "sb2", vm: "wk-sb2" });
     const before = r.events.length;
     await r.work.vm.halt();
     await r.mac.advance(0);
@@ -319,7 +319,7 @@ describe("VM jobs", () => {
     r.items.set("c1", item("c1", { kind: "linux" }));
     r.orders.set("c1", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["x"] });
     r.mac.guestAnswersAfter = 100;
-    const s = r.work.handle({ do: "start-item", id: "c1", vm: "tb-c1" });
+    const s = r.work.handle({ do: "start-item", id: "c1", vm: "wk-c1" });
     await r.mac.advance(5_000);
     const c = r.work.handle({ do: "clean-up", id: "c1" });
     await r.mac.advance(10_000);
@@ -335,15 +335,15 @@ describe("the shared guard", () => {
     r.mac.foreign.push({ name: "my-own-vm", uid: UID });
     r.items.set("a", item("a", { kind: "macos", shape: "workspace" }));
     r.orders.set("a", { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: [] });
-    await r.work.handle({ do: "start-item", id: "a", vm: "tb-a" });
+    await r.work.handle({ do: "start-item", id: "a", vm: "wk-a" });
     r.items.set("b", item("b", { kind: "macos" }));
     r.orders.set("b", { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: ["x"] });
-    await r.work.handle({ do: "start-item", id: "b", vm: "tb-b" });
+    await r.work.handle({ do: "start-item", id: "b", vm: "wk-b" });
     expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "b", why: "macOS full: 2 macOS VMs run, Apple's limit" }]);
-    expect(r.mac.vms.has("tb-b")).toBe(false);
+    expect(r.mac.vms.has("wk-b")).toBe(false);
     r.items.set("l", item("l", { kind: "linux" }));
     r.orders.set("l", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
-    await r.work.handle({ do: "start-item", id: "l", vm: "tb-l" });
+    await r.work.handle({ do: "start-item", id: "l", vm: "wk-l" });
     expect(of(r, "item-up").map((e) => e.id)).toEqual(["a", "l"]);
   });
 
@@ -354,7 +354,7 @@ describe("the shared guard", () => {
       r.items.set(id, item(id, { kind: "macos", shape: "workspace" }));
       r.orders.set(id, { image: "ghcr.io/cirruslabs/macos-tahoe-base:latest", command: [] });
     }
-    await Promise.all([r.work.handle({ do: "start-item", id: "p", vm: "tb-p" }), r.work.handle({ do: "start-item", id: "q", vm: "tb-q" })]);
+    await Promise.all([r.work.handle({ do: "start-item", id: "p", vm: "wk-p" }), r.work.handle({ do: "start-item", id: "q", vm: "wk-q" })]);
     expect(of(r, "item-up").length).toBe(1);
     expect(of(r, "item-no-room").length).toBe(1);
   });
@@ -364,7 +364,7 @@ describe("the shared guard", () => {
   const linux = (r: ReturnType<typeof rig>, id: string, memoryGB: number) => {
     r.items.set(id, item(id, { kind: "linux", shape: "workspace", memoryGB }));
     r.orders.set(id, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
-    return r.work.handle({ do: "start-item", id, vm: `tb-${id}` });
+    return r.work.handle({ do: "start-item", id, vm: `wk-${id}` });
   };
 
   test("an idle Mac with a large app open: three 16 GB VMs start on 64 GB, whatever free pages say", async () => {
@@ -379,7 +379,7 @@ describe("the shared guard", () => {
     for (const id of ["a", "b"]) await linux(r, id, 16);
     await linux(r, "c", 24);
     expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "c", why: say("guard.budget-full", { used: 32, total: 48 }) }]);
-    expect(r.mac.vms.has("tb-c")).toBe(false);
+    expect(r.mac.vms.has("wk-c")).toBe(false);
     // Host work counts against the same budget while it runs.
     r.items.set("h", item("h", { memoryGB: 20 }));
     r.orders.set("h", { command: ["x"] });
@@ -433,29 +433,29 @@ describe("the shared guard", () => {
     expect(of(r, "item-no-room")).toEqual([{ type: "item-no-room", id: "q", why: say("guard.budget-full", { used: 48, total: 48 }) }]);
   });
 
-  test("observations: every running VM by its process, taskbox's marked, others counted; stopped clones go", async () => {
+  test("observations: every running VM by its process, Workshop's marked, others counted; stopped clones go", async () => {
     const r = rig();
     r.items.set("a", item("a", { kind: "linux", shape: "workspace" }));
     r.orders.set("a", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: [] });
-    await r.work.handle({ do: "start-item", id: "a", vm: "tb-a" });
-    r.mac.foreign.push({ name: "persons-vm", uid: UID }, { name: "tb-other-account", uid: 502 });
-    r.mac.vms.set("tb-stopped", new FakeVm("linux"));
+    await r.work.handle({ do: "start-item", id: "a", vm: "wk-a" });
+    r.mac.foreign.push({ name: "persons-vm", uid: UID }, { name: "wk-other-account", uid: 502 });
+    r.mac.vms.set("wk-stopped", new FakeVm("linux"));
     const o = await r.work.observe();
     expect(o.vms).toEqual([
-      { name: "tb-a", os: "linux", taskbox: true, memoryGB: 8 },
-      { name: "persons-vm", os: "macos", taskbox: false, memoryGB: 0 },
-      { name: "tb-other-account", os: "macos", taskbox: false, memoryGB: 0 },
+      { name: "wk-a", os: "linux", workshop: true, memoryGB: 8 },
+      { name: "persons-vm", os: "macos", workshop: false, memoryGB: 0 },
+      { name: "wk-other-account", os: "macos", workshop: false, memoryGB: 0 },
     ]);
-    expect(r.mac.vms.has("tb-stopped")).toBe(false);
+    expect(r.mac.vms.has("wk-stopped")).toBe(false);
     await r.work.observe();
-    expect(r.logs.filter((l) => l.includes("outside taskbox")).length).toBe(2);
+    expect(r.logs.filter((l) => l.includes("outside workshop")).length).toBe(2);
   });
 
-  test("stop-vm stops a leaked taskbox VM and never one that isn't taskbox's", async () => {
+  test("stop-vm stops a leaked Workshop VM and never one that isn't Workshop's", async () => {
     const r = rig();
     await r.work.handle({ do: "stop-vm", vm: "my-vm", why: "leak" });
-    await r.work.handle({ do: "stop-vm", vm: "tb-leak", why: "leak: no item owns it" });
-    expect(r.mac.tartArgvs("stop").map((a) => a[2])).toEqual(["tb-leak"]);
+    await r.work.handle({ do: "stop-vm", vm: "wk-leak", why: "leak: no item owns it" });
+    expect(r.mac.tartArgvs("stop").map((a) => a[2])).toEqual(["wk-leak"]);
   });
 });
 
@@ -463,13 +463,13 @@ describe("warm runner VMs", () => {
   test("a warm VM gets a one-job runner; GitHub's job becomes an item, its result the result", async () => {
     const r = rig();
     writeFileSync(r.hub.tarball("linux"), "tgz");
-    await r.work.handle({ do: "start-warm", vm: "tb-warm-1", kind: "linux" });
-    expect(r.hub.jits).toEqual(["tb-warm-1"]);
+    await r.work.handle({ do: "start-warm", vm: "wk-warm-1", kind: "linux" });
+    expect(r.hub.jits).toEqual(["wk-warm-1"]);
     const runner = r.mac.runnerChild!;
     expect(runner.o.stdin).toBe("JITCONFIG\n");
     expect(runner.o.argv.join(" ")).not.toContain("JITCONFIG");
     runner.line("2026-12-04 10:00:00Z: Running job: build");
-    expect(of(r, "warm-took-job")[0]).toMatchObject({ vm: "tb-warm-1", item: { id: "gh-warm-1", kind: "linux", github: true } });
+    expect(of(r, "warm-took-job")[0]).toMatchObject({ vm: "wk-warm-1", item: { id: "gh-warm-1", kind: "linux", github: true } });
     runner.line("2026-12-04 10:05:00Z: Job build completed with result: Failed");
     runner.exit({ code: 0 });
     await r.mac.advance(0);
@@ -483,10 +483,10 @@ describe("warm runner VMs", () => {
   test("a runner that ends with its job and no result loses the job at once", async () => {
     const r = rig();
     writeFileSync(r.hub.tarball("linux"), "tgz");
-    await r.work.handle({ do: "start-warm", vm: "tb-warm-3", kind: "linux" });
+    await r.work.handle({ do: "start-warm", vm: "wk-warm-3", kind: "linux" });
     const runner = r.mac.runnerChild!;
     runner.line("2026-12-04 10:00:00Z: Running job: build");
-    r.items.set("gh-warm-3", item("gh-warm-3", { kind: "linux", state: "running", vm: "tb-warm-3" }));
+    r.items.set("gh-warm-3", item("gh-warm-3", { kind: "linux", state: "running", vm: "wk-warm-3" }));
     runner.exit({ code: 1 });
     await r.mac.advance(0);
     expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "gh-warm-3", reason: "runner" }]);
@@ -495,10 +495,10 @@ describe("warm runner VMs", () => {
   test("stopped with no job: runner and VM deleted, and warm-gone once", async () => {
     const r = rig();
     writeFileSync(r.hub.tarball("macos"), "tgz");
-    await r.work.handle({ do: "start-warm", vm: "tb-warm-2", kind: "macos" });
-    await r.work.handle({ do: "stop-vm", vm: "tb-warm-2", why: "paused" });
+    await r.work.handle({ do: "start-warm", vm: "wk-warm-2", kind: "macos" });
+    await r.work.handle({ do: "stop-vm", vm: "wk-warm-2", why: "paused" });
     await r.mac.advance(0);
-    expect(of(r, "warm-gone")).toEqual([{ type: "warm-gone", vm: "tb-warm-2" }]);
+    expect(of(r, "warm-gone")).toEqual([{ type: "warm-gone", vm: "wk-warm-2" }]);
     expect(r.hub.deleted).toEqual([77]);
     expect(r.mac.vms.size).toBe(0);
   });
@@ -506,7 +506,7 @@ describe("warm runner VMs", () => {
   test("delete-stale-runners deletes runners whose VM this agent no longer runs", async () => {
     const r = rig();
     mkdirSync(join(r.root, "state"));
-    writeFileSync(join(r.root, "state", "runners.json"), JSON.stringify({ "tb-warm-old": 12 }));
+    writeFileSync(join(r.root, "state", "runners.json"), JSON.stringify({ "wk-warm-old": 12 }));
     await r.work.handle({ do: "delete-stale-runners" });
     expect(r.hub.deleted).toEqual([12]);
     expect(JSON.parse(readFileSync(join(r.root, "state", "runners.json"), "utf8"))).toEqual({});
@@ -577,7 +577,7 @@ describe("pieces", () => {
   });
 
   test("ps lines: a Tart run by any path, and nothing else", () => {
-    expect(tartRun("/opt/x/tart run tb-1 --no-graphics")).toBe("tb-1");
+    expect(tartRun("/opt/x/tart run wk-1 --no-graphics")).toBe("wk-1");
     expect(tartRun("tart run --no-graphics vm2")).toBe("vm2");
     expect(tartRun("/usr/bin/tart-helper run x")).toBeUndefined();
     expect(tartRun("/bin/zsh -c tart run x")).toBeUndefined();
@@ -600,7 +600,7 @@ describe("pieces", () => {
   };
 
   test("a macOS guest: every network service, a disabled one too, asks the public resolvers", () => {
-    const d = tmp("tb-dns-");
+    const d = tmp("wk-dns-");
     stub(d, "networksetup", `if [ "$1" = -listallnetworkservices ]; then printf 'An asterisk (*) denotes that a network service is disabled.\\nEthernet\\n*Wi-Fi\\n'; else echo "$@" >> ${d}/set; fi`);
     const r = guestSh(MACOS_DNS, { "/usr/sbin/networksetup": join(d, "networksetup") }, d);
     expect(r.status).toBe(0);
@@ -608,23 +608,23 @@ describe("pieces", () => {
   });
 
   test("a macOS guest that can't set a service's DNS fails its seal", () => {
-    const d = tmp("tb-dns-");
+    const d = tmp("wk-dns-");
     stub(d, "networksetup", `if [ "$1" = -listallnetworkservices ]; then printf 'header\\nEthernet\\n'; else exit 4; fi`);
     expect(guestSh(MACOS_DNS, { "/usr/sbin/networksetup": join(d, "networksetup") }, d).status).not.toBe(0);
   });
 
   test("a Linux guest: systemd-resolved asks the public resolvers for every name, and restarts", () => {
-    const d = tmp("tb-dns-");
+    const d = tmp("wk-dns-");
     mkdirSync(join(d, "run/systemd/resolve"), { recursive: true });
     stub(d, "systemctl", `echo "$@" >> ${d}/systemctl.log`);
     const r = guestSh(LINUX_DNS, { "/run/": `${d}/run/`, "/etc/": `${d}/etc/` }, d);
     expect(r.status).toBe(0);
-    expect(readFileSync(join(d, "etc/systemd/resolved.conf.d/taskbox.conf"), "utf8")).toBe(`[Resolve]\nDNS=${PUBLIC_DNS.join(" ")}\nDomains=~.\n`);
+    expect(readFileSync(join(d, "etc/systemd/resolved.conf.d/workshop.conf"), "utf8")).toBe(`[Resolve]\nDNS=${PUBLIC_DNS.join(" ")}\nDomains=~.\n`);
     expect(readFileSync(join(d, "systemctl.log"), "utf8")).toBe("restart systemd-resolved\n");
   });
 
   test("a Linux guest without systemd-resolved gets a plain resolv.conf", () => {
-    const d = tmp("tb-dns-");
+    const d = tmp("wk-dns-");
     mkdirSync(join(d, "etc"));
     writeFileSync(join(d, "etc/resolv.conf"), "nameserver 192.168.64.1\n");
     const r = guestSh(LINUX_DNS, { "/run/": `${d}/run/`, "/etc/": `${d}/etc/` }, d);

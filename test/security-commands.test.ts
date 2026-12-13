@@ -1,7 +1,7 @@
 // Commands are commands: a paired Mac, or any process of this user at the agent's socket, may send only the
 // commands SENDERS lets it. Engine facts (what this Mac's own observers report) are refused from both, whatever
 // they say, and nothing changes; another Mac's job or service is never stopped through vm-stop; and no Mac pairs
-// under a name taskbox keeps for its own senders.
+// under a name Workshop keeps for its own senders.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -70,9 +70,9 @@ const FACTS: { [T in Fact["type"]]: Extract<Fact, { type: T }> } = {
   "service-beat": { type: "service-beat", id: "web", until: Date.UTC(2030, 0, 1) },
   "service-lost": { type: "service-lost", id: "web", reason: "vm" },
   "service-closed": { type: "service-closed", id: "web" },
-  "warm-wanted": { type: "warm-wanted", vm: "tb-warm-x", kind: "linux", memoryGB: 4 },
-  "warm-gone": { type: "warm-gone", vm: "tb-warm-x" },
-  "warm-took-job": { type: "warm-took-job", vm: "tb-warm-x", item: spec },
+  "warm-wanted": { type: "warm-wanted", vm: "wk-warm-x", kind: "linux", memoryGB: 4 },
+  "warm-gone": { type: "warm-gone", vm: "wk-warm-x" },
+  "warm-took-job": { type: "warm-took-job", vm: "wk-warm-x", item: spec },
   "pair-asked": { type: "pair-asked", peer: "mac-z", code: "123456", key: testKey().key },
   "peer-answered": { type: "peer-answered", peer: "mac-a", key: testKey().key, protocol: 1, status },
   "peer-removed": { type: "peer-removed", peer: "mac-a" },
@@ -91,7 +91,7 @@ describe("a paired Mac sends only commands", () => {
       const before = state(b);
       const env = await seal(c.key, { kind: "command", from: "mac-c", to: "the-box", at: clock.now(), body: { event: f } });
       const r = replyOf(await b.agent.receive(env, "100.64.0.3")).body;
-      expect([f.type, r.refused]).toEqual([f.type, expect.stringMatching(/isn't a request taskbox takes: the-box works that out for itself\. This is a bug to report/)]);
+      expect([f.type, r.refused]).toEqual([f.type, expect.stringMatching(/isn't a request Workshop takes: the-box works that out for itself\. This is a bug to report/)]);
       await settle();
       expect([f.type, state(b)]).toEqual([f.type, before]);
     }
@@ -109,7 +109,7 @@ describe("a paired Mac sends only commands", () => {
       const r = await c.agent.remote("the-box", { type, peer: "mac-a", id: "job-a1", org: "an-org", offers: { ...OFFERS, ask: true }, code: "000000", key: testKey().key } as never);
       expect(r.ok).toBe(false);
       // A person's action is first refused for want of that person's yes, before it reaches the engine.
-      if (!["approve", "confirm-code", "deny", "remove", "set-up-again", "set-whole-mac"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, expect.stringMatching(/^to .+ on the-box, use Taskbox's menu or taskbox on the-box itself: another Mac can't ask for it$/)]);
+      if (!["approve", "confirm-code", "deny", "remove", "set-up-again", "set-whole-mac"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, expect.stringMatching(/^to .+ on the-box, use Workshop's menu or Workshop on the-box itself: another Mac can't ask for it$/)]);
       await settle();
       expect([type, state(b)]).toEqual([type, before]);
     }
@@ -169,14 +169,14 @@ describe("the agent's socket takes only commands", () => {
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     installed(a.agent);
-    const short = mkdtempSync("/tmp/tb-sec-"); // short: the socket's path has a length limit
+    const short = mkdtempSync("/tmp/wk-sec-"); // short: the socket's path has a length limit
     const sock = join(short, "a.sock");
     const srv = listen(sock, process.getuid!(), localHandler(a.agent, {} as never, {} as never, "x"), () => {});
     try {
       for (const f of Object.values(FACTS)) {
         const before = state(a);
         const r = (await ask(sock, { op: "command", event: f })) as { ok: boolean; why?: string };
-        expect([f.type, r.ok, r.why]).toEqual([f.type, false, expect.stringMatching(/^this Mac sent ".+", which isn't a request taskbox takes: box works that out for itself\. This is a bug to report/)]);
+        expect([f.type, r.ok, r.why]).toEqual([f.type, false, expect.stringMatching(/^this Mac sent ".+", which isn't a request Workshop takes: box works that out for itself\. This is a bug to report/)]);
         await settle();
         expect([f.type, state(a)]).toEqual([f.type, before]);
       }
@@ -190,8 +190,8 @@ describe("the agent's socket takes only commands", () => {
   });
 });
 
-describe("names taskbox keeps for itself", () => {
-  for (const name of ["github", "GitHub", "taskbox"])
+describe("names Workshop keeps for itself", () => {
+  for (const name of ["github", "GitHub", "workshop"])
     test(`a Mac named ${name} can't pair, from either side`, async () => {
       const clock = new FakeClock();
       const net = new Net();
@@ -199,7 +199,7 @@ describe("names taskbox keeps for itself", () => {
       const b = mac("the-box", { clock, net });
       for (const m of [g, b]) await m.agent.start({ loop: false }), installed(m.agent, OFFERS);
       const r = await g.agent.pair("the-box");
-      expect(!r.ok && r.why).toBe(`taskbox keeps the name ${name} for its own use, so it pairs with no Mac of that name. Give that Mac another Local hostname (System Settings > General > Sharing), then pair again`);
+      expect(!r.ok && r.why).toBe(`Workshop keeps the name ${name} for its own use, so it pairs with no Mac of that name. Give that Mac another Local hostname (System Settings > General > Sharing), then pair again`);
       await settle();
       expect(b.agent.model.peers[name]?.pairing ?? "not-paired").toBe("not-paired");
       expect(b.agent.pairing()).toEqual([]);

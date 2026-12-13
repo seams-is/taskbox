@@ -21,8 +21,8 @@ import Foundation
 let key = P256.Signing.PrivateKey()
 let message = Data(CommandLine.arguments[1].utf8)
 let flags = UInt8(CommandLine.arguments[2])!
-print(SSHSig.publicLine(x963: key.publicKey.x963Representation, application: "ssh:taskbox-person"))
-print(try SSHSig.armoured(message: message, namespace: "taskbox-person", x963: key.publicKey.x963Representation, application: "ssh:taskbox-person", flags: flags, counter: 7) { try key.signature(for: $0).rawRepresentation }, terminator: "")
+print(SSHSig.publicLine(x963: key.publicKey.x963Representation, application: "ssh:workshop-person"))
+print(try SSHSig.armoured(message: message, namespace: "workshop-person", x963: key.publicKey.x963Representation, application: "ssh:workshop-person", flags: flags, counter: 7) { try key.signature(for: $0).rawRepresentation }, terminator: "")
 `,
     });
     expect(warnings).toBe("");
@@ -35,7 +35,7 @@ print(try SSHSig.armoured(message: message, namespace: "taskbox-person", x963: k
       expect(skKeyProblem(pub)).toBeUndefined();
       expect(signsInProcess(pub!, text, sig, PERSON_NS, true)).toBe(true);
       expect(signsInProcess(pub!, `${text}x`, sig, PERSON_NS, true)).toBe(false);
-      expect(signsInProcess(pub!, text, sig, "taskbox-peer", true)).toBe(false);
+      expect(signsInProcess(pub!, text, sig, "workshop-peer", true)).toBe(false);
       writeFileSync(join(dir, "sig"), sig);
       const keygen = await run(["/usr/bin/ssh-keygen", "-Y", "check-novalidate", "-n", PERSON_NS, "-s", join(dir, "sig")], { stdin: text });
       expect(keygen.code).toBe(0);

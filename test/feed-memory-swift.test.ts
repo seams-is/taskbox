@@ -74,8 +74,8 @@ describe.skipIf(!SWIFTC)("the app's watch", () => {
       main,
     });
     expect(warnings).toBe("");
-    const short = mkdtempSync("/tmp/tb-feed-"); // short: the socket's path has a length limit
-    const r = await run([bin, "1000"], { env: { ...process.env, TASKBOX_SOCKET: join(short, "s") }, timeoutMs: 60_000 }).finally(() => forceRemove(short));
+    const short = mkdtempSync("/tmp/wk-feed-"); // short: the socket's path has a length limit
+    const r = await run([bin, "1000"], { env: { ...process.env, WORKSHOP_SOCKET: join(short, "s") }, timeoutMs: 60_000 }).finally(() => forceRemove(short));
     expect(r.code).toBe(0);
     const [seen, grewMB] = r.stdout.trim().split(" ").map(Number);
     expect(seen).toBe(1000);

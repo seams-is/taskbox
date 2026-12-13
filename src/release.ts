@@ -13,28 +13,28 @@ const words = {
   notAReleaseVersion: "not a release version",
   signersNoKey: "no release key is pinned yet",
   signersTooMany: "the signers file pins more than two keys",
-  signersBadLine: "the signers file has a line taskbox doesn't take",
-  verifyNoWrite: "taskbox couldn't write the files ssh-keygen checks",
+  signersBadLine: "the signers file has a line Workshop doesn't take",
+  verifyNoWrite: "Workshop couldn't write the files ssh-keygen checks",
   verifyNotSigned: "the release isn't signed by a pinned release key",
   verifyNotPresent: "the signature doesn't show its signer was present",
   verifyNoPin: "the signature doesn't show the security key checked its PIN",
-  installedNoVersion: "the installed release has no version taskbox reads",
+  installedNoVersion: "the installed release has no version Workshop reads",
   signersUnreadable: "the signers file can't be read",
   statementOtherVersion: (v: number) => `the signed statement is version ${v}, which this release doesn't read`,
-  statementUnreadable: "the signed statement isn't one taskbox reads",
+  statementUnreadable: "the signed statement isn't one Workshop reads",
   statementWrongVersion: (version: string, want: string) => `the signed statement is for ${version}, and this asks for ${want}`,
   betaOnStable: (version: string) => `${version} is a beta release, and this Mac is on stable`,
-  releaseOlder: (version: string, installed: string) => `${version} is older than the installed ${installed}. Going back is taskbox rollback, to a kept install`,
-  releaseInstalledAlready: (version: string) => `${version} is installed already. taskbox update --repair installs it again`,
+  releaseOlder: (version: string, installed: string) => `${version} is older than the installed ${installed}. Going back is workshop rollback, to a kept install`,
+  releaseInstalledAlready: (version: string) => `${version} is installed already. workshop update --repair installs it again`,
   releaseNotRecorded: (version: string) => `${version} isn't the tarball recorded at its install, so --repair won't take it`,
   releaseMajorJump: (version: string, installed: string) => `${version} is more than one major version past the installed ${installed}`,
-  releaseNeedsFirst: (version: string, minFrom: string) => `${version} needs ${minFrom} or later first. taskbox update --to ${minFrom} installs it`,
+  releaseNeedsFirst: (version: string, minFrom: string) => `${version} needs ${minFrom} or later first. workshop update --to ${minFrom} installs it`,
   tarballNotSigned: "the tarball isn't the one that was signed",
   releaseCarries: (name: string) => `the release carries ${name}, which its statement doesn't name`,
   assetNotSigned: (name: string) => `${name} isn't the one that was signed`,
   schemaOutside: (version: string, lo: number, hi: number, schema: number) => `${version} reads settings schema ${lo} to ${hi}, and this Mac's settings are schema ${schema}`,
   describeRelease: (version: string, channel: string) => `  Release: ${version} (${channel})`,
-  describePr: (pr: number) => `  PR:      #${pr} on taskbox's repo`,
+  describePr: (pr: number) => `  PR:      #${pr} on Workshop's repo`,
   describeMerged: (at: string) => `  Merged:  ${at} UTC`,
   describeCommit: (short: string, full: string) => `  Commit:  ${short} (${full})`,
   describeTarball: (name: string, sha: string) => `  Tarball: ${name}, SHA-256 ${sha}`,
@@ -58,7 +58,7 @@ export type Channel = "stable" | "beta";
 
 export interface Statement {
   v: 1;
-  name: "taskbox";
+  name: "workshop";
   version: string;
   channel: Channel;
   tag: string;
@@ -112,9 +112,9 @@ export const channelOf = (version: string): Channel => (parseVersion(version)?.r
 // No Mac on stable leaves the stable channel's releases.
 export const onChannel = (version: string, channel: Channel) => channel === "beta" || channelOf(version) === "stable";
 export const tagOf = (version: string) => `v${bare(version)}`;
-export const tarballName = (version: string) => `taskbox-v${bare(version)}.tar.gz`;
+export const tarballName = (version: string) => `workshop-v${bare(version)}.tar.gz`;
 // The app's installer pkg on a release, which the statement names and the updater downloads.
-export const pkgName = (version: string) => `Taskbox-v${bare(version)}.pkg`;
+export const pkgName = (version: string) => `Workshop-v${bare(version)}.pkg`;
 
 // Read alone, so a statement of an unknown format is told apart from one that doesn't read.
 export function statementVersion(text: string): number | undefined {
@@ -138,7 +138,7 @@ export function parseStatement(text: string): Statement | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const s = v as Statement;
   if (Object.keys(s).sort().join(",") !== KEYS) return undefined;
-  if (s.v !== STATEMENT_V || s.name !== "taskbox" || typeof s.version !== "string" || !VERSION.test(s.version)) return undefined;
+  if (s.v !== STATEMENT_V || s.name !== "workshop" || typeof s.version !== "string" || !VERSION.test(s.version)) return undefined;
   if (s.tag !== tagOf(s.version) || s.tarball !== tarballName(s.version)) return undefined;
   if (s.channel !== channelOf(s.version)) return undefined;
   if (typeof s.sha256 !== "string" || !HEX64.test(s.sha256) || typeof s.tree !== "string" || !HEX40.test(s.tree)) return undefined;
@@ -154,7 +154,7 @@ export function parseStatement(text: string): Statement | undefined {
   return s;
 }
 
-// Keys sorted, as the release workflow writes it and taskbox sign signs it.
+// Keys sorted, as the release workflow writes it and workshop sign signs it.
 export function statementText(s: Statement): string {
   const rec = s as unknown as Record<string, unknown>;
   const assets = Object.fromEntries(Object.entries(s.assets).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -181,7 +181,7 @@ export const signerPrints = (text: string) => signerLines(text).map(signerFinger
 
 // The application is part of the key itself, so a pinned key made for it is taken only with a
 // signature that shows the key checked its PIN. ssh-keygen's allowed signers file has no option for
-// that, so taskbox reads the flag. Any other key needs presence only.
+// that, so Workshop reads the flag. Any other key needs presence only.
 export const RELEASE_APP = "ssh:taskbox-release";
 // Type, curve, point and application, as SSH wire strings.
 export function blobApplication(blob: Buffer): string | undefined {

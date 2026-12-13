@@ -1,17 +1,17 @@
 // Diagnosing a Mac (docs/diagnose.md): its own log read by lines, by time or from an offset, the lines check
-// and vm list print, and taskbox report's one file. The same words in the CLI, in Taskbox's panels and in a report.
+// and vm list print, and workshop report's one file. The same words in the CLI, in Workshop's panels and in a report.
 import { say } from "../copy/copy.ts";
 import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHECK_INFO, OFFER_NAMES, type OfferRow, stuckText } from "../engine/index.ts";
 import { scrub } from "./secrets.ts";
-const RELEASES_REPO = "seams-is/taskbox";
+const RELEASES_REPO = "seams-is/workshop";
 
 export const LOG_MAX = 64 * 1024; // the most of the log one answer carries: it crosses to a paired Mac whole
 const SCAN_MAX = 4 * 1024 ** 2; // how far back --since looks
 export const REPORTS_KEPT = 10;
 
-// taskbox's own log, one JSON object a line: {"time", "level", "msg", ...attrs}, its time first so a read by
+// Workshop's own log, one JSON object a line: {"time", "level", "msg", ...attrs}, its time first so a read by
 // time needs no parse. Every secret is cut out as it is written (secrets.ts), the live values known() gives
 // included. Its folder only this account opens (0700) and the file only it reads (0600); past LOG_ROTATE_BYTES
 // the file moves to agent.log.1, replacing the one before, so the log is never past twice that. A follow reading
@@ -19,7 +19,7 @@ export const REPORTS_KEPT = 10;
 export const LOG_ROTATE_BYTES = 8 * 1024 ** 2;
 export const LEVELS = ["info", "warn", "error", "bug"] as const;
 export type Level = (typeof LEVELS)[number];
-// What taskbox logs with: a line in words, how bad it is (a bug: one to report), and anything to filter it by.
+// What Workshop logs with: a line in words, how bad it is (a bug: one to report), and anything to filter it by.
 export type Log = (msg: string, level?: Level, attrs?: Record<string, string | number | boolean>) => void;
 export function agentLog(file: string, now: () => number, o: { max?: number; known?: () => Iterable<string> } = {}): Log {
   const max = o.max ?? LOG_ROTATE_BYTES;
@@ -167,7 +167,7 @@ const COMMANDS: Record<string, (w: Where) => string> = {
 export const commandFor = (action: string, w: Where = {}) => COMMANDS[action]?.(w) ?? action;
 export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
-// taskbox check's lines: each failing check and each service waiting on a person, with its fix.
+// workshop check's lines: each failing check and each service waiting on a person, with its fix.
 // fileVault: on, its effect is said once, last: the person's choice, never something to fix.
 // stuck: the jobs check job-stuck names, where the Mac says.
 export function checkLines(name: string, failing: string[], offered: OfferRow[] = [], fileVault?: boolean, w: Where = {}, stuck?: string[]): string[] {
@@ -188,7 +188,7 @@ export function checkLines(name: string, failing: string[], offered: OfferRow[] 
 }
 
 export type VmLine = { name: string; state: string; progress?: string; for: string; since?: number };
-// taskbox vm list's lines. A VM waiting for its image says how far the download is.
+// workshop vm list's lines. A VM waiting for its image says how far the download is.
 export function vmLines(name: string, vms: VmLine[]): string[] {
   if (!vms.length) return [say("diagnose.no-vms", { mac: name })];
   const w = Math.max(...vms.map((x) => x.name.length)) + 2;
@@ -210,7 +210,7 @@ export interface ReportParts {
   log: Part;
 }
 
-// taskbox report: one plain-text file a person reads, then sends with a bug.
+// workshop report: one plain-text file a person reads, then sends with a bug.
 export function reportText(r: ReportParts): string {
   const part = (title: string, p: Part) => [`== ${title}`, ...("why" in p ? [say("report.unread", { why: p.why })] : p.lines), ""];
   return [
@@ -225,13 +225,13 @@ export function reportText(r: ReportParts): string {
   ].join("\n");
 }
 
-// Saved beside taskbox's log, which no macOS privacy prompt guards; the oldest go past REPORTS_KEPT.
+// Saved beside Workshop's log, which no macOS privacy prompt guards; the oldest go past REPORTS_KEPT.
 export function saveReport(dir: string, mac: string, at: number, text: string): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date(at).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-  const file = join(dir, `taskbox-report-${mac}-${stamp}.txt`);
+  const file = join(dir, `workshop-report-${mac}-${stamp}.txt`);
   writeFileSync(file, `${text}\n`, { mode: 0o600 });
-  const old = readdirSync(dir).filter((f) => /^taskbox-report-.*\.txt$/.test(f)).sort((a, b) => statSync(join(dir, b)).mtimeMs - statSync(join(dir, a)).mtimeMs);
+  const old = readdirSync(dir).filter((f) => /^workshop-report-.*\.txt$/.test(f)).sort((a, b) => statSync(join(dir, b)).mtimeMs - statSync(join(dir, a)).mtimeMs);
   for (const f of old.slice(REPORTS_KEPT)) rmSync(join(dir, f), { force: true });
   return file;
 }

@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>is.seams.taskbox</string>
-  <key>CFBundleName</key><string>Taskbox</string>
-  <key>CFBundleDisplayName</key><string>Taskbox</string>
-  <key>CFBundleExecutable</key><string>Taskbox</string>
+  <key>CFBundleIdentifier</key><string>is.seams.workshop</string>
+  <key>CFBundleName</key><string>Workshop</string>
+  <key>CFBundleDisplayName</key><string>Workshop</string>
+  <key>CFBundleExecutable</key><string>Workshop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>VERSION</string>
   <key>CFBundleVersion</key><string>VERSION</string>
@@ -16,7 +16,7 @@
        signed by that key, and with an interval of 0 an unsigned feed is never taken, however long it has failed.
        Checked hourly, downloaded and installed with no prompt; the archive's signature is checked before it is
        unpacked. A dev build has no SUFeedURL (app/build.sh), so it never updates itself. -->
-  <key>SUFeedURL</key><string>https://releases.seams.is/taskbox/appcast.xml</string>
+  <key>SUFeedURL</key><string>https://releases.seams.is/workshop/appcast.xml</string>
   <key>SUPublicEDKey</key><string>LU0MG0XHRHhuybjfT5AQtdqxvkxeHUpuPLuOxipM74I=</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><true/>

@@ -17,13 +17,13 @@ export const STAGED_BYTES_MAX = SOURCE_MAX;
 export const OUTPUTS_MAX = 2 * GB;
 // Each item's log: past it, one line says so and the rest is left out.
 export const LOG_MAX = 10 * MB;
-// What taskbox keeps of one command's stdout and stderr: the last of it.
+// What Workshop keeps of one command's stdout and stderr: the last of it.
 export const KEPT_OUTPUT_MAX = 1 * MB;
-// Free space taskbox never takes this Mac below by taking code or pulling an image.
+// Free space Workshop never takes this Mac below by taking code or pulling an image.
 export const DISK_FLOOR_GB = DISK_HARD_GB;
 // An image takes up to about this many times its download on disk, once unpacked.
 export const IMAGE_UNPACKED_TIMES = 2;
-// Old copies of taskbox's own images are looked for once a day, and at once when the disk runs low.
+// Old copies of Workshop's own images are looked for once a day, and at once when the disk runs low.
 export const TIDY_EVERY_MS = 24 * 60 * 60_000;
 
 // A size as the words say it: "300 MB", "2 GB", "1.5 GB".

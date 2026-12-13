@@ -11,7 +11,7 @@ import { offersId } from "../src/shell/person.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { cli, e2e, twoMacs, until } from "./e2e-kit.ts";
 
-const NOT_SHARED = "box doesn't share its health and logs: on box, turn on Share health and logs in Taskbox's Settings";
+const NOT_SHARED = "box doesn't share its health and logs: on box, turn on Share health and logs in Workshop's Settings";
 const write = (path: string, text: string) => (mkdirSync(dirname(path), { recursive: true }), appendFileSync(path, text));
 
 describe("Share health and logs", () => {
@@ -33,7 +33,7 @@ describe("Share health and logs", () => {
     here.out.length = 0;
     expect(await cli(fm, here, ["log", "box", "--json"])).toBe(1);
     expect(JSON.parse(here.out.at(-1)!)).toEqual({ ok: false, why: NOT_SHARED });
-    // Taskbox's Log panel asks the same way, and shows the same words.
+    // Workshop's Log panel asks the same way, and shows the same words.
     expect(await ask(here.agent.d.paths.socket, { op: "log", on: "box" })).toMatchObject({ ok: false, why: NOT_SHARED, code: "not-shared" });
     expect(box.logs).not.toContain("mac-a read this Mac's log");
 

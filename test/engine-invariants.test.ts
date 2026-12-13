@@ -14,7 +14,7 @@ const mutate = (m: Model, f: (x: Model) => void) => {
 };
 const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[id] = { id, kind: "linux", shape: "job", memoryGB: 1, state: "waiting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, ...extra }));
 
-// 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
+// 5 (updating waits for work) and 13 (always an app that starts) went with Workshop's own updater: Sparkle updates
 // the app, and the agent restarts on it once no work runs.
 test("numbered as the spec numbers them: the 14 less the updater's two, then the services', privacy, sleep, setup and connect", () => {
   expect(INVARIANTS.map((i) => i.n)).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
@@ -138,7 +138,7 @@ describe("6. Capacity is never exceeded", () => {
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 8 });
     expect(b.item("whole").state).toBe("waiting");
     // The person's own VMs count too, and are never touched.
-    b.ok({ type: "facts", facts: { vms: [{ name: "own", os: "macos", taskbox: false, memoryGB: 4 }] } });
+    b.ok({ type: "facts", facts: { vms: [{ name: "own", os: "macos", workshop: false, memoryGB: 4 }] } });
     for (const id of ["m1", "m2"]) {
       b.ok({ type: "item-start-failed", id, reason: "vm" });
       b.ok({ type: "cleaned-up", id });
@@ -235,8 +235,8 @@ describe("11. One account per Mac", () => {
   });
 });
 
-describe("12. taskbox changes no macOS settings", () => {
-  test("an effect outside taskbox's own list is caught", () => {
+describe("12. Workshop changes no macOS settings", () => {
+  test("an effect outside Workshop's own list is caught", () => {
     const b = installed();
     expect(broken(b.m, b.m, tick, [{ do: "set-sleep" }])).toEqual([12]);
     expect(broken(b.m, b.m, tick, [{ do: "notify" }])).toEqual([]);
@@ -326,11 +326,11 @@ describe("15 to 17. Services", () => {
     expect(at(b, mutate(b.m, (x) => (x.services.web!.holder = MAC_B)))).toEqual([1]);
     const lost = { type: "service-lost", id: "web", reason: "vm" } as const;
     expect(at(b, mutate(b.m, (x) => Object.assign(x.services.web!, { state: "closing", ending: { to: "closed", reason: "r" } })), lost)).toEqual([7]);
-    expect(at(b, mutate(b.m, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "tb-two" })))).toEqual([6]);
+    expect(at(b, mutate(b.m, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "wk-two" })))).toEqual([6]);
     const paused = mutate(b.m, (x) => (x.admission.state = "paused"));
     const p = new Box(paused);
     p.now = b.now;
-    expect(at(p, mutate(paused, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "tb-two" })))).toEqual(expect.arrayContaining([3]));
+    expect(at(p, mutate(paused, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "wk-two" })))).toEqual(expect.arrayContaining([3]));
     expect(at(b, mutate(b.m, (x) => (x.install.state = "setting-up")))).toEqual([4]);
     b.ok({ type: "close", by: b.me(), id: "web" });
     b.ok({ type: "service-closed", id: "web" });
@@ -424,7 +424,7 @@ describe("23. GitHub is connected only when a person here asks", () => {
   });
   test("a paired Mac can't start one", () => {
     const b = paired(installed());
-    b.no({ type: "connect-github", by: b.from(), org: "an-org" }, /use Taskbox's menu or taskbox on/);
+    b.no({ type: "connect-github", by: b.from(), org: "an-org" }, /use Workshop's menu or Workshop on/);
   });
 });
 

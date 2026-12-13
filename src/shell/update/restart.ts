@@ -1,7 +1,7 @@
-// Taskbox.app updates itself with Sparkle (app/Sources/Updates.swift). The background process runs from inside the
+// Workshop.app updates itself with Sparkle (app/Sources/Updates.swift). The background process runs from inside the
 // app, so once the app here holds a new version this one restarts on it at the first turn no work runs, never
-// cutting a job; launchd then starts it from the app as it now is. A pkg installed over a running taskbox is the
-// same. taskbox update, here or asked by a paired Mac, has the app's Sparkle check now.
+// cutting a job; launchd then starts it from the app as it now is. A pkg installed over a running Workshop is the
+// same. workshop update, here or asked by a paired Mac, has the app's Sparkle check now.
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { idle, type Model } from "../../engine/index.ts";
@@ -10,12 +10,12 @@ import { versionIn } from "./app.ts";
 import { say } from "../../copy/copy.ts";
 
 // The Darwin notification Updates.swift listens for. Anyone may post it: it only makes Sparkle check now.
-export const CHECK_NOW = "is.seams.taskbox.check-for-updates";
+export const CHECK_NOW = "is.seams.workshop.check-for-updates";
 export const NOTIFYUTIL = "/usr/bin/notifyutil";
 
 export interface RestartDeps {
   run: Runner;
-  app: string; // Taskbox.app
+  app: string; // Workshop.app
   version: string; // the running engine's
   model(): Model;
   log(line: string): void;
@@ -57,13 +57,13 @@ export class Restarter {
 // The moment a restart may follow: no work runs, and no setup step is being done right now.
 const quiet = (m: Model) => idle(m) && !(m.install.state === "setting-up" && Object.values(m.install.setup).some((s) => s.state === "doing"));
 
-// taskbox update: the app's Sparkle checks now, and installs a newer release at once.
+// workshop update: the app's Sparkle checks now, and installs a newer release at once.
 export async function checkNow(run: Runner): Promise<{ ok: true; checking: true } | { ok: false; why: string }> {
   const r = await run([NOTIFYUTIL, "-p", CHECK_NOW], { limitMs: 10_000, maxBytes: 4_096 });
   return r.code === 0 ? { ok: true, checking: true } : { ok: false, why: say("update.check-not-passed", { why: r.stderr.trim().slice(0, 120) || say("words.exit", { code: String(r.code) }) }) };
 }
 
-// What taskbox's own updater kept, up to v4.0.0-rc.5: its staged and kept copies of the app, its state and its
+// What Workshop's own updater kept, up to v4.0.0-rc.5: its staged and kept copies of the app, its state and its
 // marker. Gone at the first start of a version Sparkle updates.
 export function dropOldUpdater(store: string, marker: string): void {
   rmSync(store, { recursive: true, force: true });

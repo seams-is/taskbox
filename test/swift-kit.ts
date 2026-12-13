@@ -1,7 +1,7 @@
 // Swift probes: app/Sources files built with a test's own main.swift, then run. Built and run without
 // blocking, so under bun test --concurrent the file's other tests keep their time while swiftc works.
 // A build is kept by the hash of all it was built from (swiftc's version, the flags, each source and the
-// main), so an unchanged probe isn't built again: in node_modules/.cache/taskbox-swift, which CI keeps
+// main), so an unchanged probe isn't built again: in node_modules/.cache/workshop-swift, which CI keeps
 // between runs. A build unused for a week goes.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -61,7 +61,7 @@ export async function buildSwift(o: { dir: string; name: string; main: string; s
   }
 }
 
-const CACHE = join(import.meta.dir, "..", "node_modules", ".cache", "taskbox-swift");
+const CACHE = join(import.meta.dir, "..", "node_modules", ".cache", "workshop-swift");
 let chain: Promise<string> | undefined;
 // swiftc's version and the SDK it builds against, asked once a run; and builds unused for a week removed.
 function toolchain(): Promise<string> {

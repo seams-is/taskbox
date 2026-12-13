@@ -70,22 +70,22 @@ function waits(then = () => {}) {
 }
 
 describe("this Mac's device key", () => {
-  test("a label of its own: taskbox-device and a random tag", () => {
+  test("a label of its own: workshop-device and a random tag", () => {
     const a = deviceLabel();
-    expect(a).toMatch(/^taskbox-device-[0-9a-f]{8}$/);
+    expect(a).toMatch(/^workshop-device-[0-9a-f]{8}$/);
     expect(deviceLabel()).not.toBe(a);
   });
 
-  test("made beside other keys that share a label, as two taskbox-device keys did", async () => {
+  test("made beside other keys that share a label, as two workshop-device keys did", async () => {
     const e = enclave();
-    e.add("taskbox-device");
-    e.add("taskbox-device");
+    e.add("workshop-device");
+    e.add("workshop-device");
     const dir = join(tmp("keys-"), "key");
     const key = await enclaveKey(e.run, dir, waits().o);
     if ("why" in key) throw new Error(key.why);
     expect(e.ids).toHaveLength(3);
     const made = e.ids[2]!;
-    expect(made.label).toMatch(/^taskbox-device-[0-9a-f]{8}$/);
+    expect(made.label).toMatch(/^workshop-device-[0-9a-f]{8}$/);
     expect(key.key).toBe(made.key);
     expect(readFileSync(join(dir, "made"), "utf8")).toBe(`${made.hash}\n`);
     expect(existsSync(join(dir, "device"))).toBe(true);
@@ -93,7 +93,7 @@ describe("this Mac's device key", () => {
 
   test("a make that fails deletes the key it made, and only that one", async () => {
     const e = enclave({ keygen: 255 });
-    e.add("taskbox-device");
+    e.add("workshop-device");
     const before = e.ids.map((i) => i.hash);
     const dir = join(tmp("keys-"), "key");
     const key = await enclaveKey(e.run, dir, waits().o);
@@ -122,7 +122,7 @@ describe("this Mac's device key", () => {
     }, dir, w.o);
     if ("why" in key) throw new Error(key.why);
     expect(w.o.slept).toBe(3);
-    expect(w.lines).toEqual(["this Mac is locked, and its key can only be made while it's unlocked: taskbox starts when it's unlocked"]);
+    expect(w.lines).toEqual(["this Mac is locked, and its key can only be made while it's unlocked: Workshop starts when it's unlocked"]);
     expect(e.ids).toHaveLength(1);
     expect(key.key).toBe(e.ids[0]!.key);
   });
@@ -168,16 +168,16 @@ const STAND_IN = { trust: "stand-in" as const };
 
 describe("this Mac's person key", () => {
   test("is the line the app prints, asked with HOME alone; changed when the app says so; anything else is no key", async () => {
-    const { key } = keyPair({ app: "ssh:taskbox-person" });
+    const { key } = keyPair({ app: "ssh:workshop-person" });
     const asked: { argv: string[]; env: unknown }[] = [];
     const answer = (r: RunResult | Error): Runner => async (argv, o) => {
       asked.push({ argv, env: o.env });
       if (r instanceof Error) throw r;
       return r;
     };
-    const app = "/Applications/Taskbox.app";
+    const app = "/Applications/Workshop.app";
     expect(await appPersonKey(answer(ok(`${key}\n`)), app, "/Users/a", STAND_IN)).toEqual({ key });
-    expect(asked[0]).toEqual({ argv: [`${app}/Contents/MacOS/Taskbox`, PERSON_ARG], env: { HOME: "/Users/a" } });
+    expect(asked[0]).toEqual({ argv: [`${app}/Contents/MacOS/Workshop`, PERSON_ARG], env: { HOME: "/Users/a" } });
     expect(await appPersonKey(answer(ok(`changed ${key}\n`)), app, "/Users/a", STAND_IN)).toEqual({ key, changed: true });
     for (const r of [exit(1), ok("ssh-ed25519 AAAA"), ok("changed"), ok(""), new Error("no such file")]) expect(await appPersonKey(answer(r), app, "/Users/a", STAND_IN)).toBeUndefined();
   });
@@ -187,7 +187,7 @@ describe("this Mac's person key", () => {
     const old = `sk-ecdsa-sha2-nistp256@openssh.com ${keyPair().blob.toString("base64")}`;
     const sig = "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n";
     const run = (stdout: string): Runner => async () => ok(stdout);
-    const app = "/Applications/Taskbox.app";
+    const app = "/Applications/Workshop.app";
     expect(await appPersonKey(run(`${key}\nhandover ${old} ${Buffer.from(sig).toString("base64")}\n`), app, "/Users/a", STAND_IN)).toEqual({ key, handover: { state: "made", old, sig } });
     expect(await appPersonKey(run(`${key}\nhandover-due\n`), app, "/Users/a", STAND_IN)).toEqual({ key, handover: { state: "due" } });
     expect(await appPersonKey(run(`changed ${key}\nhandover-lost\n`), app, "/Users/a", STAND_IN)).toEqual({ key, changed: true, handover: { state: "lost" } });
@@ -199,8 +199,8 @@ describe("this Mac's person key", () => {
 });
 
 describe("the app the person key is taken from", () => {
-  const { key } = keyPair({ app: "ssh:taskbox-person" });
-  const app = "/Applications/Taskbox.app";
+  const { key } = keyPair({ app: "ssh:workshop-person" });
+  const app = "/Applications/Workshop.app";
   // codesign as Apple's: exit 0 for an app that meets the requirement, 3 (and its words) for one that doesn't.
   const mac = (signed: boolean) => {
     const asked: string[][] = [];
@@ -212,12 +212,12 @@ describe("the app the person key is taken from", () => {
     return { run, asked };
   };
 
-  test("a release runs the app only once codesign says it is Taskbox, a Developer ID app of taskbox's team", async () => {
+  test("a release runs the app only once codesign says it is Workshop, a Developer ID app of Workshop's team", async () => {
     const m = mac(true);
     expect(await appPersonKey(m.run, app, "/Users/a", { trust: "release" })).toEqual({ key });
-    expect(m.asked).toEqual([[CODESIGN, "--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], [`${app}/Contents/MacOS/Taskbox`, PERSON_ARG]]);
+    expect(m.asked).toEqual([[CODESIGN, "--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], [`${app}/Contents/MacOS/Workshop`, PERSON_ARG]]);
     expect(RELEASE_REQUIREMENT).toContain(`certificate leaf[subject.OU] = "${TEAM}"`);
-    expect(RELEASE_REQUIREMENT).toContain('identifier "is.seams.taskbox"');
+    expect(RELEASE_REQUIREMENT).toContain('identifier "is.seams.workshop"');
     expect(RELEASE_REQUIREMENT).toContain("anchor apple generic");
     expect(RELEASE_REQUIREMENT).toContain("certificate 1[field.1.2.840.113635.100.6.2.6] exists"); // Developer ID's intermediate
   });
@@ -227,7 +227,7 @@ describe("the app the person key is taken from", () => {
     const logs: string[] = [];
     expect(await appPersonKey(m.run, app, "/Users/a", { trust: "release", log: (l) => logs.push(l) })).toBeUndefined();
     expect(m.asked).toHaveLength(1);
-    expect(logs).toEqual([`${app} isn't Taskbox as its developer signed it (${app}: does not satisfy its designated Requirement), so taskbox doesn't take this Mac's approval key from it. Install taskbox again from its pkg`]);
+    expect(logs).toEqual([`${app} isn't Workshop as its developer signed it (${app}: does not satisfy its designated Requirement), so Workshop doesn't take this Mac's approval key from it. Install Workshop again from its pkg`]);
     // No app at all (an engine outside one), or codesign that can't run: no key either.
     expect(await appPersonKey(m.run, "", "/Users/a", { trust: "release" })).toBeUndefined();
     const broken: Runner = async () => { throw new Error("spawn failed"); };

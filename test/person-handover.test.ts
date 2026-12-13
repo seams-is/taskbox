@@ -1,4 +1,4 @@
-// The person key's handover (src/shell/handover.ts): after rc.6 moves this Mac's person key into Taskbox's
+// The person key's handover (src/shell/handover.ts): after rc.6 moves this Mac's person key into Workshop's
 // protected keychain, the old key's signed statement moves each paired Mac's pin to the new key, with no pairing
 // again. Only a statement the pinned old key signed, from the Mac whose device key is pinned, moves a pin; it is
 // sent to each paired Mac as it answers, and the old key's files go once every one has taken it. With no

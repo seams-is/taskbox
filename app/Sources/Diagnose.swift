@@ -1,5 +1,5 @@
 // About, Log and Report for one Mac, here or paired, each in its own window from the row's ⋯ menu: the same
-// requests and the same text as taskbox about, taskbox log [--since] --follow and taskbox report (src/shell/diagnose.ts).
+// requests and the same text as workshop about, workshop log [--since] --follow and workshop report (src/shell/diagnose.ts).
 import AppKit
 import SwiftUI
 
@@ -153,7 +153,7 @@ struct DiagnoseView: View {
       let empty = since > 0 ? Copy.appDiagnoseNoneSince : Copy.cliLogEmpty
       text = (r.cut == true ? Copy.cliLogCut(path: Report.log, on: on.map { " on \($0)" } ?? "") + "\n" : "") + (r.tail?.isEmpty == false ? r.tail! : empty)
       var end = r.end
-      // Follow, as taskbox log --follow does, while the window is open.
+      // Follow, as workshop log --follow does, while the window is open.
       while !Task.isCancelled, let at = end {
         try? await Task.sleep(for: .seconds(2))
         if Task.isCancelled { return }

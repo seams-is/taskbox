@@ -24,7 +24,7 @@ const put = (root: string, f: string, text: string) => (mkdirSync(join(root, f, 
 
 // origin: v1.0.0-rc.1 (a), then a PR merged (b) and the bump to rc.2, tagged v1.0.0-rc.2, then main moves on (c).
 function repo(o: { conflict?: boolean } = {}) {
-  const base = tmp("taskbox-rollback-");
+  const base = tmp("workshop-rollback-");
   const origin = join(base, "origin.git");
   const root = join(base, "clone");
   sh(base, "init", "--quiet", "--bare", "-b", "main", origin);
@@ -58,7 +58,7 @@ interface World {
   badFeed?: boolean; // the good release's feed isn't signed by the pinned key
   conflict?: boolean;
   typed?: string;
-  channelKey?: "none"; // seams-is/releases' namespaces.json pins no key for taskbox
+  channelKey?: "none"; // seams-is/releases' namespaces.json pins no key for workshop
   channelDown?: boolean; // the channel can't be cloned
   channelServesGood?: boolean; // the channel serves the good feed already
 }
@@ -67,7 +67,7 @@ function world(o: World = {}) {
   const r = repo(o);
   const key = testKey();
   const other = testKey();
-  const content = Buffer.from(appcast({ version: "1.0.0-rc.1", zip: "Taskbox-v1.0.0-rc.1.zip", edSignature: "A".repeat(86) + "==", length: 9, date: new Date("2026-12-01T00:00:00Z") }));
+  const content = Buffer.from(appcast({ version: "1.0.0-rc.1", zip: "Workshop-v1.0.0-rc.1.zip", edSignature: "A".repeat(86) + "==", length: 9, date: new Date("2026-12-01T00:00:00Z") }));
   const signer = o.badFeed ? other : key;
   const feed = Buffer.concat([content, Buffer.from(`<!-- sparkle-signatures:\nedSignature: ${sign(null, content, signer.privateKey).toString("base64")}\nlength: ${content.length}\n-->\n`)]).toString("utf8");
   const calls: string[][] = [];
@@ -82,7 +82,7 @@ function world(o: World = {}) {
     if (a[0] === "release" && a[1] === "view") return ok(JSON.stringify({ assets: a[2] === "v0.9.0" ? [] : [{ name: "appcast.xml" }] }));
     if (a[0] === "release" && a[1] === "download") return (writeFileSync(join(a[a.indexOf("--dir") + 1]!, "appcast.xml"), feed), ok());
     if (a[0] === "pr" && a[1] === "create") return ok("https://github.com/o/r/pull/9\n");
-    if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/namespaces.json") return ok(Buffer.from(JSON.stringify({ taskbox: { scheme: "sparkle", key: o.channelKey === "none" ? "" : key.pub } })).toString("base64"));
+    if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/namespaces.json") return ok(Buffer.from(JSON.stringify({ workshop: { scheme: "sparkle", key: o.channelKey === "none" ? "" : key.pub } })).toString("base64"));
     if (a[0] === "repo" && a[1] === "clone") return o.channelDown ? no("Could not resolve to a Repository") : (mkdirSync(a[3]!, { recursive: true }), ok());
     if (changing(a)) return ok();
     return no(`the fake gh doesn't know ${a.join(" ")}`);
@@ -101,7 +101,7 @@ function world(o: World = {}) {
     feed: async (url) => served.get(url),
     edKey: key.pub,
     root: r.root,
-    work: tmp("taskbox-rollback-work-"),
+    work: tmp("workshop-rollback-work-"),
     out: (l) => void said.push(l),
     ask: async () => o.typed ?? "",
     sleep: async () => {},
@@ -122,7 +122,7 @@ describe("rollback", () => {
     expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(0);
     expect(w.changed()).toEqual([
       ["release", "edit", "v1.0.0-rc.2", "--repo", expect.any(String), "--draft=true"],
-      ["bun", expect.stringMatching(/\/releases\/feed\.ts$/), "publish", "taskbox", join(w.d.work, "v1.0.0-rc.1", "appcast.xml")],
+      ["bun", expect.stringMatching(/\/releases\/feed\.ts$/), "publish", "workshop", join(w.d.work, "v1.0.0-rc.1", "appcast.xml")],
       ["pr", "create", "--repo", expect.any(String), "--base", "main", "--head", "rollback/v1.0.0-rc.3", "--title", "release: 1.0.0-rc.3, rolling 1.0.0-rc.2 back to 1.0.0-rc.1", "--body", expect.any(String)],
     ]);
     // The branch on origin: main, less b (the PR rc.2 brought), c kept, at the next version.
@@ -145,7 +145,7 @@ describe("rollback", () => {
     expect(down.changed().map((c) => c[0])).toEqual(["release", "pr"]);
     const said = down.said.join("\n");
     expect(said).toContain("FAILED seams-is/releases didn't take v1.0.0-rc.1's feed");
-    expect(said).toContain("gh release download v1.0.0-rc.1 --repo seams-is/taskbox --pattern appcast.xml");
+    expect(said).toContain("gh release download v1.0.0-rc.1 --repo seams-is/workshop --pattern appcast.xml");
   });
 
   test("--dry-run says the plan and changes nothing", async () => {
@@ -176,7 +176,7 @@ describe("rollback", () => {
   for (const [o, why] of [
     [{ newer: true }, "v1.0.0-rc.3 is newer than v1.0.0-rc.2"],
     [{ badFeed: true }, "isn't signed by the Sparkle key the app pins"],
-    [{ channelKey: "none" }, "seams-is/releases's namespaces.json pins no key for taskbox"],
+    [{ channelKey: "none" }, "seams-is/releases's namespaces.json pins no key for workshop"],
   ] as const)
     test(`it stops, changing nothing, when ${why}`, async () => {
       const w = world(o);

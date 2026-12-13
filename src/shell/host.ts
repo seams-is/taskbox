@@ -54,10 +54,10 @@ export const DISK_VM_GB = 60;
 export const DISK_HARD_GB = 10;
 // Memory pressure above normal this long holds new work back (a reason, never Needs you).
 export const PRESSURE_MS = 10 * 60_000;
-// The root-owned setuid Softnet the pkg places, in a folder of root's only the Mac's taskbox account may open. VM
+// The root-owned setuid Softnet the pkg places, in a folder of root's only the Mac's Workshop account may open. VM
 // work needs it: without it a VM could reach the LAN.
 // not copy: a path
-export const SOFTNET = "/Library/Application Support/Taskbox/network/softnet";
+export const SOFTNET = "/Library/Application Support/Workshop/network/softnet";
 export function softnetReady(path = SOFTNET): boolean {
   try {
     const s = statSync(path);
@@ -107,7 +107,7 @@ export interface SetupHost {
   account(): Promise<Account | { why: string }>;
   // This Mac's people's accounts (UID 501 and up, none of macOS's own), read only, for the whole-Mac account.
   accounts(): Promise<Account[] | { why: string }>;
-  // System Settings at Users & Groups, where the person adds an account (macOS asks an admin; taskbox never does).
+  // System Settings at Users & Groups, where the person adds an account (macOS asks an admin; Workshop never does).
   openUsers(): Promise<void>;
   // The account bound earlier still on this Mac, with the same GeneratedUID?
   accountGone(a: Account): Promise<boolean>;
@@ -135,7 +135,7 @@ export interface SetupTools {
 
 export interface RealHost extends Host, SetupHost {
   name(): Promise<string>;
-  // This Mac's tailnet address at the last read: the only address taskbox answers other Macs on.
+  // This Mac's tailnet address at the last read: the only address Workshop answers other Macs on.
   tailnetAddress(): string | undefined;
 }
 
@@ -259,7 +259,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       return out === undefined || out === "";
     },
     // Only what the Mac itself needs to join. What work needs (space, Softnet, Tart) is each service's own,
-    // judged every turn (facts, resumeNeeds); taskbox runs only on Apple silicon, so that needs no check.
+    // judged every turn (facts, resumeNeeds); Workshop runs only on Apple silicon, so that needs no check.
     // FileVault is the person's choice: only what it means is shown, never a fix.
     async checks() {
       const failed: string[] = [];
@@ -288,7 +288,7 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async installTailscale() {
       return tools?.tailscale ? tools.tailscale.open() : say("tailscale.install");
     },
-    // The pinned Tart, downloaded by hash into taskbox's own folder; Softnet is the pkg's.
+    // The pinned Tart, downloaded by hash into Workshop's own folder; Softnet is the pkg's.
     async tools() {
       if (!tools) return { state: "failed", detail: say("host.tart-unwired") };
       const t = await tools.tart();

@@ -1,4 +1,4 @@
-// Public downloads (Tart, taskbox's own releases) from GitHub with no token. Every download is capped and
+// Public downloads (Tart, Workshop's own releases) from GitHub with no token. Every download is capped and
 // has a time limit; nothing here is trusted until its pin or signature is checked.
 import { type Clock, realClock } from "./clock.ts";
 import { say } from "../copy/copy.ts";
@@ -7,7 +7,7 @@ export type Fetch = (url: string, init: { headers: Record<string, string>; signa
 
 export type Got<T> = { ok: true; value: T } | { ok: false; why: "offline" | "not-found" | "refused" | "too-big" | "odd" | "off-channel" };
 
-const HEADERS = { Accept: "application/vnd.github+json", "User-Agent": "taskbox", "X-GitHub-Api-Version": "2022-11-28" };
+const HEADERS = { Accept: "application/vnd.github+json", "User-Agent": "workshop", "X-GitHub-Api-Version": "2022-11-28" };
 
 export async function readBodyCapped(res: Response, limit: number, chunk: (b: Uint8Array) => void, tooBig: () => Error): Promise<void> {
   if (!res.body) return;

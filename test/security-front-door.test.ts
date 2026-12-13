@@ -194,7 +194,7 @@ describe("paired Macs", () => {
     const { clock, net, a, b } = await two();
     await pair(a, b);
     const key = a.agent.model.peers["the-box"]!.key;
-    // Another taskbox Mac, its own keys, called the-box too (shared in from another tailnet, or newly joined).
+    // Another Workshop Mac, its own keys, called the-box too (shared in from another tailnet, or newly joined).
     const other = mac("the-box", { clock, net: new Net() });
     await other.agent.start({ loop: false });
     installed(other.agent);
@@ -295,7 +295,7 @@ describe("a pairing whose nonce is gone", () => {
     await again.agent.start({ loop: false });
     expect(again.agent.model.peers["mac-a"]!.pairing).toBe("not-paired");
     await settle();
-    expect(again.notices.join("\n")).toContain("the pairing with mac-a ended because taskbox restarted on this Mac: pair again to finish it");
+    expect(again.notices.join("\n")).toContain("the pairing with mac-a ended because Workshop restarted on this Mac: pair again to finish it");
   });
 
   test("approving after it ran out says so, and ends it", async () => {

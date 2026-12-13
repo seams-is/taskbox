@@ -1,11 +1,11 @@
 #!/bin/bash
-# taskbox's installer: release/pkg.sh APP OUT [--notarize]. One pkg, one Installer approval, holding
-#   /Applications/Taskbox.app                               APP as built by app/build.sh (the postinstall gives it to
+# Workshop's installer: release/pkg.sh APP OUT [--notarize]. One pkg, one Installer approval, holding
+#   /Applications/Workshop.app                               APP as built by app/build.sh (the postinstall gives it to
 #                                                           the person at the screen, so it updates itself, and moves
 #                                                           it to their ~/Applications if they can't write /Applications)
-#   /Library/Application Support/Taskbox/network/softnet    Softnet at the pin in versions.json, root's and setuid, in a
+#   /Library/Application Support/Workshop/network/softnet    Softnet at the pin in versions.json, root's and setuid, in a
 #                                                           folder of root's that the postinstall lets one account open
-#   /usr/local/bin/taskbox                                  a link to the engine in the app (the CLI)
+#   /usr/local/bin/workshop                                  a link to the engine in the app (the CLI)
 # with src/shell/setup/preinstall (the move from taskbox v3) and postinstall (the account record).
 # Signing, from the keychain, only if set:
 #   IDENTITY   a "Developer ID Application" identity (name or SHA-1): signs Softnet. Else ad hoc.
@@ -28,8 +28,8 @@ VERSION=$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Inf
 case "$VERSION" in *[!0-9A-Za-z.-]* | "") fail "$APP has no version (CFBundleShortVersionString): build it with app/build.sh." ;; esac
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
-PKG="$OUT/Taskbox-v$VERSION.pkg"
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-pkg.XXXXXX")
+PKG="$OUT/Workshop-v$VERSION.pkg"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/workshop-pkg.XXXXXX")
 remove_at_exit "$WORK"
 
 # Softnet at its pin (scripts/fetch.sh: checked by hash, kept in the cache).
@@ -38,10 +38,10 @@ SN=${SOFTNET_DIR:-$("$REPO/scripts/fetch.sh" softnet)}
 step "laying out the pkg's files"
 
 ROOT="$WORK/root"
-SNDIR="$ROOT/Library/Application Support/Taskbox/network"
+SNDIR="$ROOT/Library/Application Support/Workshop/network"
 mkdir -p "$ROOT/Applications" "$SNDIR" "$ROOT/usr/local/bin" "$WORK/scripts"
 # ditto without resource forks, extended attributes or ACLs, so nothing but the files reaches the payload.
-ditto --norsrc --noextattr --noacl "$APP" "$ROOT/Applications/Taskbox.app"
+ditto --norsrc --noextattr --noacl "$APP" "$ROOT/Applications/Workshop.app"
 ditto --norsrc --noextattr --noacl "$SN/softnet" "$SNDIR/softnet"
 ditto --norsrc --noextattr --noacl "$SN/LICENSE" "$SNDIR/LICENSE"
 if [ -n "${IDENTITY:-}" ]; then
@@ -53,9 +53,9 @@ fi
 chmod 4755 "$SNDIR/softnet"
 chmod 644 "$SNDIR/LICENSE"
 chmod 700 "$SNDIR"
-ln -s /Applications/Taskbox.app/Contents/Helpers/taskbox "$ROOT/usr/local/bin/taskbox"
+ln -s /Applications/Workshop.app/Contents/Helpers/workshop "$ROOT/usr/local/bin/workshop"
 xattr -crs "$ROOT" 2> /dev/null || true
-codesign --verify --deep --strict "$ROOT/Applications/Taskbox.app"
+codesign --verify --deep --strict "$ROOT/Applications/Workshop.app"
 for f in preinstall postinstall; do ditto --norsrc --noextattr --noacl "$REPO/src/shell/setup/$f" "$WORK/scripts/$f"; done
 chmod 755 "$WORK/scripts/preinstall" "$WORK/scripts/postinstall"
 
@@ -68,32 +68,32 @@ while plutil -extract "$i" xml1 -o /dev/null "$WORK/component.plist" 2> /dev/nul
   i=$((i + 1))
 done
 # A component pkg inside a product archive, which productbuild signs (Developer ID Installer).
-pkgbuild --root "$ROOT" --component-plist "$WORK/component.plist" --scripts "$WORK/scripts" --identifier is.seams.taskbox \
-  --version "$VERSION" --install-location / --ownership recommended "$WORK/taskbox.pkg" > /dev/null
+pkgbuild --root "$ROOT" --component-plist "$WORK/component.plist" --scripts "$WORK/scripts" --identifier is.seams.workshop \
+  --version "$VERSION" --install-location / --ownership recommended "$WORK/workshop.pkg" > /dev/null
 # pkgbuild stores each file's extended attributes as an AppleDouble (._) entry, and macOS may tag every new
 # file with one nobody can remove (com.apple.provenance). So the payload and its BOM are made again from the
 # files alone: a cpio archive without metadata, everything root's, and pkgbuild's BOM less the ._ entries.
-pkgutil --expand "$WORK/taskbox.pkg" "$WORK/component"
+pkgutil --expand "$WORK/workshop.pkg" "$WORK/component"
 (cd "$ROOT" && tar -c -f - --format cpio --no-mac-metadata --no-xattrs --no-acls --no-fflags --uid 0 --gid 0 .) | gzip -n -9 > "$WORK/component/Payload"
 lsbom "$WORK/component/Bom" | grep -v -E '(^|/)\._' > "$WORK/bom.txt"
-rm -f "$WORK/component/Bom" "$WORK/taskbox.pkg"
+rm -f "$WORK/component/Bom" "$WORK/workshop.pkg"
 mkbom -i "$WORK/bom.txt" "$WORK/component/Bom"
 files=$(lsbom -s "$WORK/component/Bom" | wc -l | tr -d ' ')
 sed -i '' -E "s/numberOfFiles=\"[0-9]+\"/numberOfFiles=\"$files\"/" "$WORK/component/PackageInfo"
-pkgutil --flatten "$WORK/component" "$WORK/taskbox.pkg"
+pkgutil --flatten "$WORK/component" "$WORK/workshop.pkg"
 rm -f "$PKG"
 if [ -n "${INSTALLER:-}" ]; then
-  productbuild --package "$WORK/taskbox.pkg" --sign "$INSTALLER" --timestamp "$PKG" > /dev/null
+  productbuild --package "$WORK/workshop.pkg" --sign "$INSTALLER" --timestamp "$PKG" > /dev/null
 else
-  productbuild --package "$WORK/taskbox.pkg" "$PKG" > /dev/null
+  productbuild --package "$WORK/workshop.pkg" "$PKG" > /dev/null
 fi
 
 step "checking what Installer will place" "This is a bug in release/pkg.sh: report it with the lines above."
 # What Installer will place: Softnet root's and setuid, everything root's, no AppleDouble files. Here-strings, not
 # pipes into grep -q: with pipefail, grep -q leaving early would fail the pipe it ends.
 pkgutil --expand "$PKG" "$WORK/expanded"
-bom=$(lsbom "$WORK/expanded/taskbox.pkg/Bom")
-grep -q -E "^\./Library/Application Support/Taskbox/network/softnet	104755	0/0" <<< "$bom" || fail "Softnet isn't root's and setuid in the pkg. This is a bug in release/pkg.sh: report it."
+bom=$(lsbom "$WORK/expanded/workshop.pkg/Bom")
+grep -q -E "^\./Library/Application Support/Workshop/network/softnet	104755	0/0" <<< "$bom" || fail "Softnet isn't root's and setuid in the pkg. This is a bug in release/pkg.sh: report it."
 notroot=$(awk -F'\t' '$3 != "0/0"' <<< "$bom")
 [ -z "$notroot" ] || fail "the pkg places files not owned by root: $notroot. This is a bug in release/pkg.sh: report it."
 # No AppleDouble (._) files, Finder or Spotlight leftovers.

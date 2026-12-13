@@ -18,14 +18,14 @@ const entries = Object.entries(COPY) as [string, Entry][];
 describe("the copy table", () => {
   test("say() fills each slot, and {BUG} with where to report it", () => {
     expect(say("peer.not-paired", { peer: "mac-a", me: "mac-b" })).toBe("mac-a isn't paired with mac-b: pair again");
-    expect(say("app.refused-no-reason")).toBe(`taskbox refused, without a reason: ${BUG}`);
+    expect(say("app.refused-no-reason")).toBe(`Workshop refused, without a reason: ${BUG}`);
     expect(say("wire.too-big")).toBe("too big");
   });
 
   test("app/Sources/Copy.swift is made from the table, not committed: an app entry is a Swift member, a bug says where to report it", () => {
     writeSwift();
     expect(readFileSync(SWIFT_PATH, "utf8")).toBe(swift());
-    expect(swift()).toContain(`static let ${swiftName("app.refused-no-reason")} = "taskbox refused, without a reason: \\(Copy.bug)"`);
+    expect(swift()).toContain(`static let ${swiftName("app.refused-no-reason")} = "Workshop refused, without a reason: \\(Copy.bug)"`);
     expect(readFileSync(join(REPO, ".gitignore"), "utf8").split("\n")).toContain("app/Sources/Copy.swift");
   });
 
@@ -100,7 +100,7 @@ describe("root's words", () => {
   });
 
   test("the scan sees words where a script prints, and not paths, variables or marked lines", () => {
-    const src = ['say "two words"', 'echo "removed: $(c_x "$a b")"', 'add missed "$f couldn\'t be deleted"', 'say "$DIR/network"', 'echo "taskbox says: $*" # not copy: a tag', "# say \"a comment\""].join("\n");
+    const src = ['say "two words"', 'echo "removed: $(c_x "$a b")"', 'add missed "$f couldn\'t be deleted"', 'say "$DIR/network"', 'echo "Workshop says: $*" # not copy: a tag', "# say \"a comment\""].join("\n");
     expect(shUnmarked(`${COPY_START}\n${COPY_END}\n${src}`)).toEqual(['2: say "two words"', '4: add missed "$f couldn\'t be deleted"']);
   });
 
@@ -119,14 +119,14 @@ describe("codes, not words", () => {
       return r.ok ? "ok" : r.code;
     };
     expect(code(env)).toBe("ok");
-    expect(code("nonsense")).toBe("not-taskbox");
+    expect(code("nonsense")).toBe("not-workshop");
     expect(code({ m: "x".repeat(300_000), s: env.s })).toBe("too-big");
-    expect(code({ ...env, m: "{" })).toBe("not-taskbox");
+    expect(code({ ...env, m: "{" })).toBe("not-workshop");
     expect(code(env, { now: clock.now() + 10 * 60_000 })).toBe("clock");
     expect(code(env, { key: undefined })).toBe("not-paired");
     expect(code({ ...env, m: env.m.replace('"status"', '"about"') })).toBe("untrusted-key");
     expect(open(env, "mac-c", clock.now(), () => a.key.key)).toMatchObject({ ok: false, code: "not-for-here" });
-    for (const c of ["not-taskbox", "too-big", "not-for-here", "clock", "not-paired", "untrusted-key"]) expect(CODES).toContain(c as never);
+    for (const c of ["not-workshop", "too-big", "not-for-here", "clock", "not-paired", "untrusted-key"]) expect(CODES).toContain(c as never);
   });
 
   // mac-b forgot mac-a; mac-a's next read hears so, signed, and lets mac-b go. Only the code decides: reworded, it
@@ -181,7 +181,7 @@ const ENFORCED: string[] = ["src/copy", "src/shell/main.ts", "app/Sources"];
 const TS_SINK = /(\bwhy:|\brefused:|\breason:|\bdetail:|\bsaid:|\bfail\(|\bio\.out\(|\bno\()\s*[`"']/;
 // Swift: where the app shows or says a string, and a literal there with words of its own (Copy.swift aside).
 // Interpolations don't count, so "\(mac): \(text)" is layout, not words. A branch after ? or ?? counts once it
-// has a space: "is.seams.taskbox" and "approve" are ids, not words (so a one-word branch isn't caught).
+// has a space: "is.seams.workshop" and "approve" are ids, not words (so a one-word branch isn't caught).
 const SWIFT_SINK =
   /\b(?:Text|Button|Label|Toggle|Picker|TextField|Stepper|DisclosureGroup|Window|WindowGroup|Menu|Link)\(\s*(?=")|\.(?:alert|help|navigationTitle|confirmationDialog)\(\s*(?=")|\b(?:messageText|informativeText|title|note|status|why|problem)\s*=\s*(?=")|\b(?:title|why|reason|text|body|prompt):\s*(?=")|\baddButton\(withTitle:\s*(?=")/g;
 const SWIFT_BRANCH = /\?\s*(?=")/g;
@@ -249,8 +249,8 @@ describe("the copy lint", () => {
     for (const l of [
       'Text("Needs you").font(.headline)',
       'Button("Quit") { quit() }',
-      'a.messageText = "Quit taskbox?"',
-      'return Reply(why: "taskbox closed the connection")',
+      'a.messageText = "Quit workshop?"',
+      'return Reply(why: "Workshop closed the connection")',
       'Text("\\(name) wants to pair")',
       'note = "Pair with \\(peer)"',
       'Text(asked ? x : y ?? "not paired yet")',
@@ -263,7 +263,7 @@ describe("the copy lint", () => {
       "Text(Copy.appMenuNeedsYou)",
       'Text("\\(name): \\(status)")',
       'Text("\\(count)").monospacedDigit()',
-      'let id = Bundle.main.bundleIdentifier ?? "is.seams.taskbox"',
+      'let id = Bundle.main.bundleIdentifier ?? "is.seams.workshop"',
       'Button(Copy.appApprove) { act { await Agent.send(["type": "resume"]) } }',
       'if n.action == "Pair again" {',
     ])

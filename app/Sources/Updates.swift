@@ -1,9 +1,9 @@
-// Taskbox's updates, by Sparkle (sparkle-project.org): it reads the feed in Info.plist about hourly (a jittered 60 to 75 minutes), downloads a newer
+// Workshop's updates, by Sparkle (sparkle-project.org): it reads the feed in Info.plist about hourly (a jittered 60 to 75 minutes), downloads a newer
 // release by itself and checks it (the EdDSA key the app pins, or the same Developer ID team), and this app installs it
 // at once and relaunches. With Install updates automatically off (UpdateChoice.swift), Sparkle shows the update it
 // found instead, and installs it when the person says. The background process runs from inside the app: it restarts on the new version by
 // itself once no work runs, so an update never cuts a job. A candidate (an rc) takes candidates and releases; a
-// release, releases only. taskbox update (from the CLI or a paired Mac) asks for a check now.
+// release, releases only. workshop update (from the CLI or a paired Mac) asks for a check now.
 import AppKit
 import notify
 import Sparkle
@@ -11,8 +11,8 @@ import Sparkle
 @MainActor
 final class Updates: NSObject, SPUUpdaterDelegate {
   static let shared = Updates()
-  // The Darwin notification taskbox update posts (/usr/bin/notifyutil -p): a check now. Anyone may post it; it only checks.
-  static let checkNowName = "is.seams.taskbox.check-for-updates"
+  // The Darwin notification workshop update posts (/usr/bin/notifyutil -p): a check now. Anyone may post it; it only checks.
+  static let checkNowName = "is.seams.workshop.check-for-updates"
 
   private var controller: SPUStandardUpdaterController?
   private var token: Int32 = 0
@@ -55,7 +55,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     version.contains("-rc.") ? ["beta"] : []
   }
 
-  // How each check went goes to the background process, which logs it and shows it in taskbox about and status:
+  // How each check went goes to the background process, which logs it and shows it in workshop about and status:
   // a check that failed (the feed unreachable, an update that didn't verify) is never silent. Sparkle ends a check
   // that found nothing newer with its no-update error (SUNoUpdateError, 1001): that is up to date.
   // waits: Install updates automatically is off, so the update waits for the person to install it.

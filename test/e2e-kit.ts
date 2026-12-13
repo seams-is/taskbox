@@ -34,7 +34,7 @@ export const e2e = (name: string, f: (fm: FakeMac) => Promise<void>, ms = 60_000
 // One Mac: its own folder, key and log; the box also runs VM jobs through the real executors.
 // update: its installed Sparkle check, as startShell gets it from an installed app (none: it runs outside one).
 export async function macAt(name: string, fm: FakeMac, work: boolean, update?: () => Promise<Record<string, unknown>>) {
-  const dir = mkdtempSync(`/tmp/tb-e2e-${name}-`); // short: the socket's path has a length limit
+  const dir = mkdtempSync(`/tmp/wk-e2e-${name}-`); // short: the socket's path has a length limit
   later(fm, () => rmSync(dir, { recursive: true, force: true }));
   const paths = pathsFor(dir, join(dir, "state"));
   mkdirSync(paths.dir, { recursive: true });
@@ -55,9 +55,9 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   });
   const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
   const person = personKey();
-  const restarts: number[] = []; // each time taskbox restart ended the process, by the fake clock
+  const restarts: number[] = []; // each time workshop restart ended the process, by the fake clock
   const shell = await startShell({
-    // Every process here counts as Taskbox.app: the fake app below answers asks (the real check: security.ts).
+    // Every process here counts as Workshop.app: the fake app below answers asks (the real check: security.ts).
     paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
     binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, allow: loopback,
     restart: () => void restarts.push(fm.now()),
@@ -69,7 +69,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
     stopped = true;
   };
   later(fm, stop);
-  // Taskbox.app here: it answers each ask with the person's yes, as Touch ID does.
+  // Workshop.app here: it answers each ask with the person's yes, as Touch ID does.
   const app = fakeApp(paths.socket, person, name, () => fm.now());
   later(fm, app.stop);
   const out: string[] = [];
@@ -84,7 +84,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
     sleep: async () => {},
   });
   const cli = (argv: string[], prompt = async () => "") => main(argv, io(prompt), () => fm.now());
-  // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
+  // What Workshop.app sends when the person types the code the other Mac shows and says yes.
   const confirm = async (peer: string, code: string) =>
     ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
   return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, err, restarts, cli, confirm, stop };
@@ -128,7 +128,7 @@ export async function twoMacs(fm: FakeMac, offer = "vm,host", boxUpdate?: () => 
 export async function cli(fm: FakeMac, m: Mac, argv: string[]): Promise<number> {
   let code: number | undefined;
   const p = m.cli(argv).then((c) => void (code = c));
-  await until(fm, `taskbox ${argv.join(" ")}`, () => code !== undefined, 3_000);
+  await until(fm, `workshop ${argv.join(" ")}`, () => code !== undefined, 3_000);
   await p;
   return code!;
 }

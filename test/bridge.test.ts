@@ -22,9 +22,9 @@ function world(o: { flags?: number; typed?: string; pkg?: Uint8Array; tagAt?: st
   const draft = tmp("taskbox-bridge-draft-");
   const p = publishWorld({ version: V, draft: o.draft, typed: o.typed, extraAssets: ["statement.json", "signers-revokes.json"], ...o.publish });
   const work = p.d.work;
-  const s = statementFor(V, { commit: p.head, assets: { [`Taskbox-v${V}.pkg`]: sha(PKG), "signers-revokes.json": sha(REVOKES) } });
+  const s = statementFor(V, { commit: p.head, assets: { [`Workshop-v${V}.pkg`]: sha(PKG), "signers-revokes.json": sha(REVOKES) } });
   writeFileSync(join(draft, "statement.json"), statementText(s));
-  writeFileSync(join(draft, `Taskbox-v${V}.pkg`), o.pkg ?? PKG);
+  writeFileSync(join(draft, `Workshop-v${V}.pkg`), o.pkg ?? PKG);
   writeFileSync(join(draft, "signers-revokes.json"), REVOKES);
   const calls = p.calls;
   const said = p.said;
@@ -34,7 +34,7 @@ function world(o: { flags?: number; typed?: string; pkg?: Uint8Array; tagAt?: st
     gh: async (a) => {
       if (a[0] === "release" && a[1] === "download" && a[4] === work) {
         calls.push(["gh", ...a]);
-        for (const n of ["statement.json", "signers-revokes.json", `Taskbox-v${V}.pkg`]) copyFileSync(join(draft, n), join(a[4]!, n));
+        for (const n of ["statement.json", "signers-revokes.json", `Workshop-v${V}.pkg`]) copyFileSync(join(draft, n), join(a[4]!, n));
         return ok();
       }
       if (a[0] === "api" && o.tagAt) {
@@ -90,7 +90,7 @@ test("a draft whose app fails a check is never signed, for rc.5 or for Sparkle",
 test("signs nothing unless Enter is pressed, and nothing for a pkg the statement doesn't name, another commit, or a published release", async () => {
   for (const [o, why] of [
     [{ typed: "yes" }, "stopped: nothing was signed"],
-    [{ pkg: new TextEncoder().encode("another pkg") }, `the draft's Taskbox-v${V}.pkg isn't the one its statement names`],
+    [{ pkg: new TextEncoder().encode("another pkg") }, `the draft's Workshop-v${V}.pkg isn't the one its statement names`],
     [{ tagAt: "e".repeat(40) }, `and v${V} is eeeeeee`],
     [{ draft: false }, "is published already"],
   ] as const) {

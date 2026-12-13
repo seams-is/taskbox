@@ -1,4 +1,4 @@
-// This process's own memory, CPU and uptime, and Taskbox.app's memory and uptime, read in process: no program runs.
+// This process's own memory, CPU and uptime, and Workshop.app's memory and uptime, read in process: no program runs.
 // Memory is what Activity Monitor's Memory column shows: phys_footprint on macOS, RSS elsewhere (OTel's
 // process.memory.usage). CPU and uptime are portable.
 import { dlopen, FFIType, ptr } from "bun:ffi";
@@ -17,7 +17,7 @@ export interface ProcStats {
 // counter task_info(TASK_VM_INFO).phys_footprint reads.
 // Another process's needs no task port: XNU's proc_pid_rusage (bsd/kern/proc_info.c) asks only
 // proc_security_policy(p, PROC_INFO_CALL_PIDRUSAGE, flavor, CHECK_SAME_USER), which passes when the caller's uid is
-// the target's (or the caller holds PRIV_GLOBAL_PROC_INFO). The only other process taskbox reads is Taskbox.app,
+// the target's (or the caller holds PRIV_GLOBAL_PROC_INFO). The only other process Workshop reads is Workshop.app,
 // which runs as the same user.
 const RUSAGE_INFO_V4 = 4;
 const V4_SIZE = 296;
@@ -57,7 +57,7 @@ function rusage(pid?: number): { footprint: number; start: bigint } | undefined 
 // This process's phys_footprint, or undefined if macOS doesn't answer.
 export const footprint = (): number | undefined => rusage()?.footprint;
 
-// Another process of this user's (Taskbox.app, by the pid its socket connection gave): its footprint, and its
+// Another process of this user's (Workshop.app, by the pid its socket connection gave): its footprint, and its
 // uptime in seconds from its start, on mach_absolute_time's clock, which stops while the Mac sleeps.
 export function other(pid: number): { footprint: number; uptime: number } | undefined {
   if (process.platform !== "darwin" || !Number.isInteger(pid) || pid < 1) return undefined;

@@ -1,6 +1,6 @@
-// A release runs only from Taskbox.app in ~/Applications or /Applications (update/app.ts): the pkg places Softnet
+// A release runs only from Workshop.app in ~/Applications or /Applications (update/app.ts): the pkg places Softnet
 // and the CLI link beside that copy, and macOS's background item is one per bundle ID, so a second copy (a build
-// folder, a download) would take it over without them. The engine in any other Taskbox.app signed by a team refuses to start, the CLI and the
+// folder, a download) would take it over without them. The engine in any other Workshop.app signed by a team refuses to start, the CLI and the
 // background process alike. A dev build (dev.ts) runs anywhere, whoever signed it, as do one signed ad hoc (a
 // test's) and bun in a checkout.
 import { homedir } from "node:os";
@@ -8,7 +8,7 @@ import { say } from "../copy/copy.ts";
 import type { Runner } from "./run.ts";
 import { CODESIGN, installedApps } from "./update/app.ts";
 
-const IN_APP = /^(\/.+\.app)\/Contents\/Helpers\/taskbox$/;
+const IN_APP = /^(\/.+\.app)\/Contents\/Helpers\/workshop$/;
 
 // The app exe is the engine of, if it is one.
 export const bundleOf = (exe: string): string | undefined => IN_APP.exec(exe)?.[1];

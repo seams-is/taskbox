@@ -75,7 +75,7 @@ export class Incoming {
   }
 }
 
-// Why size and sha256 can't name an archive taskbox takes, or undefined.
+// Why size and sha256 can't name an archive Workshop takes, or undefined.
 export const archiveProblem = (size: unknown, sha256: unknown): string | undefined =>
   typeof size !== "number" || !Number.isInteger(size) || size < 1 ? say("upload.size-whole")
   : size > SOURCE_MAX ? say("upload.too-big", { size: Math.ceil(size / 1024 ** 2), max: SOURCE_MAX / 1024 ** 3 })

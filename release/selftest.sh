@@ -4,7 +4,7 @@
 # It builds the candidate and the last published release, signed by a key made for this run
 # (selftest-kit.ts), sends them over ssh to the Mac with selftest-mac.sh, which runs them in fresh macOS
 # VMs from the pinned image (selftest-guest.sh) and always deletes the VMs. Nothing is installed on the Mac.
-# Settings, asked for once and kept in ~/.config/taskbox/selftest:
+# Settings, asked for once and kept in ~/.config/workshop/selftest:
 #   MAC    the ssh address of the account that runs the Mac's VMs, as ACCOUNT@HOST
 #   IMAGE  the pinned macOS image, NAME@sha256:DIGEST, which that account has pulled
 #   TART   Tart's path on the Mac
@@ -19,7 +19,7 @@ if ! printf '%s' "$VERSION" | /usr/bin/grep -q -E '^(0|[1-9][0-9]{0,3})\.(0|[1-9
   exit 2
 fi
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/taskbox/selftest"
+SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/workshop/selftest"
 
 # Settings: read, else asked for at a terminal and kept; never guessed.
 MAC="" IMAGE="" TART=""
@@ -39,13 +39,13 @@ ask() {
   { /usr/bin/grep -v "^$key=" "$SETTINGS" 2>/dev/null; printf "%s='%s'\n" "$key" "$val"; } > "$SETTINGS.new" && /bin/mv "$SETTINGS.new" "$SETTINGS"
 }
 ask MAC "The ssh address of the Mac account that runs its VMs (it has Tart and the macOS image), as ACCOUNT@HOST." '^[a-z_][a-z0-9_.-]*@[A-Za-z0-9.-]+$'
-ask IMAGE "The macOS image the VMs start from, pinned by digest, as NAME@sha256:DIGEST. On the Mac, taskbox settings show names the Mac's own." '^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
+ask IMAGE "The macOS image the VMs start from, pinned by digest, as NAME@sha256:DIGEST. On the Mac, Workshop settings show names the Mac's own." '^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
 ask TART "Tart's path on the Mac, as the Mac's account runs it." '^/[A-Za-z0-9._/-]+$'
 
-LOG_DIR="$HOME/Library/Logs/taskbox-selftest"
+LOG_DIR="$HOME/Library/Logs/workshop-selftest"
 /bin/mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/v$VERSION-$(/bin/date +%Y%m%d-%H%M%S).log"
-WORK=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/taskbox-selftest.XXXXXX")
+WORK=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/workshop-selftest.XXXXXX")
 trap '/bin/rm -rf "$WORK"' EXIT
 
 {
@@ -57,7 +57,7 @@ trap '/bin/rm -rf "$WORK"' EXIT
   fi
   /bin/cp "$HERE/selftest-mac.sh" "$HERE/selftest-guest.sh" "$WORK/kit/"
   echo "sending the kit to $MAC ..."
-  RUN="taskbox-selftest-kit-$(/bin/date +%s)-$$"
+  RUN="workshop-selftest-kit-$(/bin/date +%s)-$$"
   if ! /usr/bin/tar -C "$WORK/kit" -czf - . | /usr/bin/ssh -o BatchMode=yes "$MAC" "/bin/mkdir -m 700 \"\$HOME/$RUN\" && /usr/bin/tar -xzf - -C \"\$HOME/$RUN\""; then
     echo "selftest v$VERSION: failed: the kit couldn't be sent. Check that ssh $MAC works without a password prompt."
     exit 1

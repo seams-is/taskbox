@@ -25,7 +25,7 @@ const there = (p: string) => {
 // The Mac as the pkg leaves it: the link, Softnet in root's closed folder, the record, the receipt.
 function mac(o: { receipt?: boolean } = {}): string {
   const r = tmp("uninstall-");
-  const dir = join(r, "Library/Application Support/Taskbox");
+  const dir = join(r, "Library/Application Support/Workshop");
   mkdirSync(join(dir, "network"), { recursive: true });
   chmodSync(dir, 0o755);
   writeFileSync(join(dir, "network/softnet"), "softnet");
@@ -33,7 +33,7 @@ function mac(o: { receipt?: boolean } = {}): string {
   chmodSync(join(dir, "network"), 0o700);
   writeFileSync(join(dir, "binding.json"), '{"uid":501}');
   mkdirSync(join(r, "usr/local/bin"), { recursive: true });
-  symlinkSync("/Applications/Taskbox.app/Contents/Helpers/taskbox", join(r, "usr/local/bin/taskbox"));
+  symlinkSync("/Applications/Workshop.app/Contents/Helpers/workshop", join(r, "usr/local/bin/workshop"));
   const receipt = o.receipt ?? true;
   writeFileSync(join(r, "pkgutil"), `#!/bin/sh\necho "pkgutil $*" >> "${r}/calls.log"\ncase "$1" in --pkg-info) exit ${receipt ? 0 : 1} ;; esac\nexit 0\n`);
   chmodSync(join(r, "pkgutil"), 0o755);
@@ -41,7 +41,7 @@ function mac(o: { receipt?: boolean } = {}): string {
 }
 
 function run(root: string) {
-  const r = spawnSync("/bin/sh", [SCRIPT], { env: { TASKBOX_UNINSTALL_TEST: root }, encoding: "utf8" });
+  const r = spawnSync("/bin/sh", [SCRIPT], { env: { WORKSHOP_UNINSTALL_TEST: root }, encoding: "utf8" });
   const calls = existsSync(join(root, "calls.log")) ? readFileSync(join(root, "calls.log"), "utf8") : "";
   return { code: r.status, out: r.stdout + r.stderr, calls };
 }
@@ -49,19 +49,19 @@ function run(root: string) {
 describe("Remove's root step", () => {
   test("removes the link, Softnet, the account record, the folder and the receipt, and says each", () => {
     const r = mac();
-    const dir = join(r, "Library/Application Support/Taskbox");
+    const dir = join(r, "Library/Application Support/Workshop");
     writeFileSync(join(dir, "moved-from-v3.txt"), "Removed:\n");
     const x = run(r);
     expect(x.code).toBe(0);
-    for (const p of ["usr/local/bin/taskbox", "Library/Application Support/Taskbox"]) expect(there(join(r, p))).toBe(false);
+    for (const p of ["usr/local/bin/workshop", "Library/Application Support/Workshop"]) expect(there(join(r, p))).toBe(false);
     expect(there(join(r, "usr/local/bin"))).toBe(true);
-    expect(x.out).toContain("removed: the taskbox command");
+    expect(x.out).toContain("removed: the workshop command");
     expect(x.out).toContain("removed: Softnet, the VMs' network filter");
-    expect(x.out).toContain("removed: the record of this Mac's taskbox account");
+    expect(x.out).toContain("removed: the record of this Mac's Workshop account");
     expect(x.out).toContain("removed: the note about taskbox v3");
-    expect(x.out).toContain("removed: the installer's record of taskbox");
+    expect(x.out).toContain("removed: the installer's record of workshop");
     expect(x.out).not.toContain("left:");
-    expect(x.calls).toContain("pkgutil --forget is.seams.taskbox");
+    expect(x.calls).toContain("pkgutil --forget is.seams.workshop");
   });
 
   test("run again, it finds nothing and says nothing", () => {
@@ -72,56 +72,56 @@ describe("Remove's root step", () => {
     expect(x.out.trim()).toBe("");
   });
 
-  test("a link that isn't taskbox's, or a file, at /usr/local/bin/taskbox stays", () => {
+  test("a link that isn't Workshop's, or a file, at /usr/local/bin/workshop stays", () => {
     const r = mac();
-    rmSync(join(r, "usr/local/bin/taskbox"));
-    symlinkSync("/opt/homebrew/bin/other", join(r, "usr/local/bin/taskbox"));
+    rmSync(join(r, "usr/local/bin/workshop"));
+    symlinkSync("/opt/homebrew/bin/other", join(r, "usr/local/bin/workshop"));
     expect(run(r).out).toContain("left: ");
-    expect(there(join(r, "usr/local/bin/taskbox"))).toBe(true);
-    rmSync(join(r, "usr/local/bin/taskbox"));
-    writeFileSync(join(r, "usr/local/bin/taskbox"), "someone's own");
-    expect(run(r).out).toMatch(/left: .*a file, not taskbox's link/);
-    expect(readFileSync(join(r, "usr/local/bin/taskbox"), "utf8")).toBe("someone's own");
+    expect(there(join(r, "usr/local/bin/workshop"))).toBe(true);
+    rmSync(join(r, "usr/local/bin/workshop"));
+    writeFileSync(join(r, "usr/local/bin/workshop"), "someone's own");
+    expect(run(r).out).toMatch(/left: .*a file, not Workshop's link/);
+    expect(readFileSync(join(r, "usr/local/bin/workshop"), "utf8")).toBe("someone's own");
   });
 
   test("Softnet's folder swapped for a symlink: the link goes, never what it points at", () => {
     const r = mac();
     const outside = join(r, "outside");
     mkdirSync(outside);
-    writeFileSync(join(outside, "softnet"), "not taskbox's");
-    const sn = join(r, "Library/Application Support/Taskbox/network");
+    writeFileSync(join(outside, "softnet"), "not Workshop's");
+    const sn = join(r, "Library/Application Support/Workshop/network");
     rmSync(sn, { recursive: true });
     symlinkSync(outside, sn);
     const x = run(r);
     expect(x.out).toContain("removed: a symlink at");
-    expect(readFileSync(join(outside, "softnet"), "utf8")).toBe("not taskbox's");
+    expect(readFileSync(join(outside, "softnet"), "utf8")).toBe("not Workshop's");
   });
 
   test("a symlink inside Softnet's folder is removed as a link: its target stays", () => {
     const r = mac();
     const outside = join(r, "precious");
     writeFileSync(outside, "keep");
-    symlinkSync(outside, join(r, "Library/Application Support/Taskbox/network/extra"));
+    symlinkSync(outside, join(r, "Library/Application Support/Workshop/network/extra"));
     run(r);
     expect(readFileSync(outside, "utf8")).toBe("keep");
-    expect(there(join(r, "Library/Application Support/Taskbox"))).toBe(false);
+    expect(there(join(r, "Library/Application Support/Workshop"))).toBe(false);
   });
 
-  test("files taskbox didn't place keep the folder, and are named", () => {
+  test("files Workshop didn't place keep the folder, and are named", () => {
     const r = mac();
-    writeFileSync(join(r, "Library/Application Support/Taskbox/notes.txt"), "mine");
+    writeFileSync(join(r, "Library/Application Support/Workshop/notes.txt"), "mine");
     const x = run(r);
-    expect(x.out).toMatch(/left: .*Taskbox \(it holds files taskbox didn't put there: notes\.txt/);
-    expect(readFileSync(join(r, "Library/Application Support/Taskbox/notes.txt"), "utf8")).toBe("mine");
-    expect(there(join(r, "Library/Application Support/Taskbox/binding.json"))).toBe(false);
+    expect(x.out).toMatch(/left: .*Workshop \(it holds files Workshop didn't put there: notes\.txt/);
+    expect(readFileSync(join(r, "Library/Application Support/Workshop/notes.txt"), "utf8")).toBe("mine");
+    expect(there(join(r, "Library/Application Support/Workshop/binding.json"))).toBe(false);
   });
 
   test("a folder others may write is left whole: what's in it could be swapped", () => {
     const r = mac();
-    chmodSync(join(r, "Library/Application Support/Taskbox"), 0o777);
+    chmodSync(join(r, "Library/Application Support/Workshop"), 0o777);
     const x = run(r);
     expect(x.out).toContain("isn't root's alone");
-    expect(there(join(r, "Library/Application Support/Taskbox/binding.json"))).toBe(true);
+    expect(there(join(r, "Library/Application Support/Workshop/binding.json"))).toBe(true);
   });
 
   test("the folder itself a symlink: left, and nothing it points at is touched", () => {
@@ -129,9 +129,9 @@ describe("Remove's root step", () => {
     const real = join(r, "elsewhere");
     mkdirSync(real);
     writeFileSync(join(real, "binding.json"), "keep");
-    rmSync(join(r, "Library/Application Support/Taskbox"), { recursive: true });
-    symlinkSync(real, join(r, "Library/Application Support/Taskbox"));
-    expect(run(r).out).toContain("a symlink, not taskbox's folder");
+    rmSync(join(r, "Library/Application Support/Workshop"), { recursive: true });
+    symlinkSync(real, join(r, "Library/Application Support/Workshop"));
+    expect(run(r).out).toContain("a symlink, not Workshop's folder");
     expect(readFileSync(join(real, "binding.json"), "utf8")).toBe("keep");
   });
 
@@ -139,12 +139,12 @@ describe("Remove's root step", () => {
     const r = spawnSync("/bin/sh", [SCRIPT], { env: {}, encoding: "utf8" });
     if (process.getuid!() === 0) return;
     expect(r.status).toBe(1);
-    expect(r.stdout).toContain("only Taskbox's Remove runs this");
+    expect(r.stdout).toContain("only Workshop's Remove runs this");
   });
 
   test("Softnet's folder from before v4.0.0-rc.6, the account's own, goes whole: a link in it is removed as a link", () => {
     const r = mac();
-    const old = join(r, "Library/Application Support/Taskbox/softnet");
+    const old = join(r, "Library/Application Support/Workshop/softnet");
     mkdirSync(old);
     writeFileSync(join(old, "softnet"), "old");
     const precious = join(r, "precious");
@@ -160,8 +160,8 @@ describe("Remove's root step", () => {
     const r = mac();
     chmodSync(join(r, "usr/local/bin"), 0o777);
     const x = run(r);
-    expect(x.out).toContain(`left: ${r}/usr/local/bin/taskbox (its folder isn't root's alone: delete it yourself with rm ${r}/usr/local/bin/taskbox)`);
-    expect(there(join(r, "usr/local/bin/taskbox"))).toBe(true);
+    expect(x.out).toContain(`left: ${r}/usr/local/bin/workshop (its folder isn't root's alone: delete it yourself with rm ${r}/usr/local/bin/workshop)`);
+    expect(there(join(r, "usr/local/bin/workshop"))).toBe(true);
   });
 
   test("Remove hands root the script's text from the signed app, never a file in the bundle the account could change", () => {

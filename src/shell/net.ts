@@ -1,7 +1,7 @@
 // The network between Macs: plain HTTP on one port, every body a signed envelope (wire.ts), and only over the
 // tailnet. Tailscale's WireGuard encrypts every hop, so job logs, outputs and payloads are never readable on a
-// LAN. taskbox listens only on this Mac's tailnet address (never 0.0.0.0), answers only tailnet addresses, and
-// sends only to them. There is no taskbox-owned tailscaled: it is the Mac's own Tailscale.
+// LAN. Workshop listens only on this Mac's tailnet address (never 0.0.0.0), answers only tailnet addresses, and
+// sends only to them. There is no workshop-owned tailscaled: it is the Mac's own Tailscale.
 import { say } from "../copy/copy.ts";
 import { lookup } from "node:dns/promises";
 import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
@@ -14,7 +14,7 @@ import { BODY_MAX, type Envelope, PEER_PORT } from "./wire.ts";
 import { OUTPUTS_MAX, sizeText, SOURCE_MAX } from "./limits.ts";
 
 // A signed message that travels beside bytes rides in this header, as base64url JSON.
-export const ENVELOPE_HEADER = "x-taskbox-envelope";
+export const ENVELOPE_HEADER = "x-workshop-envelope";
 const toHeader = (e: Envelope) => Buffer.from(JSON.stringify(e)).toString("base64url");
 function fromHeader(v: string | null): unknown {
   if (!v || v.length > 2 * BODY_MAX) return undefined;
@@ -44,7 +44,7 @@ async function textOf(r: Request | Response, max: number): Promise<string | unde
   return Buffer.concat(parts).toString("utf8");
 }
 
-// Which addresses may talk to taskbox, and be talked to. Tests on loopback pass their own.
+// Which addresses may talk to workshop, and be talked to. Tests on loopback pass their own.
 export type Allow = (ip: string) => boolean;
 export const onTailnet: Allow = isTailscaleAddress;
 

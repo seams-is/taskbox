@@ -29,7 +29,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
   const r = rng(seed);
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
   const ids = ["a", "b", "c", "d", "e"];
-  const vms = ["warm-1", "warm-2", "tb-a", "tb-b", "own"];
+  const vms = ["warm-1", "warm-2", "wk-a", "wk-b", "own"];
   // From a box set up and paired with both Macs, so the walk spends its steps on work, not on setup.
   const start = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
   let m: Model = start.m;
@@ -78,7 +78,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3, ask: r() < 0.8 } }),
     () => (r() < 0.2 ? { type: "cancel-setup", by: by() } : { type: "tick" }),
     () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "tailscale", "macos"] as const)] } }),
-    () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), taskbox: r() < 0.5, memoryGB: 8 }] } }),
+    () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), workshop: r() < 0.5, memoryGB: 8 }] } }),
     () => ({ type: "facts", facts: { beat: { until: now + (r() < 0.2 ? -10 * M : 24 * 60 * M) }, tailnet: { selfOnline: r() < 0.9, peers: { [MAC_B]: r() < 0.5, [MAC_C]: r() < 0.5 } } } }),
     () => (r() < 0.5 ? { type: "pause", by: by() } : { type: "tick" }),
     () => (r() < 0.3 ? { type: "pause-now", by: by() } : { type: "tick" }),

@@ -30,19 +30,19 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
   // A Linux job placed from here runs on the box in a Tart VM behind Softnet, and its exit comes back.
   expect(await here.cli(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e-1", "--on", "box", "--", "make", "test"])).toBe(0);
   expect(here.out).toContain("e2e-1 placed on box.");
-  expect(here.out.at(-1)).toBe("taskbox: e2e-1 done: exit 0"); // run followed its log over the wire to the end
+  expect(here.out.at(-1)).toBe("workshop: e2e-1 done: exit 0"); // run followed its log over the wire to the end
   await until(fm, "the job to finish on the box", () => box.agent.model.items["e2e-1"]?.state === "done");
-  expect(box.agent.model.items["e2e-1"]).toMatchObject({ state: "done", reason: "exit 0", from: "mac-a", vm: "tb-e2e-1" });
-  expect(fm.argvs.some((a) => a[0] === TART && a[1] === "run" && a.includes("tb-e2e-1") && a.includes("--net-softnet"))).toBe(true);
+  expect(box.agent.model.items["e2e-1"]).toMatchObject({ state: "done", reason: "exit 0", from: "mac-a", vm: "wk-e2e-1" });
+  expect(fm.argvs.some((a) => a[0] === TART && a[1] === "run" && a.includes("wk-e2e-1") && a.includes("--net-softnet"))).toBe(true);
   expect(fm.vms.size).toBe(0); // the clone is deleted
   await until(fm, "the result to show here", () => here.logs.some((l) => l.includes("box: e2e-1: exit 0")));
   await until(fm, "this Mac's read of the box", () => here.agent.model.peers.box?.read?.status.items.some((i) => i.id === "e2e-1" && i.state === "done") === true);
-  // Its checklist, taskbox's own setup steps first, came back with its log: shown in run, and by job show.
-  expect(here.out).toContain("taskbox: step 1: Make the VM");
+  // Its checklist, Workshop's own setup steps first, came back with its log: shown in run, and by job show.
+  expect(here.out).toContain("workshop: step 1: Make the VM");
   const n = here.out.length;
   expect(await here.cli(["job", "show", "e2e-1", "box"])).toBe(0);
   expect(here.out.slice(n, n + 3)).toEqual(["e2e-1 on box: done, linux, from mac-a: exit 0", expect.stringMatching(/^  ✓ Make the VM +\d+ s$/), expect.stringMatching(/^  ✓ Start the VM +\d+ s$/)]);
-  expect(here.out.at(-1)).toBe("  The steps are what the job reports. taskbox job logs e2e-1 box prints its log.");
+  expect(here.out.at(-1)).toBe("  The steps are what the job reports. workshop job logs e2e-1 box prints its log.");
   // Its end is told here once: by the box's tell, never again by the reads that show it ended.
   expect(here.agent.notices.map((n) => n.text).filter((t) => t.startsWith("box: e2e-1"))).toEqual(["box: e2e-1: exit 0"]);
 

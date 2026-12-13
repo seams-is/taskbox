@@ -67,7 +67,7 @@ describe("Install", () => {
     b.no({ type: "setup-step", step: "checks", state: "done", detail: "again" }, /can't go from done to done/);
   });
 
-  test("I3: cancel setup removes taskbox's own files", () => {
+  test("I3: cancel setup removes Workshop's own files", () => {
     const b = new Box();
     b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     const r = b.ok({ type: "cancel-setup", by: b.me() });
@@ -97,8 +97,8 @@ describe("Install", () => {
     let r = b.ok({ type: "remove", by: b.me(), now: true });
     expect(b.m.install.state).toBe("removing");
     expect(b.item("run").state).toBe("ending");
-    expect(b.item("wait")).toMatchObject({ state: "cancelled", reason: "taskbox removed by the-box" });
-    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "wait", text: "taskbox removed by the-box" });
+    expect(b.item("wait")).toMatchObject({ state: "cancelled", reason: "Workshop removed by the-box" });
+    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "wait", text: "Workshop removed by the-box" });
     b.no({ type: "removal-done" }, /still cleaning up/);
     b.ok({ type: "cleaned-up", id: "run" });
     r = b.ok({ type: "removal-done" });
@@ -111,8 +111,8 @@ describe("Install", () => {
     let r = b.ok({ type: "remove", by: b.me(), everything: true });
     expect(b.m.install.removal).toEqual({ everything: true });
     expect(r.effects).toContainEqual({ do: "run-removal", everything: true });
-    b.ok({ type: "removal-step", text: "deleting taskbox's VMs and images: 1 of 2 (12 GB)" });
-    expect(headline(status(b.m, b.now))).toEqual({ word: "Removing", detail: "deleting taskbox's VMs and images: 1 of 2 (12 GB)" });
+    b.ok({ type: "removal-step", text: "deleting Workshop's VMs and images: 1 of 2 (12 GB)" });
+    expect(headline(status(b.m, b.now))).toEqual({ word: "Removing", detail: "deleting Workshop's VMs and images: 1 of 2 (12 GB)" });
     r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
     expect(r.effects).toContainEqual({ do: "run-removal", everything: true });
     b.ok({ type: "removal-done" });
@@ -144,8 +144,8 @@ describe("Install", () => {
     const r = b.ok({ type: "set-up-again", by: b.me(), account: { uid: 502, guid: "g2", name: "other" }, boundAccountGone: true });
     expect(b.m.install.state).toBe("setting-up");
     expect(b.m.install.account).toBeUndefined();
-    expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: the account taskbox runs as was removed" });
-    expect(b.service("s1")).toMatchObject({ state: "failed", reason: "interrupted: the account taskbox runs as was removed" });
+    expect(b.item("j1")).toMatchObject({ state: "failed", reason: "interrupted: the account Workshop runs as was removed" });
+    expect(b.service("s1")).toMatchObject({ state: "failed", reason: "interrupted: the account Workshop runs as was removed" });
     expect(r.fired).toContain("SV15(s1)");
     expect(r.effects).toContainEqual({ do: "open-setup" });
     // The old user, still there, can't be set up over.
@@ -164,10 +164,10 @@ describe("Install", () => {
 
   test("REC: each agent start re-asks for the step under way, deletes stale runners and sweeps leaked VMs", () => {
     const b = installed();
-    b.ok({ type: "facts", facts: { vms: [{ name: "tb-old", os: "linux", taskbox: true, memoryGB: 8 }, { name: "mine", os: "macos", taskbox: false, memoryGB: 8 }] } });
+    b.ok({ type: "facts", facts: { vms: [{ name: "wk-old", os: "linux", workshop: true, memoryGB: 8 }, { name: "mine", os: "macos", workshop: false, memoryGB: 8 }] } });
     const r = b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
     expect(r.fired).toEqual(["REC", "RQ2(github)"]);
-    expect(r.effects).toEqual([{ do: "delete-stale-runners" }, { do: "stop-vm", vm: "tb-old", why: "leak: no item owns it" }]);
+    expect(r.effects).toEqual([{ do: "delete-stale-runners" }, { do: "stop-vm", vm: "wk-old", why: "leak: no item owns it" }]);
   });
 });
 
@@ -220,8 +220,8 @@ describe("Admission", () => {
     b.no({ type: "quit", by: b.from(MAC_B) }, /another Mac can't ask for it/);
     const r = b.ok({ type: "quit", by: b.me() });
     expect(r.fired).toContain("B.quit");
-    expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "taskbox was quit on the-box" });
-    expect(r.effects).toContainEqual({ do: "stop-vm", vm: "warm-1", why: "taskbox was quit on the-box" });
+    expect(b.item("a").ending).toEqual({ to: "cancelled", reason: "Workshop was quit on the-box" });
+    expect(r.effects).toContainEqual({ do: "stop-vm", vm: "warm-1", why: "Workshop was quit on the-box" });
     b.no({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 }, /quitting/);
     b.submit({ id: "b" });
     b.tick(60 * S);
@@ -232,7 +232,7 @@ describe("Admission", () => {
     const b = paired(installed());
     answer(b, MAC_B, { stopped: true });
     const word = () => view(b.m, b.now).peers.find((p) => p.name === MAC_B)!.headline;
-    expect(word()).toMatchObject({ word: "Stopped", detail: "taskbox was quit on mac-b: open Taskbox there to start it" });
+    expect(word()).toMatchObject({ word: "Stopped", detail: "Workshop was quit on mac-b: open Workshop there to start it" });
     b.tick(10 * M);
     expect(word()?.word).toBe("Stopped");
     answer(b, MAC_B);
@@ -259,7 +259,7 @@ describe("Item", () => {
     b.ok({ type: "cleaned-up", id: "h" });
     b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
     expect(b.item("whole").state).toBe("starting");
-    expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*Pause now in Taskbox.s menu.*taskbox job end whole/) });
+    expect(b.ok({ type: "item-up", id: "whole" }).effects).toContainEqual({ do: "notify", text: expect.stringMatching(/^mac-b is using this Mac \(whole-Mac, whole\)\..*Pause now in Workshop.s menu.*workshop job end whole/) });
     // Still refused: an unpaired Mac, host jobs not offered, and nothing starts while paused.
     b.no({ type: "submit", by: b.from(MAC_C, "key-c-1"), item: { id: "u", kind: "host", shape: "job", memoryGB: 1 } }, /isn't paired/);
     const off = paired(installed({ ...ALL_OFFERS, host: false }));
@@ -352,7 +352,7 @@ describe("Item", () => {
     b.submit({ id: "big", kind: "macos", memoryGB: 40, rank: 0 });
     b.at(S).submit({ id: "old", kind: "linux", memoryGB: 20, rank: 1 });
     b.at(S).submit({ id: "new", kind: "linux", memoryGB: 20, rank: 1 });
-    b.ok({ type: "facts", facts: { vms: [{ name: "person-vm", os: "macos", taskbox: false, memoryGB: 8 }] } });
+    b.ok({ type: "facts", facts: { vms: [{ name: "person-vm", os: "macos", workshop: false, memoryGB: 8 }] } });
     const r = b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
     expect(r.fired).toEqual(["A4", "W6(big)"]);
     // 40 + 8 outside + 4 spare leaves 12 GB: neither Linux job fits until big ends.
@@ -371,7 +371,7 @@ describe("Item", () => {
     expect(b.item("vmjob").state).toBe("starting");
     const r = b.ok({ type: "item-no-room", id: "vmjob" });
     expect(r.fired).toEqual(["W15(vmjob)"]); // held: not started again at once
-    expect(b.item("vmjob")).toMatchObject({ state: "waiting", reason: "a VM outside taskbox is using a slot" });
+    expect(b.item("vmjob")).toMatchObject({ state: "waiting", reason: "a VM outside Workshop is using a slot" });
   });
 
   test("W15: a job that never fits is held, tried again after 15 s, doubling to 2 min, logged once per reason; room freed by an ending lets it try at once", () => {
@@ -477,7 +477,7 @@ describe("Item", () => {
     expect(b.no({ type: "cleaned-up", id: "d" }).refused?.from).toBe("item d done");
     const r = b.tick(16 * M);
     expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by the-box" });
-    expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-c" });
+    expect(r.effects).toContainEqual({ do: "force-stop", vm: "wk-c" });
   });
 
   test("W14: at agent start, work whose VM or process is gone fails as interrupted, never rerun; one already ending keeps its outcome", () => {
@@ -490,7 +490,7 @@ describe("Item", () => {
     const r = b.ok({ type: "agent-started", version: "4.0.0", alive: ["alive"] });
     expect(r.fired).toEqual(["REC", "RQ2(github)", "W14a(s)", "W14b(r)", "W14c(e)", "W14.x(alive)"]);
     for (const id of ["s", "r"]) expect(b.item(id)).toMatchObject({ state: "failed", reason: "interrupted" });
-    expect(b.item("e")).toMatchObject({ state: "done", reason: "exit 0; taskbox restarted before its cleanup finished" });
+    expect(b.item("e")).toMatchObject({ state: "done", reason: "exit 0; Workshop restarted before its cleanup finished" });
     expect(b.item("alive").state).toBe("running");
   });
 
@@ -570,11 +570,11 @@ describe("Item", () => {
     expect(b.m.warm["warm-1"]).toBeUndefined();
   });
 
-  test("ids gh- and warm- are taskbox's own: no job or service from anyone takes one", () => {
+  test("ids gh- and warm- are Workshop's own: no job or service from anyone takes one", () => {
     const b = paired(installed(ALL_OFFERS, MANY));
     for (const id of ["gh-warm-0011aabb", "warm-0011aabb", "GH-x", "Warm-1"]) {
-      b.no({ type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 1 } }, /taskbox's own/);
-      b.no({ type: "serve", by: b.me(), service: { id, port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /taskbox's own/);
+      b.no({ type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 1 } }, /Workshop's own/);
+      b.no({ type: "serve", by: b.me(), service: { id, port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /Workshop's own/);
     }
     b.submit({ id: "ghost-1" }, b.from(MAC_B));
   });
@@ -599,7 +599,7 @@ describe("Pairing", () => {
     let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
     expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913", asked: false }]);
     expect(b.m.peers[MAC_B]?.asked).toBeUndefined();
-    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, code: "482913" }, /approve the pairing in Taskbox on this Mac \(Touch ID/);
+    b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, code: "482913" }, /approve the pairing in Workshop on this Mac \(Touch ID/);
     r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "482913" });
     expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B });
     expect(r.effects).toEqual([{ do: "pin-key", peer: MAC_B, key: KEY_B }]);
@@ -611,7 +611,7 @@ describe("Pairing", () => {
     asked.ok({ type: "confirm-code", by: asked.me(), peer: MAC_C, code: "111111" });
     expect(asked.m.peers[MAC_C]).toMatchObject({ pairing: "paired", key: KEY_C });
     expect(asked.m.peers[MAC_C]?.asked).toBeUndefined();
-    new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1", key: KEY_B }, /set up taskbox first/);
+    new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1", key: KEY_B }, /set up Workshop first/);
   });
 
   test("P3: approving a code that isn't this pairing's, a deny or 5 minutes ends pairing with nothing kept", () => {
@@ -835,8 +835,8 @@ describe("Service", () => {
     const b = installed(ALL_OFFERS, MANY);
     const r = b.serve({ id: "web" });
     expect(r.fired).toEqual(["SV1(web)"]);
-    expect(b.service("web")).toMatchObject({ state: "starting", vm: "tb-web", until: b.now + 60 * M, from: BOX, holder: BOX });
-    expect(r.effects).toContainEqual({ do: "start-service", id: "web", vm: "tb-web" });
+    expect(b.service("web")).toMatchObject({ state: "starting", vm: "wk-web", until: b.now + 60 * M, from: BOX, holder: BOX });
+    expect(r.effects).toContainEqual({ do: "start-service", id: "web", vm: "wk-web" });
     const base = { port: 8000, memoryGB: 2, forMs: 60 * M, exit: "cloudflare-quick" as const };
     const no = (s: object, why: RegExp) => b.no({ type: "serve", by: b.me(), service: { ...base, id: "x", ...s } }, why);
     no({ port: 0 }, /port/);
@@ -988,7 +988,7 @@ describe("Service", () => {
     expect(b.service("gone").ending).toEqual({ to: "failed", reason: "lost: vm" });
     const r = b.tick(5 * M + S);
     expect(r.fired).toEqual(expect.arrayContaining(["SV12(slow)", "SV12(bad)", "SV12(gone)"]));
-    expect(r.effects).toContainEqual({ do: "force-stop", vm: "tb-gone" });
+    expect(r.effects).toContainEqual({ do: "force-stop", vm: "wk-gone" });
     expect(b.service("gone")).toMatchObject({ state: "failed", reason: "lost: vm" });
     b.no({ type: "service-closed", id: "gone" });
   });
@@ -1113,7 +1113,7 @@ describe("security review fixes", () => {
     expect(b.m.settings.export).toBeUndefined();
     // Only an http(s) base URL, with no secret in it: said with what to do, even with the person.
     for (const [bad, why] of [
-      ["ftp://127.0.0.1:4318", /isn't a collector taskbox can send to: give its base http or https URL/],
+      ["ftp://127.0.0.1:4318", /isn't a collector Workshop can send to: give its base http or https URL/],
       ["127.0.0.1:4318", /isn't a collector/],
       ["not a url", /isn't a collector/],
       ["https://user:pass@example.net", /no name or password/],
@@ -1172,7 +1172,7 @@ describe("security review fixes", () => {
     expect(kept.settings.caps).toEqual({ macos: 2, linux: 2, host: 3 });
   });
 
-  test("H1: removing taskbox needs a person's proof, even at the Mac", () => {
+  test("H1: removing Workshop needs a person's proof, even at the Mac", () => {
     const b = installed();
     b.no({ type: "remove", by: b.me(false) }, /Touch ID/);
     b.ok({ type: "remove", by: b.me() });
@@ -1326,7 +1326,7 @@ describe("Sleep and wake: W.woke, SV.woke, B.woke", () => {
     expect(b.service("short")).toMatchObject({ state: "closing", ending: { to: "closed", reason: "its time ran out" } });
   });
 
-  test("B.woke: the heartbeat's deadline moves on, so a sleep never reads as taskbox stalling; the sleeps that can still matter are kept", () => {
+  test("B.woke: the heartbeat's deadline moves on, so a sleep never reads as Workshop stalling; the sleeps that can still matter are kept", () => {
     const b = installed();
     b.ok({ type: "facts", facts: { beat: { until: b.now + M } } });
     sleep(b, 2 * H);
@@ -1434,7 +1434,7 @@ describe("Retention: W.files, B.prune", () => {
     expect(b.m.items["job-00002"]).toBeDefined();
   });
 
-  test("migrate: a paired Mac's held cancels are dropped, and finished work older than taskbox keeps goes at the first tick", () => {
+  test("migrate: a paired Mac's held cancels are dropped, and finished work older than Workshop keeps goes at the first tick", () => {
     const b = paired(installed());
     finished(b, "old");
     const saved = JSON.parse(JSON.stringify(b.m));
@@ -1470,7 +1470,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
     new Box().no({ type: "connect-github", by: new Box().me(), org: ORG }, /isn't set up/);
   });
 
-  test("GH2, GH3: GitHub sends the App back, taskbox checks and keeps it, and GitHub is judged as ever (RQ)", () => {
+  test("GH2, GH3: GitHub sends the App back, Workshop checks and keeps it, and GitHub is judged as ever (RQ)", () => {
     const b = installed();
     connect(b);
     const attempt = b.now;
@@ -1504,7 +1504,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
       b.ok({ type: "connect-back", attempt: b.now });
       b.ok({ type: "connect-failed", attempt: b.now, ...why } as Event);
       expect(gh(b)).toEqual({ state: "failed", org: ORG, at: T0, last: b.now, detail: words, connectFailed: true });
-      expect(words).toMatch(/taskbox connect github an-org again/);
+      expect(words).toMatch(/workshop connect github an-org again/);
     }
     // Only the connect gives its own states.
     installed().no({ type: "requirement", need: "tools", state: "created" }, /connect-only/);
@@ -1530,7 +1530,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
     b.ok({ type: "connect-failed", attempt: b.now, reason: "timeout" });
     b.ok({ type: "requirement", need: "github", state: "done", detail: `${APP} on ${ORG}, 2 repositories` });
     expect(gh(b)).toEqual({ state: "done", org: ORG, at: b.now, last: b.now, detail: `${APP} on ${ORG}, 2 repositories` });
-    // A read that fails by itself is retried by taskbox, with no button.
+    // A read that fails by itself is retried by workshop, with no button.
     b.ok({ type: "requirement", need: "github", state: "failed", detail: "GitHub couldn't be reached" });
     expect(row()).toMatchObject({ state: "error", action: "", needsYou: false });
   });
@@ -1576,7 +1576,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
     expect(gh(b)).toMatchObject({ state: "failed", detail: say("connect.slow", { org: ORG }) });
   });
 
-  test("GH6: taskbox restarting ends the connect; GH.woke: a sleep moves its time on", () => {
+  test("GH6: Workshop restarting ends the connect; GH.woke: a sleep moves its time on", () => {
     const b = installed();
     connect(b);
     const until = gh(b).until!;

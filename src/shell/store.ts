@@ -9,12 +9,12 @@ import { checkLoaded, create, INSTALL, migrate, type Model, type stored, storedV
 import { say } from "../copy/copy.ts";
 
 export interface Paths {
-  dir: string; // ~/Library/Application Support/taskbox: the user's own, 0700
+  dir: string; // ~/Library/Application Support/workshop: the user's own, 0700
   state: string;
   socket: string;
   items: string; // each item's payload and outputs
   key: string; // this Mac's device key handle (the Secure Enclave holds the key itself)
-  marker: string; // taskbox's own updater's marker, up to v4.0.0-rc.5: removed at start
+  marker: string; // Workshop's own updater's marker, up to v4.0.0-rc.5: removed at start
   binding: string; // the account binding's stand-in, until the pkg writes the machine-wide one
   log: string;
 }
@@ -38,7 +38,7 @@ export interface ShellRecord {
   running: boolean; // set while the agent runs; still set at the next start means it crashed
   boot: string; // the boot it ran in (kern.boottime), so a reboot isn't counted as a crash
   handover?: string; // the person key paired Macs were marked to be handed over to, or "lost" (handover.ts)
-  instance?: string; // OTel's service.instance.id for this Mac's taskbox (otlp.ts): a random UUID, made once
+  instance?: string; // OTel's service.instance.id for this Mac's workshop (otlp.ts): a random UUID, made once
 }
 
 export interface Saved {
@@ -53,7 +53,7 @@ export class Unreadable extends Error {}
 
 // The copy saved just before the latest: a hard link to the old file, so keeping it costs no write.
 export const prevOf = (path: string) => path.replace(/\.json$/, ".prev.json");
-// A state file taskbox couldn't read, kept beside the state for a bug report, then deleted by taskbox after
+// A state file Workshop couldn't read, kept beside the state for a bug report, then deleted by Workshop after
 // DAMAGED_KEPT_MS, as long as a finished job's record is kept.
 const DAMAGED = /^state\.damaged-.+\.json$/;
 export const DAMAGED_KEPT_MS = 30 * 24 * 3600_000;
@@ -170,7 +170,7 @@ function read(path: string, self: Self, version: string, now: number): { model: 
   // Facts are observed, never stored: a fresh start knows only that its user is logged in (it runs). A state
   // saved by an earlier version is brought up to this one's (the engine's migrate).
   const model: Model = { ...migrate(m as Parameters<typeof migrate>[0], create(self, version)), self: { name: m.self.name, uid: self.uid } };
-  // Only what can't change while taskbox is off: an old state is no damaged one (the first step catches it up).
+  // Only what can't change while Workshop is off: an old state is no damaged one (the first step catches it up).
   const broken = checkLoaded(model, now);
   if (broken.length) throw new Unreadable(say("state.breaks", { path, broken: broken.map((b) => say("state.invariant", { n: b.n, text: b.text })).join(", ") }));
   return { model, shell: { ...freshShell(), ...v.shell } };

@@ -6,6 +6,8 @@
        the person key and its pin live (PersonKey.swift). Its Developer ID provisioning profile authorises these. -->
   <key>com.apple.application-identifier</key><string>TEAMID.BUNDLEID</string>
   <key>com.apple.developer.team-identifier</key><string>TEAMID</string>
-  <key>keychain-access-groups</key><array><string>TEAMID.BUNDLEID</string></array>
+  <!-- OLDGROUP: TEMPORARY, the rename release only (OldName.swift): taskbox's group, so this app can delete the old
+       person key and pin. app/build.sh drops it when the profile doesn't allow it; delete it in the release after. -->
+  <key>keychain-access-groups</key><array><string>TEAMID.BUNDLEID</string><string>OLDGROUP</string></array>
 </dict>
 </plist>

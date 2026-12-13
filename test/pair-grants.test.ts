@@ -1,5 +1,5 @@
 // What pairing grants and what unpairing ends: computed from this Mac's offers and Ask first, and the same
-// words in the CLI and Taskbox's menu.
+// words in the CLI and Workshop's menu.
 import { expect, test } from "bun:test";
 import { say } from "../src/copy/copy.ts";
 import { pairingGrant, unpairEnds } from "../src/engine/index.ts";
@@ -24,6 +24,6 @@ test("the CLI's pairing line carries the grant on its own line", () => {
   expect(pairingLine("mac-b", "123456")).not.toContain("\n");
 });
 
-test("Taskbox's Unpair confirmation has taskbox unpair's words", () => {
+test("Workshop's Unpair confirmation has workshop unpair's words", () => {
   expect(say("app.row.unpair-ends", { mac: "mac-b" })).toBe(unpairEnds("mac-b"));
 });

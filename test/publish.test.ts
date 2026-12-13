@@ -32,7 +32,7 @@ describe("publish", () => {
     expect(w.channel).toEqual([feed]);
     const clone = w.calls.findIndex((c) => c[1] === "repo" && c[2] === "clone");
     expect(clone).toBeGreaterThan(edit(w.calls));
-    expect(w.calls.at(-1)).toEqual(["bun", join(w.calls[clone]![4]!, "feed.ts"), "publish", "taskbox", join(w.d.work, "draft", "appcast.xml")]);
+    expect(w.calls.at(-1)).toEqual(["bun", join(w.calls[clone]![4]!, "feed.ts"), "publish", "workshop", join(w.d.work, "draft", "appcast.xml")]);
     expect(w.said.at(-1)).toContain(`published ${w.tag}`);
     expect(w.said.at(-1)).toContain("releases.seams.is serves its feed once https://github.com/seams-is/releases/pull/7 merges");
   });
@@ -47,7 +47,7 @@ describe("publish", () => {
     for (const [o, why] of [
       [{ typed: "yes" }, "stopped: nothing was signed or published"],
       [{ missing: "appcast.xml" }, "has no appcast.xml"],
-      [{ failTool: "/usr/bin/codesign" }, "isn't signed by taskbox's Developer ID team"],
+      [{ failTool: "/usr/bin/codesign" }, "isn't signed by Workshop's Developer ID team"],
       [{ failTool: "/usr/sbin/spctl" }, "Gatekeeper refuses the app"],
       [{ failTool: "/usr/bin/stapler" }, "no notarization ticket"],
       [{ appVersion: "4.0.0-rc.6" }, "is 4.0.0-rc.6, not 4.0.0-rc.7"],
@@ -73,7 +73,7 @@ describe("publish", () => {
   test("a feed that offers a zip from elsewhere, or isn't the release run's, is never signed", async () => {
     const item = (v: string, url: string, sig: string) =>
       `    <item>\n      <sparkle:version>${v === "4.0.0-rc.7" ? "4.0.0.7" : "4.0.0.6"}</sparkle:version>\n      <sparkle:shortVersionString>${v}</sparkle:shortVersionString>\n      <enclosure url="${url}" length="21" type="application/octet-stream" sparkle:edSignature="${sig}"/>\n    </item>`;
-    const ours = (v: string) => `https://github.com/seams-is/taskbox/releases/download/v${v}/Taskbox-v${v}.zip`;
+    const ours = (v: string) => `https://github.com/seams-is/workshop/releases/download/v${v}/Workshop-v${v}.zip`;
     const wrap = (...items: string[]) => `<rss>\n  <channel>\n${items.join("\n")}\n  </channel>\n</rss>\n`;
     const sig = "A".repeat(86) + "==";
     for (const [feed, why] of [
@@ -90,7 +90,7 @@ describe("publish", () => {
   });
 
   test("a channel that doesn't pin the app's key stops it before anything is downloaded or signed", async () => {
-    for (const [channelKey, why] of [["none", "pins no key for taskbox"], ["other", "pins another key for taskbox"], ["scheme", "gives taskbox the scheme signed, not sparkle"]] as const) {
+    for (const [channelKey, why] of [["none", "pins no key for workshop"], ["other", "pins another key for workshop"], ["scheme", "gives workshop the scheme signed, not sparkle"]] as const) {
       const w = publishWorld({ channelKey });
       expect(await publish(w.d, w.version)).toBe(1);
       expect(w.said.at(-1)).toContain(why);
@@ -103,8 +103,8 @@ describe("publish", () => {
     expect(await publish(w.d, w.version)).toBe(1);
     expect(published(w.calls)).toBe(true);
     expect(w.said.at(-1)).toContain("is published, but seams-is/releases didn't take its feed");
-    expect(w.said.at(-1)).toContain(`gh release download ${w.tag} --repo seams-is/taskbox --pattern appcast.xml`);
-    expect(w.said.at(-1)).toContain("bun feed.ts publish taskbox");
+    expect(w.said.at(-1)).toContain(`gh release download ${w.tag} --repo seams-is/workshop --pattern appcast.xml`);
+    expect(w.said.at(-1)).toContain("bun feed.ts publish workshop");
   });
 
   test("run again after a Ctrl-C between uploading the signed feed and publishing: it publishes that feed as it is, signing nothing again", async () => {

@@ -15,12 +15,12 @@ import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts"
 import { of, rig, TART, types, type Rig } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
 
-const CF = "/home/admin/.taskbox/cloudflared";
-const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", "taskbox-server", "--"];
+const CF = "/home/admin/.workshop/cloudflared";
+const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", "workshop-server", "--"];
 const URL = "https://quiet-river-1234.trycloudflare.com";
 
 function service(id: string, over: Partial<Service> = {}): Service {
-  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3_600_000, vm: `tb-${id}`, ...over };
+  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3_600_000, vm: `wk-${id}`, ...over };
 }
 
 // A server that stays up, a quick tunnel that prints its URL, and DNS that answers once `resolves` is set.
@@ -50,13 +50,13 @@ describe("the service executor", () => {
     r.services.set("web", service("web"));
     r.orders.set("web", { image: "ghcr.io/cirruslabs/ubuntu:latest", source: { dir } } as never);
     const dns = served(r, { resolves: false });
-    await r.work.handle({ do: "start-service", id: "web", vm: "tb-web" });
+    await r.work.handle({ do: "start-service", id: "web", vm: "wk-web" });
     await r.mac.advance(0);
     const run = r.mac.tartArgvs("run")[0]!;
     expect(run).toContain("--net-softnet");
     expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-cf", join(r.root, "items", "web", "code.tar"), "--exclude", ".?*", "-C", dir, "."]);
     const g = guestArgv(r);
-    expect(g).toContainEqual(["/bin/sh", "-c", expect.stringContaining("sha256sum -c"), "sh", "/home/admin/.taskbox", CLOUDFLARED.url, CLOUDFLARED.sha256]);
+    expect(g).toContainEqual(["/bin/sh", "-c", expect.stringContaining("sha256sum -c"), "sh", "/home/admin/.workshop", CLOUDFLARED.url, CLOUDFLARED.sha256]);
     expect(g.find((a) => a.includes("python3"))?.slice(AS_SERVER.length + 5)).toEqual(["python3", "-m", "http.server", "8000", "--bind", "127.0.0.1"]);
     expect(g.find((a) => a.includes(CF))?.slice(5)).toEqual([CF, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:8000"]);
     const server = r.mac.children.find((c) => c.o.argv.includes("python3"))!;
@@ -88,10 +88,10 @@ describe("the service executor", () => {
     dns.offline = false;
     await r.mac.advance(CHECK_EVERY_MS);
     expect(of(r, "service-check").at(-1)).toEqual({ type: "service-check", id: "web", ok: true });
-    expect(await r.work.alive()).toEqual(["web", "tb-web"]);
+    expect(await r.work.alive()).toEqual(["web", "wk-web"]);
     await r.work.handle({ do: "close-service", id: "web" });
     expect(types(r).at(-1)).toBe("service-closed");
-    expect(r.mac.vms.has("tb-web")).toBe(false);
+    expect(r.mac.vms.has("wk-web")).toBe(false);
     expect(server.killed).toContain("KILL");
     const n = r.events.length;
     await r.mac.advance(5 * CHECK_EVERY_MS);
@@ -105,14 +105,14 @@ describe("the service executor", () => {
     r.services.set("named", service("named", { exit: "cloudflare-named", domain: "app.example.com", token: true }));
     r.orders.set("named", { image: "ghcr.io/cirruslabs/ubuntu:latest", source: { repo: "https://github.com/example/site.git", ref: "0123456789abcdef0123456789abcdef01234567" }, token: "tok-SECRET" } as never);
     served(r);
-    await r.work.handle({ do: "start-service", id: "named", vm: "tb-named" });
+    await r.work.handle({ do: "start-service", id: "named", vm: "wk-named" });
     await r.mac.advance(2_000);
     expect(of(r, "service-live")).toEqual([{ type: "service-live", id: "named", url: "https://app.example.com" }]);
     const tunnel = r.mac.children.find((c) => c.o.argv.includes(CF))!;
     expect(tunnel.o.argv.slice(-2)).toEqual(["http://127.0.0.1:8000", "run"]);
     expect(tunnel.o.stdin).toContain("export TUNNEL_TOKEN='tok-SECRET'");
     expect(r.mac.argvs.flat().join(" ")).not.toContain("tok-SECRET");
-    expect(guestArgv(r)).toContainEqual([...AS_SERVER, "/bin/sh", "-c", expect.stringContaining("git fetch -q --depth 1"), "sh", "/home/taskbox-server/work", "https://github.com/example/site.git", "0123456789abcdef0123456789abcdef01234567"]);
+    expect(guestArgv(r)).toContainEqual([...AS_SERVER, "/bin/sh", "-c", expect.stringContaining("git fetch -q --depth 1"), "sh", "/home/workshop-server/work", "https://github.com/example/site.git", "0123456789abcdef0123456789abcdef01234567"]);
     await r.work.handle({ do: "close-service", id: "named" });
   });
 
@@ -121,13 +121,13 @@ describe("the service executor", () => {
     r.services.set("named", service("named", { exit: "cloudflare-named", domain: "app.example.com", token: true }));
     r.orders.set("named", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["python3", "app.py"], token: "tok-SECRET" } as never);
     served(r);
-    await r.work.handle({ do: "start-service", id: "named", vm: "tb-named" });
+    await r.work.handle({ do: "start-service", id: "named", vm: "wk-named" });
     await r.mac.advance(2_000);
     const g = guestArgv(r);
     // Made with no groups and no password: no sudo.
-    expect(g).toContainEqual(["/usr/bin/sudo", "-n", "/usr/sbin/useradd", "--create-home", "--shell", "/bin/bash", "taskbox-server"]);
+    expect(g).toContainEqual(["/usr/bin/sudo", "-n", "/usr/sbin/useradd", "--create-home", "--shell", "/bin/bash", "workshop-server"]);
     expect(g.findIndex((a) => a.includes("/usr/sbin/useradd"))).toBeLessThan(g.findIndex((a) => a.includes("/bin/mkdir")));
-    expect(g).toContainEqual([...AS_SERVER, "/bin/mkdir", "-p", "/home/taskbox-server/work"]);
+    expect(g).toContainEqual([...AS_SERVER, "/bin/mkdir", "-p", "/home/workshop-server/work"]);
     const server = g.find((a) => a.includes("app.py"))!;
     expect(server.slice(0, AS_SERVER.length + 3)).toEqual([...AS_SERVER, "/bin/bash", "-l", "-c"]);
     const tunnel = g.find((a) => a.includes(CF))!;
@@ -136,7 +136,7 @@ describe("the service executor", () => {
     const child = (cmd: string) => r.mac.children.find((c) => c.o.argv.includes(cmd))!;
     expect(child(CF).o.stdin).toContain("tok-SECRET");
     expect(child("app.py").o.stdin).not.toContain("tok-SECRET");
-    expect(child("app.py").o.stdin).toContain("export TASKBOX_WORK='/home/taskbox-server/work'");
+    expect(child("app.py").o.stdin).toContain("export WORKSHOP_WORK='/home/workshop-server/work'");
     await r.work.handle({ do: "close-service", id: "named" });
   });
 
@@ -150,10 +150,10 @@ describe("the service executor", () => {
     r.orders.set("c", { image: "ghcr.io/cirruslabs/ubuntu:latest", source: { dir: "/Users/builder/.ssh" } } as never);
     r.services.set("e", service("e"));
     r.orders.set("e", { image: "ghcr.io/cirruslabs/ubuntu:latest", cmd: ["x"] } as never);
-    for (const id of ["a", "b", "c", "e"]) await r.work.handle({ do: "start-service", id, vm: `tb-${id}` });
+    for (const id of ["a", "b", "c", "e"]) await r.work.handle({ do: "start-service", id, vm: `wk-${id}` });
     expect(of(r, "service-start-failed").map((e) => [e.id, e.reason])).toEqual([
       ["a", "a tunnel token is a secret, and this Mac (or the service) takes none"],
-      ["b", "its tunnel token isn't on this Mac any more (taskbox restarted): serve it again"],
+      ["b", "its tunnel token isn't on this Mac any more (Workshop restarted): serve it again"],
       ["c", "a folder is served only by the Mac it's on, not from mac-b"],
       ["e", "the order has an unknown field, cmd"],
     ]);
@@ -166,18 +166,18 @@ describe("the service executor", () => {
     r.orders.set("s", { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["bun", "server.ts"] } as never);
     served(r);
     r.mac.commands.set("bun", (_a, c) => {
-      c.line("taskbox: bun: command not found");
+      c.line("workshop: bun: command not found");
       c.exit({ code: 127 });
     });
-    await r.work.handle({ do: "start-service", id: "s", vm: "tb-s" });
+    await r.work.handle({ do: "start-service", id: "s", vm: "wk-s" });
     await r.mac.advance(0);
-    expect(of(r, "service-start-failed")).toEqual([{ type: "service-start-failed", id: "s", reason: "the server didn't start (exit 127): taskbox: bun: command not found" }]);
+    expect(of(r, "service-start-failed")).toEqual([{ type: "service-start-failed", id: "s", reason: "the server didn't start (exit 127): workshop: bun: command not found" }]);
     await r.work.handle({ do: "close-service", id: "s" });
     expect(r.mac.vms.size).toBe(0);
     r.mac.pressure = "2";
     r.services.set("t", service("t"));
     r.orders.set("t", { image: "ghcr.io/cirruslabs/ubuntu:latest" } as never);
-    await r.work.handle({ do: "start-service", id: "t", vm: "tb-t" });
+    await r.work.handle({ do: "start-service", id: "t", vm: "wk-t" });
     expect(of(r, "service-start-failed").at(-1)!.reason).toMatch(/^no room on this Mac: the Mac is under memory pressure \(warning\)/);
   });
 
@@ -188,11 +188,11 @@ describe("the service executor", () => {
       r.orders.set(id, { image: "ghcr.io/cirruslabs/ubuntu:latest" } as never);
     }
     served(r);
-    await r.work.handle({ do: "start-service", id: "v", vm: "tb-v" });
-    await r.work.handle({ do: "start-service", id: "t", vm: "tb-t" });
+    await r.work.handle({ do: "start-service", id: "v", vm: "wk-v" });
+    await r.work.handle({ do: "start-service", id: "t", vm: "wk-t" });
     await r.mac.advance(2_000);
-    r.mac.vms.get("tb-v")!.child!.exit({ code: 1 });
-    r.mac.children.filter((c) => c.o.argv.includes(CF) && c.o.argv.includes("tb-t"))[0]!.exit({ code: 1 });
+    r.mac.vms.get("wk-v")!.child!.exit({ code: 1 });
+    r.mac.children.filter((c) => c.o.argv.includes(CF) && c.o.argv.includes("wk-t"))[0]!.exit({ code: 1 });
     await r.mac.advance(0);
     expect(of(r, "service-lost").map((e) => [e.id, e.reason])).toEqual([
       ["v", "vm"],

@@ -3,12 +3,12 @@
 // memory. After warm-up its footprint must stay flat: the heap's slope (after a full collection) at most
 // HEAP_SLOPE a turn, and resident memory's second half at most RSS_RISE above its first. A second run
 // leaks on purpose and must fail the same check. A job's start must also come in the turn it was submitted.
-// Without TASKBOX_SOAK=1 a short soak runs; CI's soak job runs it long (.github/workflows/ci.yml), with the
+// Without WORKSHOP_SOAK=1 a short soak runs; CI's soak job runs it long (.github/workflows/ci.yml), with the
 // start's time budget too. The app's side of the watch is test/feed-memory-swift.test.ts.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
-const LONG = process.env.TASKBOX_SOAK === "1";
+const LONG = process.env.WORKSHOP_SOAK === "1";
 // The heap grows for about the first 35 turns (warm-up), then holds: samples after WARM count.
 const TURNS = LONG ? 1000 : 60;
 const WARM = LONG ? 200 : 40;
@@ -22,7 +22,7 @@ const HEAP_SLOPE = LONG ? 2_000 : 50_000;
 const LEAK = LONG ? 3 : 100;
 const RSS_RISE = 10e6;
 // Today a job's start-item comes about 70 ms after its submit (median; 300-500 ms at most), in the same turn: most
-// of it the engine copying the 5,000-item model for each change and the save. Checked only with TASKBOX_SOAK=1.
+// of it the engine copying the 5,000-item model for each change and the save. Checked only with WORKSHOP_SOAK=1.
 const START_MS = 100;
 
 interface Sample {

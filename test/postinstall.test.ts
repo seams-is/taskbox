@@ -26,24 +26,24 @@ function put(path: string, text = "x", mode = 0o644): void {
 const chgrp = (p: string, g = OTHER) => spawnSync("/usr/bin/chgrp", ["-h", String(g), p]);
 const gid = (p: string) => lstatSync(p).gid;
 
-// The Mac as Installer leaves it: the app, Softnet in its folder, taskbox's folder, the CLI's link; dscl, sudo and
+// The Mac as Installer leaves it: the app, Softnet in its folder, Workshop's folder, the CLI's link; dscl, sudo and
 // the screen's owner as stand-ins. With home, dscl names the account's home folder, /Users/ME in the volume;
 // with standard, the account can't write /Applications (sudo's stand-in says so).
 function mac(o: { home?: boolean; standard?: boolean } = {}) {
   const v = tmp("post-vol-");
   const bin = tmp("post-bin-");
   chmodSync(v, 0o755);
-  const dir = join(v, "Library/Application Support/Taskbox");
-  const app = join(v, "Applications/Taskbox.app");
-  put(join(app, "Contents/MacOS/Taskbox"), "app", 0o755);
+  const dir = join(v, "Library/Application Support/Workshop");
+  const app = join(v, "Applications/Workshop.app");
+  put(join(app, "Contents/MacOS/Workshop"), "app", 0o755);
   put(join(app, "Contents/Info.plist"), "<plist/>");
-  for (const f of ["Contents/MacOS/Taskbox", "Contents/Info.plist", "Contents/MacOS", "Contents", ""]) chgrp(join(app, f));
+  for (const f of ["Contents/MacOS/Workshop", "Contents/Info.plist", "Contents/MacOS", "Contents", ""]) chgrp(join(app, f));
   put(join(dir, "network/softnet"), "softnet", 0o4755);
   put(join(dir, "network/LICENSE"), "FSL");
   chmodSync(join(dir, "network"), 0o700);
   chmodSync(dir, 0o755);
   mkdirSync(join(v, "usr/local/bin"), { recursive: true, mode: 0o755 });
-  symlinkSync("/Applications/Taskbox.app/Contents/Helpers/taskbox", join(v, "usr/local/bin/taskbox"));
+  symlinkSync("/Applications/Workshop.app/Contents/Helpers/workshop", join(v, "usr/local/bin/workshop"));
   mkdirSync(join(v, "Users", ME), { recursive: true, mode: 0o755 });
   writeFileSync(join(bin, "console"), "");
   if (o.standard) writeFileSync(join(bin, "standard"), "");
@@ -63,17 +63,17 @@ case "$*" in
 esac
 `);
   chmodSync(join(bin, "dscl"), 0o755);
-  return { v, bin, dir, app, homeApp: join(v, "Users", ME, "Applications/Taskbox.app"), link: join(v, "usr/local/bin/taskbox") };
+  return { v, bin, dir, app, homeApp: join(v, "Users", ME, "Applications/Workshop.app"), link: join(v, "usr/local/bin/workshop") };
 }
 // Installer placing the app again, as it does for each install.
 function placeApp(app: string): void {
-  put(join(app, "Contents/MacOS/Taskbox"), "app", 0o755);
+  put(join(app, "Contents/MacOS/Workshop"), "app", 0o755);
   put(join(app, "Contents/Info.plist"), "<plist/>");
 }
-const HOME_LINK = `/Users/${ME}/Applications/Taskbox.app/Contents/Helpers/taskbox`;
+const HOME_LINK = `/Users/${ME}/Applications/Workshop.app/Contents/Helpers/workshop`;
 
 function run(m: { v: string; bin: string }) {
-  const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", m.v], { env: { TASKBOX_POSTINSTALL_TEST: m.bin }, encoding: "utf8" });
+  const r = spawnSync("/bin/sh", [SCRIPT, "pkg", "/", m.v], { env: { WORKSHOP_POSTINSTALL_TEST: m.bin }, encoding: "utf8" });
   return { code: r.status, out: r.stdout + r.stderr };
 }
 const acl = (p: string) => spawnSync("/bin/ls", ["-led", p], { encoding: "utf8" }).stdout;
@@ -90,7 +90,7 @@ describe("the pkg's postinstall", () => {
     expect(statSync(b).mode & 0o777).toBe(0o644);
     expect(acl(join(m.dir, "network"))).toContain(`user:${ME} allow search`);
     expect(statSync(join(m.dir, "network")).mode & 0o777).toBe(0o700);
-    for (const f of ["", "Contents", "Contents/MacOS/Taskbox", "Contents/Info.plist"]) expect([f, gid(join(m.app, f))]).toEqual([f, STAFF]);
+    for (const f of ["", "Contents", "Contents/MacOS/Workshop", "Contents/Info.plist"]) expect([f, gid(join(m.app, f))]).toEqual([f, STAFF]);
     expect(existsSync(join(m.dir, "softnet"))).toBe(false);
     expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
     // Again: the same, and the ACL isn't doubled.
@@ -98,14 +98,14 @@ describe("the pkg's postinstall", () => {
     expect(acl(join(m.dir, "network")).match(/allow search/g)).toHaveLength(1);
   });
 
-  test("a standard account gets the app in its own ~/Applications, and the taskbox command links there; again, the copy there is replaced", () => {
+  test("a standard account gets the app in its own ~/Applications, and the workshop command links there; again, the copy there is replaced", () => {
     const m = mac({ standard: true });
     const x = run(m);
     expect(x.out).not.toContain("bug");
     expect(x.code).toBe(0);
-    expect(x.out).toContain(`gave Taskbox.app to ${ME}, in ${join(m.v, "Users", ME, "Applications")}, so it updates without an admin`);
+    expect(x.out).toContain(`gave Workshop.app to ${ME}, in ${join(m.v, "Users", ME, "Applications")}, so it updates without an admin`);
     expect(existsSync(m.app)).toBe(false);
-    for (const f of ["", "Contents", "Contents/MacOS/Taskbox", "Contents/Info.plist"]) expect([f, gid(join(m.homeApp, f))]).toEqual([f, STAFF]);
+    for (const f of ["", "Contents", "Contents/MacOS/Workshop", "Contents/Info.plist"]) expect([f, gid(join(m.homeApp, f))]).toEqual([f, STAFF]);
     expect(readlinkSync(m.link)).toBe(HOME_LINK);
     expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
 
@@ -114,23 +114,23 @@ describe("the pkg's postinstall", () => {
     expect(run(m).code).toBe(0);
     expect(existsSync(m.app)).toBe(false);
     expect(existsSync(join(m.homeApp, "Contents/old"))).toBe(false);
-    expect(existsSync(join(m.homeApp, "Contents/MacOS/Taskbox"))).toBe(true);
+    expect(existsSync(join(m.homeApp, "Contents/MacOS/Workshop"))).toBe(true);
     expect(readlinkSync(m.link)).toBe(HOME_LINK);
     expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
   });
 
-  test("an admin keeps the app in /Applications, unless it keeps Taskbox in ~/Applications already", () => {
+  test("an admin keeps the app in /Applications, unless it keeps Workshop in ~/Applications already", () => {
     const m = mac({ home: true });
     expect(run(m).code).toBe(0);
-    expect(gid(join(m.app, "Contents/MacOS/Taskbox"))).toBe(STAFF);
+    expect(gid(join(m.app, "Contents/MacOS/Workshop"))).toBe(STAFF);
     expect(existsSync(m.homeApp)).toBe(false);
-    expect(readlinkSync(m.link)).toBe("/Applications/Taskbox.app/Contents/Helpers/taskbox");
+    expect(readlinkSync(m.link)).toBe("/Applications/Workshop.app/Contents/Helpers/workshop");
 
     const n = mac({ home: true });
     placeApp(n.homeApp);
     expect(run(n).code).toBe(0);
     expect(existsSync(n.app)).toBe(false);
-    expect(gid(join(n.homeApp, "Contents/MacOS/Taskbox"))).toBe(STAFF);
+    expect(gid(join(n.homeApp, "Contents/MacOS/Workshop"))).toBe(STAFF);
     expect(readlinkSync(n.link)).toBe(HOME_LINK);
   });
 
@@ -139,9 +139,9 @@ describe("the pkg's postinstall", () => {
     writeFileSync(join(m.v, "Users", ME, "Applications"), "a file");
     const x = run(m);
     expect(x.code).toBe(1);
-    expect(x.out).toContain(`can't put Taskbox.app in ${join(m.v, "Users", ME, "Applications")}, so it stays in ${join(m.v, "Applications")}, where each update asks for an admin`);
-    expect(gid(join(m.app, "Contents/MacOS/Taskbox"))).toBe(STAFF);
-    expect(readlinkSync(m.link)).toBe("/Applications/Taskbox.app/Contents/Helpers/taskbox");
+    expect(x.out).toContain(`can't put Workshop.app in ${join(m.v, "Users", ME, "Applications")}, so it stays in ${join(m.v, "Applications")}, where each update asks for an admin`);
+    expect(gid(join(m.app, "Contents/MacOS/Workshop"))).toBe(STAFF);
+    expect(readlinkSync(m.link)).toBe("/Applications/Workshop.app/Contents/Helpers/workshop");
     expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
   });
 
@@ -150,9 +150,9 @@ describe("the pkg's postinstall", () => {
     chmodSync(join(m.v, "usr/local/bin"), 0o777);
     const x = run(m);
     expect(x.code).toBe(1);
-    expect(x.out).toContain(`link it yourself with ln -sfh '${HOME_LINK}' /usr/local/bin/taskbox`);
-    expect(readlinkSync(m.link)).toBe("/Applications/Taskbox.app/Contents/Helpers/taskbox");
-    expect(existsSync(join(m.homeApp, "Contents/MacOS/Taskbox"))).toBe(true);
+    expect(x.out).toContain(`link it yourself with ln -sfh '${HOME_LINK}' /usr/local/bin/workshop`);
+    expect(readlinkSync(m.link)).toBe("/Applications/Workshop.app/Contents/Helpers/workshop");
+    expect(existsSync(join(m.homeApp, "Contents/MacOS/Workshop"))).toBe(true);
     expect(readdirSync(m.dir).sort()).toEqual(["binding.json", "network"]);
   });
 
@@ -163,7 +163,7 @@ describe("the pkg's postinstall", () => {
     expect(r.stdout).toContain("only Installer runs this");
   });
 
-  test("taskbox's folder a symlink, or a folder others may write: nothing is written, and it says what to do", () => {
+  test("Workshop's folder a symlink, or a folder others may write: nothing is written, and it says what to do", () => {
     const m = mac();
     const elsewhere = join(m.v, "elsewhere");
     mkdirSync(elsewhere, { mode: 0o755 });
@@ -174,7 +174,7 @@ describe("the pkg's postinstall", () => {
     expect(x.out).toContain("isn't a folder of root's that only root can change");
     expect(x.out).toContain("Delete it, then open the installer again");
     expect(readdirSync(elsewhere)).toEqual([]);
-    expect(gid(join(m.app, "Contents/MacOS/Taskbox"))).toBe(OTHER);
+    expect(gid(join(m.app, "Contents/MacOS/Workshop"))).toBe(OTHER);
 
     const n = mac();
     chmodSync(n.dir, 0o777);
@@ -195,7 +195,7 @@ describe("the pkg's postinstall", () => {
     expect(x.out).toContain("Contents/Resources-sudoers");
     expect(x.out).toContain(`delete ${m.app}, then open the installer again`);
     expect(gid(precious)).toBe(OTHER);
-    expect(gid(join(m.app, "Contents/MacOS/Taskbox"))).toBe(OTHER);
+    expect(gid(join(m.app, "Contents/MacOS/Workshop"))).toBe(OTHER);
     expect(existsSync(join(m.app, "Contents/Info.plist"))).toBe(true);
     expect(readdirSync(m.dir).filter((f) => f.startsWith("held-app."))).toEqual([]);
     // The rest still happened: the record and Softnet.
@@ -220,19 +220,19 @@ describe("the pkg's postinstall", () => {
     const x = run(m);
     expect(x.code).toBe(1);
     expect(x.out).toContain("isn't a plain file");
-    expect(gid(join(m.app, "Contents/MacOS/Taskbox"))).toBe(OTHER);
+    expect(gid(join(m.app, "Contents/MacOS/Workshop"))).toBe(OTHER);
   });
 
   test("the app a symlink: refused, and what it points at stays as it was", () => {
     const m = mac();
-    const real = join(m.v, "Users/mallory/Taskbox.app");
+    const real = join(m.v, "Users/mallory/Workshop.app");
     mkdirSync(dirname(real), { recursive: true });
     spawnSync("/bin/mv", [m.app, real]);
     symlinkSync(real, m.app);
     const x = run(m);
     expect(x.code).toBe(1);
     expect(x.out).toContain(`${m.app} isn't a folder, so it wasn't given to ${ME}: delete it, then open the installer again`);
-    expect(gid(join(real, "Contents/MacOS/Taskbox"))).toBe(OTHER);
+    expect(gid(join(real, "Contents/MacOS/Workshop"))).toBe(OTHER);
     expect(lstatSync(m.app).isSymbolicLink()).toBe(true);
   });
 
@@ -267,7 +267,7 @@ describe("the pkg's postinstall", () => {
       expect([what, /Softnet|softnet/.test(x.out) && x.out.includes("Delete") && x.out.includes("then open the installer again")]).toEqual([what, true]);
       expect([what, acl(folder).includes("allow search")]).toEqual([what, false]);
       // The app and the record don't depend on Softnet.
-      expect([what, gid(join(m.app, "Contents/MacOS/Taskbox"))]).toEqual([what, STAFF]);
+      expect([what, gid(join(m.app, "Contents/MacOS/Workshop"))]).toEqual([what, STAFF]);
     }
   });
 
@@ -275,7 +275,7 @@ describe("the pkg's postinstall", () => {
     const m = mac();
     put(join(m.dir, "binding.json"), JSON.stringify({ uid: 1, guid: GUID, name: "old-name" }));
     const x = run(m);
-    expect(x.out).toContain(`this Mac's taskbox account is ${ME}, recorded before; it is kept`);
+    expect(x.out).toContain(`this Mac's Workshop account is ${ME}, recorded before; it is kept`);
     expect(JSON.parse(readFileSync(join(m.dir, "binding.json"), "utf8")).name).toBe(ME);
 
     const n = mac();
@@ -290,9 +290,9 @@ describe("the pkg's postinstall", () => {
     const s = readFileSync(SCRIPT, "utf8");
     const code = s.split("\n").filter((l) => !/^\s*#/.test(l));
     for (const l of code) expect([l, /(^|[\s;&|(!])(chown|chmod|rm|mv|stat|mktemp|find|plutil|dscl|id|pkill|pgrep|launchctl|sudo|open|awk|grep|tr|sed|head|rmdir)\s/.test(l.replace(/"[^"]*"/g, '""'))]).toEqual([l, false]);
-    expect(s.indexOf("TASKBOX_POSTINSTALL_TEST:-")).toBeGreaterThan(s.indexOf('if [ "$(/usr/bin/id -u)" = 0 ]'));
+    expect(s.indexOf("WORKSHOP_POSTINSTALL_TEST:-")).toBeGreaterThan(s.indexOf('if [ "$(/usr/bin/id -u)" = 0 ]'));
     expect(code.filter((l) => l.includes("chown"))).toEqual([
-      expect.stringContaining('/usr/sbin/chown -R -P "$uid:staff" "$hold/Taskbox.app"'),
+      expect.stringContaining('/usr/sbin/chown -R -P "$uid:staff" "$hold/Workshop.app"'),
       expect.stringContaining('/usr/sbin/chown "$uid" "$hold" && as_user'),
     ]);
   });

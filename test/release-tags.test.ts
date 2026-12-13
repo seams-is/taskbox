@@ -7,7 +7,7 @@ import { goodSignature, NAMESPACE, parseStatement, PRINCIPAL, RELEASE_TAG, type 
 import { skFlags } from "../src/shell/sshsig.ts";
 
 // A security key's SSHSIG, as ssh-keygen -Y sign armours it, with these flags. Its signature bytes
-// are zeros: ssh-keygen is faked, and taskbox reads only the flags itself.
+// are zeros: ssh-keygen is faked, and Workshop reads only the flags itself.
 function sshsig(flags: number): Uint8Array {
   const s = (b: Buffer | string) => {
     const x = Buffer.from(b);
@@ -27,11 +27,11 @@ const TAG = "v3.0.0-rc.1";
 function statementFor(tree: string, over: Partial<Statement> = {}): Statement {
   return {
     v: 1,
-    name: "taskbox",
+    name: "workshop",
     version: "3.0.0-rc.1",
     channel: "beta",
     tag: TAG,
-    tarball: `taskbox-${TAG}.tar.gz`,
+    tarball: `workshop-${TAG}.tar.gz`,
     sha256: "f".repeat(64),
     tree,
     assets: { "tailscale-1.104.5.tar.gz": "a".repeat(64) },
@@ -52,7 +52,7 @@ describe("trial tags", () => {
     for (const t of ["v3.0.0-rc", "v3.0.0-beta.1", "v3.0.0-rc.1.2", "3.0.0", "v3.0"]) expect(RELEASE_TAG.test(t)).toBe(false);
     // Leading zeros aren't release tags, so two tags never name one version.
     for (const t of ["v03.0.0", "v3.00.0", "v3.0.0-rc.01", "v3.0.0-rc.0"]) expect(RELEASE_TAG.test(t)).toBe(false);
-    expect(parseStatement(`${JSON.stringify({ ...statementFor("e".repeat(40)), version: "3.0.0-rc.01", tag: "v3.0.0-rc.01", tarball: "taskbox-v3.0.0-rc.01.tar.gz" })}\n`)).toBeUndefined();
+    expect(parseStatement(`${JSON.stringify({ ...statementFor("e".repeat(40)), version: "3.0.0-rc.01", tag: "v3.0.0-rc.01", tarball: "workshop-v3.0.0-rc.01.tar.gz" })}\n`)).toBeUndefined();
     expect(parseStatement(`${JSON.stringify(statementFor("e".repeat(40)))}\n`)).toBeDefined();
     expect(parseStatement(`${JSON.stringify({ ...statementFor("e".repeat(40)), channel: "stable" })}\n`)).toBeUndefined(); // a trial is beta
   });
@@ -74,7 +74,7 @@ describe("signatures", () => {
   });
 
   test.serial("ssh-keygen's line for a good signature gives the key's type and fingerprint, from the real ssh-keygen", () => {
-    const dir = mkdtempSync(join(process.env.TMPDIR!, "taskbox-sig-"));
+    const dir = mkdtempSync(join(process.env.TMPDIR!, "workshop-sig-"));
     const run = (args: string[], stdin?: string) => Bun.spawnSync(["/usr/bin/ssh-keygen", ...args], { stdin: stdin === undefined ? "ignore" : new Blob([stdin]), env: { PATH: "/usr/bin:/bin" } });
     run(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", join(dir, "k")]);
     writeFileSync(join(dir, "msg"), "statement\n");

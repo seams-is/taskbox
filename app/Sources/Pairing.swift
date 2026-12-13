@@ -1,4 +1,4 @@
-// Pairing by pop-up: whichever Mac starts it (Add a Mac…, or taskbox pair), Taskbox pops up on both with the
+// Pairing by pop-up: whichever Mac starts it (Add a Mac…, or workshop pair), Workshop pops up on both with the
 // same six digits. The person compares them and approves on each Mac with Touch ID or the password, or denies.
 // The code is over both Macs' keys and nonces (src/shell/wire.ts), so a Mac in the middle shows each a different one.
 import AppKit

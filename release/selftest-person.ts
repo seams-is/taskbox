@@ -1,4 +1,4 @@
-// The agent's half of selftest-person.sh. text AT: the proof text a person at "vm" signs to remove taskbox there
+// The agent's half of selftest-person.sh. text AT: the proof text a person at "vm" signs to remove Workshop there
 // at AT. check AT PUB SIG: an agent whose approval key is PUB (as the app wrote it) takes that signature as the
 // person's yes, and takes nothing without it. Exit 0 when it does.
 import { readFileSync } from "node:fs";
@@ -24,7 +24,7 @@ await m.agent.start({ loop: false });
 installed(m.agent, { vm: false, host: false, github: false, noSecrets: false, ask: false });
 const fail = (why: string) => (console.log(`failed: ${why}`), process.exit(1));
 const bare = m.agent.local({ type: "remove" });
-if (bare.ok) fail("the Mac's own socket removed taskbox with no proof");
+if (bare.ok) fail("the Mac's own socket removed Workshop with no proof");
 const yes = m.agent.local({ type: "remove" }, { ...p, sig: readFileSync(sigFile, "utf8") });
 if (!yes.ok) fail(`the agent refused the signature: ${yes.why}`);
-console.log(`the agent pinned ${pub.slice(0, 60)}..., refused the bare socket ("${bare.ok ? "" : bare.why}"), and took the signed yes: taskbox is ${m.agent.model.install.state}`);
+console.log(`the agent pinned ${pub.slice(0, 60)}..., refused the bare socket ("${bare.ok ? "" : bare.why}"), and took the signed yes: Workshop is ${m.agent.model.install.state}`);

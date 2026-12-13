@@ -22,7 +22,7 @@ test("pair, read and pause over HTTP, every body signed", async () => {
   const sb = serve(b.agent, { port: 0, hostname: "127.0.0.1", allow: loopback });
   try {
     const at = `127.0.0.1:${sb.port}`;
-    expect(await httpTransport(realClock, loopback).hello(at, 5_000)).toMatchObject({ taskbox: 1, name: "mac-b", install: "installed" });
+    expect(await httpTransport(realClock, loopback).hello(at, 5_000)).toMatchObject({ workshop: 1, name: "mac-b", install: "installed" });
     const r = await a.agent.pair(at);
     if (!r.ok) throw new Error(r.why);
     expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
@@ -115,7 +115,7 @@ test("the CLI over the real local socket: setup, status and a job", async () => 
     };
     const path = join(dir, "agent.sock");
     const srv = listen(path, process.getuid!(), localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0"), () => {});
-    // Taskbox.app here answers the setup's ask with the person's yes.
+    // Workshop.app here answers the setup's ask with the person's yes.
     const app = fakeApp(path, a.person!, "box", () => clock.now());
     const out: string[] = [];
     const io = { call: (r: Record<string, unknown>) => ask(path, r), stream: (r: Record<string, unknown>, f: (v: Record<string, unknown>) => boolean | void) => request(path, r, f), out: (l: string) => void out.push(l), tty: false, prompt: async () => "", sleep: async () => {} };

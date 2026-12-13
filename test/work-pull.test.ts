@@ -33,7 +33,7 @@ const finish = (r: Rig, c: FakeChild) => (r.mac.images.add(UBUNTU), c.exit({ cod
 function job(r: Rig, id: string) {
   r.items.set(id, item(id, { kind: "linux", memoryGB: 2 }));
   r.orders.set(id, { image: UBUNTU, command: ["make"] });
-  return r.work.handle({ do: "start-item", id, vm: `tb-${id}` });
+  return r.work.handle({ do: "start-item", id, vm: `wk-${id}` });
 }
 const beats = (r: Rig, id: string) => of(r, "item-beat").filter((b) => b.id === id && b.doing);
 
@@ -54,14 +54,14 @@ describe("downloading an image", () => {
     expect(beats(r, "j1").at(-1)!.until).toBeGreaterThan(r.mac.now() + 30 * M);
     // The person following the job sees each percent as it comes, since each took more than 30 s.
     const log = readFileSync(r.work.logOf("j1"), "utf8");
-    expect(log).toContain("taskbox: Downloading the Linux image: 1% of 3.1 GB\n");
-    expect(log).toContain("taskbox: Downloading the Linux image: 94% of 3.1 GB\n");
+    expect(log).toContain("workshop: Downloading the Linux image: 1% of 3.1 GB\n");
+    expect(log).toContain("workshop: Downloading the Linux image: 94% of 3.1 GB\n");
     finish(r, pulls[0]!);
     await r.mac.advance(10_000);
     await started;
     expect(beats(r, "j1").at(-1)!.doing).toBe("starting its VM");
     expect(r.mac.tartArgvs("pull")).toEqual([[TART, "pull", UBUNTU]]);
-    expect(r.mac.tartArgvs("clone")).toEqual([[TART, "clone", UBUNTU, "tb-j1"]]);
+    expect(r.mac.tartArgvs("clone")).toEqual([[TART, "clone", UBUNTU, "wk-j1"]]);
     expect(of(r, "item-up").map((e) => e.id)).toEqual(["j1"]);
   });
 
@@ -76,7 +76,7 @@ describe("downloading an image", () => {
     }
     const told = readFileSync(r.work.logOf("j1"), "utf8")
       .split("\n")
-      .filter((l) => l.startsWith("taskbox: Downloading"))
+      .filter((l) => l.startsWith("workshop: Downloading"))
       .map((l) => /(\d+)% of/.exec(l)![1]);
     expect(told).toEqual(["0", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95", "100"]);
     expect(beats(r, "j1").length).toBeLessThanOrEqual(200_000 / PROGRESS_MS + 2);
@@ -97,8 +97,8 @@ describe("downloading an image", () => {
     await r.mac.advance(25_000);
     says(pulls[0]!, 4); // 30 s and more since 0% was told
     await r.mac.advance(5 * M); // nothing moves: nothing said
-    const told = readFileSync(r.work.logOf("j1"), "utf8").split("\n").filter((l) => l.startsWith("taskbox: Downloading"));
-    expect(told).toEqual(["taskbox: Downloading the Linux image: 0% of 3.1 GB", "taskbox: Downloading the Linux image: 4% of 3.1 GB"]);
+    const told = readFileSync(r.work.logOf("j1"), "utf8").split("\n").filter((l) => l.startsWith("workshop: Downloading"));
+    expect(told).toEqual(["workshop: Downloading the Linux image: 0% of 3.1 GB", "workshop: Downloading the Linux image: 4% of 3.1 GB"]);
     await r.work.vm.halt();
   });
 
@@ -157,7 +157,7 @@ describe("downloading an image", () => {
     await r.mac.advance(0);
     says(pulls[0]!, 40);
     const b = job(r, "b");
-    const warm = r.work.handle({ do: "start-warm", vm: "tb-warm-1", kind: "linux" });
+    const warm = r.work.handle({ do: "start-warm", vm: "wk-warm-1", kind: "linux" });
     await r.mac.advance(0);
     expect(r.mac.tartArgvs("pull").length).toBe(1);
     // b joined late and still hears where the download is.
@@ -172,9 +172,9 @@ describe("downloading an image", () => {
     await r.mac.advance(10_000);
     await Promise.all([b, warm]);
     expect(r.mac.tartArgvs("pull").length).toBe(1);
-    expect(r.mac.tartArgvs("clone").map((x) => x[3])).toEqual(["tb-b", "tb-warm-1"]);
+    expect(r.mac.tartArgvs("clone").map((x) => x[3])).toEqual(["wk-b", "wk-warm-1"]);
     expect(of(r, "item-up").map((e) => e.id)).toEqual(["b"]);
-    expect(r.mac.vms.has("tb-a")).toBe(false);
+    expect(r.mac.vms.has("wk-a")).toBe(false);
   });
 
   test("a job waiting on a download lists its VM as downloading, how far, and stopping it ends the wait, not the download", async () => {
@@ -182,19 +182,19 @@ describe("downloading an image", () => {
     const pulls = slowPulls(r);
     const s = job(r, "j1");
     await r.mac.advance(0);
-    expect(await r.work.vm.vms()).toEqual([{ name: "tb-j1", state: "downloading", progress: "0% of 3.1 GB" }]);
+    expect(await r.work.vm.vms()).toEqual([{ name: "wk-j1", state: "downloading", progress: "0% of 3.1 GB" }]);
     says(pulls[0]!, 42);
-    expect(await r.work.vm.vms()).toEqual([{ name: "tb-j1", state: "downloading", progress: "42% of 3.1 GB" }]);
-    expect(vmLines("box", [{ name: "tb-j1", state: "downloading", progress: "42% of 3.1 GB", for: "job j1 (linux, from mac-a, starting)" }])).toEqual([
-      "tb-j1   downloading its image, 42% of 3.1 GB job j1 (linux, from mac-a, starting)",
+    expect(await r.work.vm.vms()).toEqual([{ name: "wk-j1", state: "downloading", progress: "42% of 3.1 GB" }]);
+    expect(vmLines("box", [{ name: "wk-j1", state: "downloading", progress: "42% of 3.1 GB", for: "job j1 (linux, from mac-a, starting)" }])).toEqual([
+      "wk-j1   downloading its image, 42% of 3.1 GB job j1 (linux, from mac-a, starting)",
     ]);
-    await r.work.handle({ do: "force-stop", vm: "tb-j1" });
+    await r.work.handle({ do: "force-stop", vm: "wk-j1" });
     await s;
     expect(pulls[0]!.killed).toEqual([]);
     expect(await r.work.vm.vms()).toEqual([]);
   });
 
-  test("taskbox ending ends its downloads too", async () => {
+  test("Workshop ending ends its downloads too", async () => {
     const r = rig();
     const pulls = slowPulls(r);
     void job(r, "j1");
@@ -225,7 +225,7 @@ describe("what the engine keeps of it", () => {
   });
 });
 
-test("taskbox status's headline says a starting job's download, beside the count", () => {
+test("workshop status's headline says a starting job's download, beside the count", () => {
   const b = installed();
   b.submit({ id: "j1" });
   b.ok({ type: "item-beat", id: "j1", until: b.now + H, doing: "Downloading the Linux image: 94% of 3.1 GB" });
@@ -236,10 +236,10 @@ describe("a service whose image needs downloading", () => {
   test("shares the download, says how far it is, and its 5 minutes to go live start only when its VM does", async () => {
     const r = rig();
     const pulls = slowPulls(r);
-    r.services.set("web", { id: "web", port: 8000, memoryGB: 2, forMs: 3 * H, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3 * H, vm: "tb-web" });
+    r.services.set("web", { id: "web", port: 8000, memoryGB: 2, forMs: 3 * H, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3 * H, vm: "wk-web" });
     r.orders.set("web", { image: UBUNTU, command: ["python3"] } as never);
     const j = job(r, "j1");
-    const sv = r.work.handle({ do: "start-service", id: "web", vm: "tb-web" });
+    const sv = r.work.handle({ do: "start-service", id: "web", vm: "wk-web" });
     await r.mac.advance(0);
     for (let pc = 1; pc <= 30; pc++) {
       await r.mac.advance(PROGRESS_MS);

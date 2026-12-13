@@ -1,10 +1,10 @@
-// A job's checklist, from its own output: taskbox's setup steps first (its image's download, its VM, its code),
+// A job's checklist, from its own output: Workshop's setup steps first (its image's download, its VM, its code),
 // then the steps the job reports in lines of GitHub's workflow-command shape. Both executors pass every line
-// here; a marker line is taken out of the output and written to the log as taskbox's own note.
+// here; a marker line is taken out of the output and written to the log as Workshop's own note.
 //
-//   ::taskbox-step::Build the app        a step starts; the one before it is done
-//   ::taskbox-step-end::failed           the current step ends: done (the default), failed or skipped
-//   ::taskbox-progress::40 Frame 160 of 400   the job's percentage, 0 to 100, with optional text
+//   ::workshop-step::Build the app        a step starts; the one before it is done
+//   ::workshop-step-end::failed           the current step ends: done (the default), failed or skipped
+//   ::workshop-progress::40 Frame 160 of 400   the job's percentage, 0 to 100, with optional text
 //   ::group::NAME / ::endgroup::         GitHub's own groups count as steps too
 //
 // The result always comes from the exit code, never from the steps. Limits: names cut to 80 characters and
@@ -14,9 +14,11 @@ import type { ExecutorCtx } from "../effects.ts";
 import type { Clock } from "../clock.ts";
 import { plain } from "../plain.ts";
 import { say } from "../../copy/copy.ts";
+import { fromOldMark } from "../old-name.ts";
 
 export const PROGRESS_EVERY_MS = 2_000;
-const MARK = /^::(taskbox-step|taskbox-step-end|taskbox-progress|group|endgroup)::(.*)$/;
+// taskbox-…: the markers under the old name, for the rename release only (old-name.ts).
+const MARK = /^::(workshop-step|workshop-step-end|workshop-progress|taskbox-step|taskbox-step-end|taskbox-progress|group|endgroup)::(.*)$/;
 const ENDS = ["done", "failed", "skipped"] as const;
 export type StepEnd = Exclude<JobStepState, "doing">;
 
@@ -34,15 +36,15 @@ export class Steps {
     private id: string,
     private ctx: ExecutorCtx,
     private clock: Pick<Clock, "now" | "after">,
-    private note: (line: string) => void, // to the job's own log, as taskbox's words
+    private note: (line: string) => void, // to the job's own log, as Workshop's words
   ) {}
 
-  // A step starts, one of taskbox's own or a GitHub job's (worker-log.ts): the one before it is done.
+  // A step starts, one of Workshop's own or a GitHub job's (worker-log.ts): the one before it is done.
   setup(name: string): void {
     this.start(name);
   }
 
-  // taskbox's setup is over and the job's command runs: the open setup step is done.
+  // Workshop's setup is over and the job's command runs: the open setup step is done.
   ready(): void {
     this.end("done");
   }
@@ -51,12 +53,13 @@ export class Steps {
   line(l: string): boolean {
     const m = MARK.exec(l.replace(/\r$/, ""));
     if (!m) return false;
-    const [, cmd, arg = ""] = m;
-    if (cmd === "taskbox-step" || cmd === "group") {
+    const [, mark, arg = ""] = m;
+    const cmd = fromOldMark(mark!);
+    if (cmd === "workshop-step" || cmd === "group") {
       const name = clean(arg);
       if (name) this.start(name);
       else return false;
-    } else if (cmd === "taskbox-step-end" || cmd === "endgroup") {
+    } else if (cmd === "workshop-step-end" || cmd === "endgroup") {
       const word = arg.trim().toLowerCase() || "done";
       this.end((ENDS as readonly string[]).includes(word) ? (word as (typeof ENDS)[number]) : "done");
     } else {
@@ -67,7 +70,7 @@ export class Steps {
       this.p.percent = n;
       if (text) this.p.text = text;
       else delete this.p.text;
-      this.note(`taskbox: ${n}%${text ? `, ${text}` : ""}`);
+      this.note(`workshop: ${n}%${text ? `, ${text}` : ""}`);
       this.send();
     }
     return true;

@@ -1,4 +1,4 @@
-// Add a Mac's list: the tailnet's Macs from Tailscale's own status, and taskbox pair picking from it.
+// Add a Mac's list: the tailnet's Macs from Tailscale's own status, and workshop pair picking from it.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { listMacs, macsOf, pick } from "../src/shell/macs.ts";
@@ -59,18 +59,18 @@ describe("the tailnet's Macs", () => {
     expect(odd.ok === false && odd.why).toContain("type the other Mac's tailnet name");
   });
 
-  test("each online Mac that could be picked is asked hello; what taskbox says there shows, and silence is no answer", async () => {
+  test("each online Mac that could be picked is asked hello; what Workshop says there shows, and silence is no answer", async () => {
     const asked: string[] = [];
     const t = up([peer("mac-b", { address: "100.64.0.2" }), peer("mac-c", { address: "100.64.0.3" }), peer("mac-d", { address: "100.64.0.4" }), peer("off", { online: false, address: "100.64.0.5" }), peer("paired", { address: "100.64.0.6" })]);
     const r = await listMacs(async () => t, async (a) => {
       asked.push(a);
-      if (a === "100.64.0.2") return { taskbox: 1, name: "mac-b", install: "installed" };
-      if (a === "100.64.0.3") return { taskbox: 1, name: "mac-c", install: "setting-up" };
+      if (a === "100.64.0.2") return { workshop: 1, name: "mac-b", install: "installed" };
+      if (a === "100.64.0.3") return { workshop: 1, name: "mac-c", install: "setting-up" };
       throw new Error("connection refused");
     }, { names: [], addresses: ["100.64.0.6"] });
     expect(asked.sort()).toEqual(["100.64.0.2", "100.64.0.3", "100.64.0.4"]);
     if (!r.ok) throw new Error(r.why);
-    expect(Object.fromEntries(r.macs.map((m) => [m.name, m.taskbox ?? null]))).toEqual({ "mac-b": "installed", "mac-c": "setting-up", "mac-d": null, off: null, paired: null });
+    expect(Object.fromEntries(r.macs.map((m) => [m.name, m.workshop ?? null]))).toEqual({ "mac-b": "installed", "mac-c": "setting-up", "mac-d": null, off: null, paired: null });
   });
 });
 
@@ -104,15 +104,15 @@ function cliOn(m: Mac, read: () => StatusRead, o: { tty?: boolean; answers?: str
 
 const tailnet = () => up([peer("mac-b", { address: "100.64.0.2" }), peer("mac-a", { address: "100.64.0.1", node: "nself" }), peer("old-mac", { address: "100.64.0.3", online: false, lastSeen: NOW - 2 * 24 * HOUR })]);
 
-describe("taskbox pair", () => {
+describe("workshop pair", () => {
   test("with no Mac and no terminal: the list, and an error naming what to type", async () => {
     const { a } = await pairable(tailnet);
     const c = cliOn(a, tailnet, { tty: false });
     expect(await c.go("pair")).toBe(1);
     expect(c.out[0]).toBe("Macs on this tailnet:");
-    expect(c.out[1]).toMatch(/^ {3}1 {2}mac-b +online, taskbox set up$/);
+    expect(c.out[1]).toMatch(/^ {3}1 {2}mac-b +online, Workshop set up$/);
     expect(c.out[2]).toMatch(/^ {3}2 {2}old-mac +offline, last seen 2 d ago {2}\(offline: wake it, or open Tailscale on it\)$/);
-    expect(c.out.at(-1)).toBe("taskbox pair MAC: name one of the Macs above.");
+    expect(c.out.at(-1)).toBe("workshop pair MAC: name one of the Macs above.");
     expect(c.out.join("\n")).not.toContain("mac-a");
   });
 
@@ -120,7 +120,7 @@ describe("taskbox pair", () => {
     const { a, b } = await pairable(tailnet);
     const c = cliOn(a, tailnet, { answers: ["1"] });
     expect(await c.go("pair")).toBe(0);
-    expect(c.out.join("\n")).toMatch(/Pairing with mac-b · Code \d{3} \d{3} · Taskbox shows this code on both Macs\. If they match, approve/);
+    expect(c.out.join("\n")).toMatch(/Pairing with mac-b · Code \d{3} \d{3} · Workshop shows this code on both Macs\. If they match, approve/);
     expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
   });
 
@@ -138,7 +138,7 @@ describe("taskbox pair", () => {
     const { a } = await pairable(empty);
     const c = cliOn(a, empty);
     expect(await c.go("pair")).toBe(1);
-    expect(c.out.join("\n")).toContain("install Tailscale and sign in to the same tailnet as this Mac, then install taskbox and open it");
+    expect(c.out.join("\n")).toContain("install Tailscale and sign in to the same tailnet as this Mac, then install Workshop and open it");
     expect(await c.go("pair", "mac-b")).toBe(1);
     expect(c.out.at(-1)).toContain("No Mac called mac-b on this tailnet. No other Macs on this tailnet yet.");
   });

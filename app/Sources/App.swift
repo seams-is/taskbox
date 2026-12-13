@@ -1,10 +1,10 @@
-// Taskbox.app: a menu-bar app over the background process. It draws what the engine shows and sends the
-// events a person makes; the engine (Contents/Helpers/taskbox, also the CLI) owns every state.
+// Workshop.app: a menu-bar app over the background process. It draws what the engine shows and sends the
+// events a person makes; the engine (Contents/Helpers/workshop, also the CLI) owns every state.
 import AppKit
 import SwiftUI
 
 @main
-struct TaskboxApp: App {
+struct WorkshopApp: App {
   @State private var feed = Feed.shared
 
   init() {
@@ -24,6 +24,7 @@ struct TaskboxApp: App {
     }
     // In the Dock and ⌘-Tab while one of its windows is open (DockIcon.swift).
     DockIcon.start()
+    OldName.carry() // TEMPORARY, the rename release only (OldName.swift)
     Feed.shared.start()
     Updates.shared.start()
     DispatchQueue.main.async { MovedNote.showOnce() }
@@ -47,7 +48,7 @@ struct MenuIcon: View {
   let feed: Feed
   @Environment(\.openWindow) private var openWindow
 
-  // What needs a person: each "Needs you" row and alarm, or 1 when taskbox isn't answering.
+  // What needs a person: each "Needs you" row and alarm, or 1 when Workshop isn't answering.
   private var count: Int {
     guard let s = feed.snapshot else { return feed.problem != nil ? 1 : 0 }
     return s.view.needsYou.count + s.view.alarms.count
@@ -66,12 +67,12 @@ struct MenuIcon: View {
   }
 }
 
-// TASKBOX_SNAPSHOT=PATH writes the menu, as it shows now, to a PNG: a picture of the app with no Screen
+// WORKSHOP_SNAPSHOT=PATH writes the menu, as it shows now, to a PNG: a picture of the app with no Screen
 // Recording permission. For development only.
 @MainActor
 enum Snapshotter {
   static func runIfAsked(_ feed: Feed) async {
-    guard let path = ProcessInfo.processInfo.environment["TASKBOX_SNAPSHOT"] else { return }
+    guard let path = ProcessInfo.processInfo.environment["WORKSHOP_SNAPSHOT"] else { return }
     for _ in 0..<100 where feed.snapshot == nil { try? await Task.sleep(for: .milliseconds(200)) }
     try? await Task.sleep(for: .seconds(1))
     let view = NSHostingView(rootView: MenuContent(feed: feed).background(Color(nsColor: .windowBackgroundColor)))
@@ -86,7 +87,7 @@ enum Snapshotter {
 }
 
 // The one window a release outside both Applications folders shows (Placement.swift): move it there, or open the copy
-// that is there, or quit. Nothing else of taskbox runs in this instance.
+// that is there, or quit. Nothing else of Workshop runs in this instance.
 @MainActor
 enum Misplaced {
   static func run() -> Int32 {
@@ -144,7 +145,7 @@ enum Misplaced {
 
   // The installed copy quits before it is replaced, so nothing runs from the Trash.
   private static func quitInstalled(_ dest: URL) {
-    let running = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "is.seams.taskbox")
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "is.seams.workshop")
       .filter { $0.bundleURL?.resolvingSymlinksInPath() == dest }
     for r in running { r.terminate() }
     let alive = { (r: NSRunningApplication) in kill(r.processIdentifier, 0) == 0 }

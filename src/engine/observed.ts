@@ -1,5 +1,5 @@
 // The observed dimension: reach, one Mac's view of a paired Mac, computed from when it last answered. (macOS's
-// session isn't one: taskbox runs in its user's session, so while it runs that user is logged in.)
+// session isn't one: Workshop runs in its user's session, so while it runs that user is logged in.)
 import { compatible, LOST_MS, PROTOCOL, STALE_MS } from "./time.ts";
 import type { Cut, Facts, Model, Peer, ReachState } from "./types.ts";
 

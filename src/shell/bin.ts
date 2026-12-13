@@ -1,4 +1,4 @@
-// The new taskbox entry: `taskbox agent run` is the background process the LaunchAgent starts; every other
+// The new Workshop entry: `workshop agent run` is the background process the LaunchAgent starts; every other
 // command is the thin client (main.ts). src/cli.ts stays the v2 CLI until the release that deletes it.
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -31,13 +31,13 @@ if (argv[0] === "agent" && argv[1] === "run") {
   await runAgent(exe);
 } else {
   // "Isn't running" only when nothing listens on the socket: quit, or not started yet. The CLI never starts it
-  // behind the person's back: Quit means stopped until Taskbox opens or taskbox start. An answer that broke off
+  // behind the person's back: Quit means stopped until Workshop opens or workshop start. An answer that broke off
   // is a bug (BUG).
   const notRunning = (e: unknown) =>
     notAnswering(e)
       ? { ok: false, stopped: true, why: NOT_RUNNING }
       : { ok: false, why: say("bin.broke-off", { why: (e as Error).message }) };
-  // taskbox start: Taskbox.app starts the background process (it registers it with macOS, or asks launchd to
+  // workshop start: Workshop.app starts the background process (it registers it with macOS, or asks launchd to
   // start it), so open it and wait for the socket, at most 30 s. A dev build's CLI opens its own app.
   const start = async (): Promise<{ ok: true } | { ok: false; why: string }> => {
     const o = await startViaApp({ run: realRun, ...(DEV ? { app: bundleOf(exe) ?? "" } : {}) });
@@ -83,6 +83,7 @@ if (argv[0] === "agent" && argv[1] === "run") {
       pack: (dir) => pack(realRun, resolve("."), dir),
       upload: (req, file) => send(paths.socket, req, file).catch(notRunning),
       unpack: (archive, dir, force) => unpackInto(realRun, archive, dir, force),
+      leftovers: async () => (await import("./old-name.ts")).leftovers(realRun, homedir()), // TEMPORARY, the rename release only (old-name.ts)
       start,
     },
     () => realClock.now(),

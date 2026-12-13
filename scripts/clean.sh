@@ -1,12 +1,12 @@
 #!/bin/bash
-# scripts/clean.sh [--yes] [--all]: what developing and releasing taskbox leaves on this Mac, listed, and with --yes
+# scripts/clean.sh [--yes] [--all]: what developing and releasing Workshop leaves on this Mac, listed, and with --yes
 # removed. Only what this repo's scripts make; never a VM, image, branch or file of anyone else's.
-#   caches      ~/Library/Caches/taskbox-build: downloads no pin in versions.json names any more, half-made ones, and
+#   caches      ~/Library/Caches/workshop-build: downloads no pin in versions.json names any more, half-made ones, and
 #               the layout before scripts/fetch.sh (--all: every download, fetched again when next needed)
-#   builds      app/build.noindex (Taskbox Dev's build) and app/build (an older layout); --all: node_modules/.cache's
-#               taskbox-* (the Swift probes' builds and the check script's timings)
-#   temp        $TMPDIR/taskbox-* folders the build, publish, rollback and self-test scripts left over a day ago
-#   VMs         stopped self-test VMs (taskbox-selftest-*, taskbox-person-*), with Tart at TART or taskbox's own copy
+#   builds      app/build.noindex (Workshop Dev's build) and app/build (an older layout); --all: node_modules/.cache's
+#               workshop-* (the Swift probes' builds and the check script's timings)
+#   temp        $TMPDIR/workshop-* folders the build, publish, rollback and self-test scripts left over a day ago
+#   VMs         stopped self-test VMs (workshop-selftest-*, workshop-person-*), with Tart at TART or Workshop's own copy
 #   git         worktrees whose folder is gone (git worktree prune), and local branches merged into origin/main
 #               (git branch -d, which keeps any branch with work not on main)
 # Without --yes it changes nothing.
@@ -20,7 +20,7 @@ for a in "$@"; do
   case "$a" in
     --yes) yes=1 ;;
     --all) all=1 ;;
-    *) echo "usage: scripts/clean.sh [--yes] [--all]   (list what taskbox's scripts left on this Mac; --yes removes it)" >&2; exit 2 ;;
+    *) echo "usage: scripts/clean.sh [--yes] [--all]   (list what Workshop's scripts left on this Mac; --yes removes it)" >&2; exit 2 ;;
   esac
 done
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -32,7 +32,7 @@ gone() {
 }
 
 step "looking at the download cache"
-cache="${XDG_CACHE_HOME:-$HOME/Library/Caches}/taskbox-build"
+cache="${XDG_CACHE_HOME:-$HOME/Library/Caches}/workshop-build"
 if [ -d "$cache" ]; then
   pinned=$(jq -r 'to_entries[] | select(.value.sha256) | "\(.key)-\(.value.sha256)"' "$repo/versions.json")
   for f in "$cache"/*; do
@@ -54,24 +54,24 @@ fi
 step "looking at this clone's builds"
 for d in app/build.noindex app/build; do [ ! -e "$repo/$d" ] || gone "a build" "$repo/$d"; done
 if [ -n "$all" ]; then
-  for d in "$repo"/node_modules/.cache/taskbox-*; do [ ! -e "$d" ] || gone "a test cache" "$d"; done
+  for d in "$repo"/node_modules/.cache/workshop-*; do [ ! -e "$d" ] || gone "a test cache" "$d"; done
 fi
 
 step "looking for temp folders left over a day ago"
 tmp=${TMPDIR:-/tmp}
-while IFS= read -r d; do gone "a temp folder" "$d"; done < <(find "${tmp%/}" -maxdepth 1 -name 'taskbox-*' -mmin +1440 2> /dev/null || true)
+while IFS= read -r d; do gone "a temp folder" "$d"; done < <(find "${tmp%/}" -maxdepth 1 -name 'workshop-*' -mmin +1440 2> /dev/null || true)
 
 step "looking for stopped self-test VMs"
 tart=${TART:-}
 if [ -z "$tart" ]; then
   v=$(jq -r .tart.version "$repo/versions.json")
-  own="$HOME/Library/Application Support/taskbox/tools/tart-$v/tart.app/Contents/MacOS/tart"
+  own="$HOME/Library/Application Support/workshop/tools/tart-$v/tart.app/Contents/MacOS/tart"
   [ ! -x "$own" ] || tart=$own
 fi
 if [ -z "$tart" ]; then
   echo "  (no Tart here: set TART to its path to look for self-test VMs)"
 else
-  vms=$("$tart" list --format json | jq -r '.[] | select(.State == "stopped") | .Name | select(test("^taskbox-(selftest|person)-"))')
+  vms=$("$tart" list --format json | jq -r '.[] | select(.State == "stopped") | .Name | select(test("^workshop-(selftest|person)-"))')
   while IFS= read -r vm; do
     [ -n "$vm" ] || continue
     found=$((found + 1))

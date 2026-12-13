@@ -1,5 +1,5 @@
 // The menu's Connect GitHub (app/Sources/MenuContent.swift GithubConnect): its button, pressed with the org given,
-// sends the same connect-github command taskbox connect github sends, through the agent's local socket, for this
+// sends the same connect-github command workshop connect github sends, through the agent's local socket, for this
 // Mac only; with no org it sends nothing; and the engine's refusal comes back as the answer the menu shows.
 import { afterAll, expect, test } from "bun:test";
 import { describeOnScreen } from "./ui-gate.ts";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { listen } from "../src/shell/socket.ts";
 import { appSources, buildSwift } from "./swift-kit.ts";
 
-const dir = mkdtempSync("/tmp/tb-gh-"); // short: the socket's path has a length limit
+const dir = mkdtempSync("/tmp/wk-gh-"); // short: the socket's path has a length limit
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // Draws GithubConnect in a window on no screen, clicks its button,
@@ -80,7 +80,7 @@ describeOnScreen("the menu's Connect GitHub", () => {
       write(org === "refused-org" ? { ok: false, why: "refused here for this test" } : { ok: true });
       end();
     }, () => {});
-    const run = Bun.spawn([bin], { env: { ...process.env, TASKBOX_SOCKET: socket }, stdout: "pipe", stderr: "pipe" });
+    const run = Bun.spawn([bin], { env: { ...process.env, WORKSHOP_SOCKET: socket }, stdout: "pipe", stderr: "pipe" });
     const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
     const code = await run.exited;
     server.stop(true);

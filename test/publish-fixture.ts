@@ -26,7 +26,7 @@ export interface World {
   typed?: string;
   feed?: string; // the draft's appcast.xml, when not the one the release run writes
   extraAssets?: string[];
-  channelKey?: "none" | "other" | "scheme"; // seams-is/releases' namespaces.json for taskbox: no key, another key, or another scheme
+  channelKey?: "none" | "other" | "scheme"; // seams-is/releases' namespaces.json for workshop: no key, another key, or another scheme
   channelDown?: boolean; // the channel can't be cloned
   feedSigned?: boolean; // the release's appcast.xml is signed already, as an earlier run uploaded it
   channelHas?: boolean; // the channel's main has this version's feed
@@ -43,12 +43,12 @@ export function publishWorld(o: World = {}) {
   const signer = o.keychainKey === "other" ? testKey() : pinned;
   const zip = new TextEncoder().encode(`the zip of ${version}`);
   // The feed as publish.ts leaves it: the zip's item signed, then the whole feed, with Sparkle's block.
-  const content = Buffer.from(appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: sign(null, zip, pinned.privateKey).toString("base64"), length: zip.length, date: new Date("2026-12-10T10:00:00Z") }));
+  const content = Buffer.from(appcast({ version, zip: `Workshop-${tag}.zip`, edSignature: sign(null, zip, pinned.privateKey).toString("base64"), length: zip.length, date: new Date("2026-12-10T10:00:00Z") }));
   const signedFeed = Buffer.concat([content, Buffer.from(`<!-- sparkle-signatures:\nedSignature: ${sign(null, content, pinned.privateKey).toString("base64")}\nlength: ${content.length}\n-->\n`)]).toString("utf8");
   const files: Record<string, Uint8Array | string> = {
-    [`Taskbox-${tag}.zip`]: zip,
-    [`Taskbox-${tag}.pkg`]: "the pkg",
-    "appcast.xml": o.feed ?? (o.feedSigned ? signedFeed : undefined) ?? appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: "", length: zip.length, date: new Date("2026-12-10T10:00:00Z") }),
+    [`Workshop-${tag}.zip`]: zip,
+    [`Workshop-${tag}.pkg`]: "the pkg",
+    "appcast.xml": o.feed ?? (o.feedSigned ? signedFeed : undefined) ?? appcast({ version, zip: `Workshop-${tag}.zip`, edSignature: "", length: zip.length, date: new Date("2026-12-10T10:00:00Z") }),
   };
   const calls: string[][] = [];
   const said: string[] = [];
@@ -82,15 +82,15 @@ export function publishWorld(o: World = {}) {
     if (a[0] === "api" && a[1]!.includes("/commits/")) return ok(`${head}\n`);
     if (a[0] === "api" && a.includes("--paginate")) return ok(`${compare}\n`);
     if (a[0] === "api" && a[1]!.includes("/compare/")) return ok(`${"b".repeat(40)}\n`);
-    if (a[0] === "api" && a[1]!.startsWith("repos/seams-is/releases/contents/site/taskbox/appcast.xml?ref=")) {
+    if (a[0] === "api" && a[1]!.startsWith("repos/seams-is/releases/contents/site/workshop/appcast.xml?ref=")) {
       const onMain = a[1]!.endsWith("?ref=main");
       return onMain && !o.channelHas ? no("gh: Not Found (HTTP 404)") : ok(`${Buffer.from(signedFeed).toString("base64")}\n`);
     }
-    if (a[0] === "pr" && a[1] === "list" && a.includes("seams-is/releases")) return ok(JSON.stringify(o.feedPR ? [{ number: 8, url: "https://github.com/seams-is/releases/pull/8", headRefName: "feed/taskbox-1765000000000", headRefOid: "f".repeat(40) }] : []));
+    if (a[0] === "pr" && a[1] === "list" && a.includes("seams-is/releases")) return ok(JSON.stringify(o.feedPR ? [{ number: 8, url: "https://github.com/seams-is/releases/pull/8", headRefName: "feed/workshop-1765000000000", headRefOid: "f".repeat(40) }] : []));
     if (a[0] === "pr" && a[1] === "merge") return ok();
     if (a[0] === "pr" && a[1] === "list") return ok(JSON.stringify(prs));
     if (a[0] === "api" && a[1] === "repos/seams-is/releases/contents/namespaces.json") {
-      const keys = { taskbox: { scheme: o.channelKey === "scheme" ? "signed" : "sparkle", key: o.channelKey === "none" ? "" : o.channelKey === "other" ? testKey().pub : pinned.pub } };
+      const keys = { workshop: { scheme: o.channelKey === "scheme" ? "signed" : "sparkle", key: o.channelKey === "none" ? "" : o.channelKey === "other" ? testKey().pub : pinned.pub } };
       return ok(`${Buffer.from(JSON.stringify(keys)).toString("base64")}\n`);
     }
     if (a[0] === "repo" && a[1] === "clone" && a[2] === "seams-is/releases") return o.channelDown ? no("Could not resolve to a Repository") : (mkdirSync(a[3]!, { recursive: true }), ok());
@@ -107,7 +107,7 @@ export function publishWorld(o: World = {}) {
     calls.push([path, ...a]);
     if (path === o.failTool) return no(`${path}: rejected`);
     if (path === "/usr/bin/ditto") {
-      mkdirSync(join(a[3]!, "Taskbox.app", "Contents"), { recursive: true });
+      mkdirSync(join(a[3]!, "Workshop.app", "Contents"), { recursive: true });
       return ok();
     }
     if (path === "/usr/bin/plutil") return a[1]! in plist ? ok(`${plist[a[1]!]}\n`) : no("No value at that key path");
@@ -134,13 +134,13 @@ export function publishWorld(o: World = {}) {
   // The channel's feed.ts: checks the signature as it does, and opens a PR.
   const bun = async (a: string[]): Promise<Run> => {
     calls.push(["bun", ...a]);
-    if (!a[0]!.endsWith("/releases/feed.ts") || a[1] !== "publish" || a[2] !== "taskbox") return no(`the fake bun doesn't know ${a.join(" ")}`);
+    if (!a[0]!.endsWith("/releases/feed.ts") || a[1] !== "publish" || a[2] !== "workshop") return no(`the fake bun doesn't know ${a.join(" ")}`);
     const bytes = readFileSync(a[3]!);
-    if (!feedSignedBy(bytes, pinned.pub)) return no(`${a[3]} isn't signed by taskbox's key in namespaces.json`);
+    if (!feedSignedBy(bytes, pinned.pub)) return no(`${a[3]} isn't signed by Workshop's key in namespaces.json`);
     channel.push(bytes.toString("utf8"));
     return ok("https://github.com/seams-is/releases/pull/7\n");
   };
 
-  const d: Deps = { gh, tool, signUpdate, bun, edKey: pinned.pub, work: tmp("taskbox-publish-test-"), out: (l) => said.push(l), ask: async () => o.typed ?? "" };
+  const d: Deps = { gh, tool, signUpdate, bun, edKey: pinned.pub, work: tmp("workshop-publish-test-"), out: (l) => said.push(l), ask: async () => o.typed ?? "" };
   return { d, calls, said, uploaded, channel, version, tag, pinned, head, signedFeed };
 }

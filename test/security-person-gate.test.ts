@@ -1,8 +1,8 @@
 // The person gate on this Mac's own settings: anything at the agent's socket (the CLI, a script, malware running
 // as this user) may make the Mac safer, but lowering a safety setting (an offer turned on, No secrets, Ask first
-// or Private turned off, a cap raised) needs the person here, by a proof Taskbox.app signs after Touch ID or the
+// or Private turned off, a cap raised) needs the person here, by a proof Workshop.app signs after Touch ID or the
 // Mac's password. The proof names the settings, so a yes to one change is no yes to another. A paired Mac can't
-// change them at all. The command line asks Taskbox, which asks the person; it never stands for them.
+// change them at all. The command line asks Workshop, which asks the person; it never stands for them.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -27,7 +27,7 @@ async function box(offers = SAFE) {
 
 // The agent's real socket, as any process of this user reaches it.
 async function onSocket(a: Mac, f: (sock: string) => Promise<void>) {
-  const short = mkdtempSync("/tmp/tb-pg-"); // short: the socket's path has a length limit
+  const short = mkdtempSync("/tmp/wk-pg-"); // short: the socket's path has a length limit
   const sock = join(short, "a.sock");
   const srv = listen(sock, process.getuid!(), localHandler(a.agent, {} as never, {} as never, "x"), () => {});
   try {
@@ -44,7 +44,7 @@ describe("lowering a safety setting needs the person here", () => {
     await onSocket(a, async (sock) => {
       for (const offers of [{ ...SAFE, ask: false }, { ...SAFE, noSecrets: false }, { ...SAFE, host: true }, { ...SAFE, github: true }, { vm: true, host: true, github: false, noSecrets: false, ask: false }]) {
         const r = await ask(sock, { op: "command", event: { type: "set-offers", offers } });
-        expect([offers, r]).toEqual([offers, expect.objectContaining({ ok: false, code: "needs-person", why: expect.stringMatching(/needs a person at box: do it in Taskbox's menu there, with Touch ID or the Mac's password/) })]);
+        expect([offers, r]).toEqual([offers, expect.objectContaining({ ok: false, code: "needs-person", why: expect.stringMatching(/needs a person at box: do it in Workshop's menu there, with Touch ID or the Mac's password/) })]);
       }
       const caps = { ...a.agent.model.settings.caps, host: 4 };
       expect(await ask(sock, { op: "command", event: { type: "set-offers", offers: SAFE, caps } })).toMatchObject({ ok: false, code: "needs-person", why: expect.stringMatching(/^Raising host jobs at once to 4/) });
@@ -142,12 +142,12 @@ describe("lowering a safety setting needs the person here", () => {
   });
 });
 
-describe("the command line asks Taskbox for the person's yes", () => {
-  test("taskbox offer host waits for Taskbox: the person says yes and it's made; host jobs at once the same way", async () => {
+describe("the command line asks Workshop for the person's yes", () => {
+  test("workshop offer host waits for Workshop: the person says yes and it's made; host jobs at once the same way", async () => {
     const { a } = await box();
     const c = cliFor(a.agent);
     expect(await c.go("offer", "vm,host,no-secrets,ask")).toBe(0);
-    expect(c.out.join("\n")).toMatch(/This needs you: Taskbox on box asks for Touch ID or the Mac's password/);
+    expect(c.out.join("\n")).toMatch(/This needs you: Workshop on box asks for Touch ID or the Mac's password/);
     expect(a.agent.model.settings.offers.host).toBe(true);
     expect(await c.go("offer", "--host-jobs", "3")).toBe(0);
     expect(a.agent.model.settings.caps.host).toBe(3);
@@ -171,7 +171,7 @@ describe("the command line asks Taskbox for the person's yes", () => {
     expect(a.agent.asking).toBeUndefined();
     const late = a.agent.askPerson({ type: "set-offers", offers: { ...SAFE, host: true } });
     await clock.advance(ASK_PERSON_MS);
-    expect(await late).toMatchObject({ ok: false, why: expect.stringMatching(/nobody answered in Taskbox on box within 2 minutes, so nothing changed/) });
+    expect(await late).toMatchObject({ ok: false, why: expect.stringMatching(/nobody answered in Workshop on box within 2 minutes, so nothing changed/) });
     expect(a.agent.asking).toBeUndefined();
     expect(a.agent.model.settings.offers).toEqual(SAFE);
   });

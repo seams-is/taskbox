@@ -211,7 +211,7 @@ if (import.meta.main) {
   await guardClone(dryRun);
   const root = join(import.meta.dir, "..");
   const plist = join(root, "app", "Info.plist");
-  const work = tempWork("taskbox-rollback-");
+  const work = tempWork("workshop-rollback-");
   try {
     process.exitCode = await rollback(
       {

@@ -152,7 +152,7 @@ describe("the compiled engine reads nothing from disk about itself", () => {
       "const e = globalThis.process.execPath;",
       "const [, me] = process.argv;",
       'const r = require; r("./x");',
-      'const m = await import("/opt/taskbox/app/src/x.ts");',
+      'const m = await import("/opt/workshop/app/src/x.ts");',
       'const m = await import("some-package");',
       'import { execPath } from "node:process";',
       'eval("1");',
@@ -164,7 +164,7 @@ describe("the compiled engine reads nothing from disk about itself", () => {
       'const { x } = await import("../x.ts");',
       "// import.meta.dir in a comment",
       'const s = "import.meta.dir and require(x) in a message";',
-      'readFileSync(join(root, "opt/taskbox/installed.json"));',
+      'readFileSync(join(root, "opt/workshop/installed.json"));',
     ];
     for (const f of fine) expect({ f, found: selfReads(f) }).toEqual({ f, found: [] });
     // An entry reads its own words, and only an entry.

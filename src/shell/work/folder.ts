@@ -30,8 +30,8 @@ export function freshFolder(dir: string): Folder {
   return f;
 }
 
-// In a host item's log, a line the command wrote to stderr starts with ERR, and taskbox's own note with NOTE:
-// taskbox exec keeps them apart from stdout, and every other reader gets the log without them (plainLog).
+// In a host item's log, a line the command wrote to stderr starts with ERR, and Workshop's own note with NOTE:
+// workshop exec keeps them apart from stdout, and every other reader gets the log without them (plainLog).
 export const ERR = "\u0002";
 export const NOTE = "\u0003";
 export const plainLog = (text: string) => text.replace(/^[\u0002\u0003]/gm, "");
@@ -80,7 +80,7 @@ export function appendLog(f: Folder, line: string, mark: "" | typeof ERR | typeo
     let text = `${mark}${plain(line)}\n`;
     // The last KB is kept for the note.
     const full = l.size + Buffer.byteLength(text) > LOG_MAX - 1024;
-    if (full) text = `${NOTE}taskbox: ${say("bounds.log-full", { max: sizeText(LOG_MAX) })}\n`;
+    if (full) text = `${NOTE}workshop: ${say("bounds.log-full", { max: sizeText(LOG_MAX) })}\n`;
     writeSync(l.fd, text);
     l.size = full ? LOG_MAX : l.size + Buffer.byteLength(text);
     for (const w of [...(waiting.get(f.log) ?? [])]) w();
@@ -123,7 +123,7 @@ export async function unpack(p: Procs, archive: string, into: string): Promise<s
 }
 
 // The outputs, as one archive. A path the work didn't make is left out quietly: every job may leave outputs, few
-// do, and only someone asking for them (taskbox job outputs, run --out) hears that there are none.
+// do, and only someone asking for them (workshop job outputs, run --out) hears that there are none.
 export async function packOutputs(p: Procs, f: Folder, paths: string[]): Promise<string | undefined> {
   const there = paths.filter((x) => existsSync(join(f.src, x)));
   if (!there.length) return undefined;

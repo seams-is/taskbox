@@ -172,7 +172,7 @@ describe("Connect GitHub, in the agent", () => {
     const opened: string[] = [];
     let got: (f: string) => void = () => {};
     const first = new Promise<string>((r) => (got = r));
-    // GitHub answers taskbox's calls 500: the App isn't handed over.
+    // GitHub answers Workshop's calls 500: the App isn't handed over.
     const sys = { now: () => SINCE, sleep: async () => {}, timeout: () => AbortSignal.timeout(1000), fetch: async () => new Response("", { status: 500 }), key: memoryKey() };
     const facts: ConnectFact[] = [];
     const connect = githubConnector({ sys, support, open: (u) => (opened.push(u), got(u)) });

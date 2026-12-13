@@ -1,4 +1,4 @@
-# taskbox's own CI, on GitHub-hosted runners: the test suite on macOS (every file in a process of its own,
+# Workshop's own CI, on GitHub-hosted runners: the test suite on macOS (every file in a process of its own,
 # every test of a file at once), the benchmarks beside it, the engine compiled to one binary, the app's
 # release build, and the typecheck on Linux.
 # A box never runs this repo's jobs. Read-only token, every action pinned by commit SHA, and no secret
@@ -36,7 +36,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: node_modules/.cache/taskbox-swift
+          path: node_modules/.cache/workshop-swift
           key: swift-${{ runner.os }}-${{ hashFiles('app/Sources/**', 'test/*.ts') }}
           restore-keys: swift-${{ runner.os }}-
       - run: bun test --concurrent --parallel
@@ -53,7 +53,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test test/bench.test.ts
         env:
-          TASKBOX_BENCH: "1"
+          WORKSHOP_BENCH: "1"
 
   # The memory-flat soak, long (test/soak.test.ts): the agent and five watchers for 1,000 turns, with a leak
   # put in on purpose to show the check fails. Beside it, the app's side of the watch, once #207's test is in.
@@ -74,7 +74,7 @@ jobs:
           if [ -f test/feed-memory-swift.test.ts ]; then files+=(test/feed-memory-swift.test.ts); fi
           bun test "${files[@]}"
         env:
-          TASKBOX_SOAK: "1"
+          WORKSHOP_SOAK: "1"
 
   # The engine compiled to one binary, as v4.0.0's app carries it. test/compiled.test.ts keeps src
   # from reading its own tree.
@@ -91,15 +91,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bun build --compile src/shell/bin.ts --outfile "$RUNNER_TEMP/taskbox"
-          cd / && "$RUNNER_TEMP/taskbox" help < /dev/null
+          bun build --compile src/shell/bin.ts --outfile "$RUNNER_TEMP/workshop"
+          cd / && "$RUNNER_TEMP/workshop" help < /dev/null
       # Budgets (test/bench.test.ts has the rest): the binary at most 100 MB (63-89 MB today), and
-      # `taskbox help` at most 150 ms (33 ms today), the best of 5 so one slow start doesn't fail it.
+      # `workshop help` at most 150 ms (33 ms today), the best of 5 so one slow start doesn't fail it.
       - name: Binary size and cold start
         shell: bash
         run: |
           set -euo pipefail
-          bin="$RUNNER_TEMP/taskbox"
+          bin="$RUNNER_TEMP/workshop"
           mb=$(( $(stat -f %z "$bin") / 1000000 ))
           best=999999
           for _ in 1 2 3 4 5; do
@@ -111,9 +111,9 @@ jobs:
           done
           echo "bench: binary ${mb} MB, help cold start ${best} ms"
           [ "$mb" -le 100 ] || { echo "::error::the binary is ${mb} MB; the budget is 100 MB. Find what made it grow."; exit 1; }
-          [ "$best" -le 150 ] || { echo "::error::taskbox help took ${best} ms; the budget is 150 ms. Find what it loads at start."; exit 1; }
+          [ "$best" -le 150 ] || { echo "::error::workshop help took ${best} ms; the budget is 150 ms. Find what it loads at start."; exit 1; }
 
-  # The release build, unsigned (release/build.sh, as the release run makes it): Taskbox.app, signed ad
+  # The release build, unsigned (release/build.sh, as the release run makes it): Workshop.app, signed ad
   # hoc, with the engine inside it, in the installer pkg.
   app:
     runs-on: macos-26
@@ -127,7 +127,7 @@ jobs:
       # The pinned downloads (scripts/fetch.sh) and app/build.sh's unsigned Swift builds, kept between runs.
       - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/Library/Caches/taskbox-build
+          path: ~/Library/Caches/workshop-build
           key: app-build-${{ hashFiles('app/Sources/**', 'src/copy/**', 'versions.json') }}
           restore-keys: app-build-
       - name: Build the app and the pkg, and run the engine

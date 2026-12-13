@@ -161,13 +161,13 @@ export function codeOf(token: Uint8Array, requirement: string): { path: string }
   });
 }
 
-// Developer ID, issued by Apple to taskbox's team: the release requirement (update/app.ts) without the bundle's
+// Developer ID, issued by Apple to Workshop's team: the release requirement (update/app.ts) without the bundle's
 // identifier, which the engine inside the same app doesn't share. Where the code is says which program it is.
 export const TEAM_REQUIREMENT =
   `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${TEAM}"`; // not copy: codesign's requirement language
 
-// Why the process that connected isn't Taskbox.app, the app this agent runs inside, signed by taskbox's team;
-// undefined when it is. Its CLI (Contents/Helpers/taskbox) doesn't count, though signed the same: a bun-compiled
+// Why the process that connected isn't Workshop.app, the app this agent runs inside, signed by Workshop's team;
+// undefined when it is. Its CLI (Contents/Helpers/workshop) doesn't count, though signed the same: a bun-compiled
 // program runs any code it is handed when started with BUN_BE_BUN=1, and the CLI never sends what is checked here
 // (it asks the app: ask-person). A dev build's app is the explicit stand-in: nothing is checked, as for its person
 // key (keys.ts). A release that isn't inside an app takes nobody.
@@ -181,7 +181,7 @@ export function callerCheck(app: string, trust: AppTrust, code: typeof codeOf = 
       return p;
     }
   };
-  const ours = app ? [app, join(app, "Contents", "MacOS", "Taskbox")].map(real) : [];
+  const ours = app ? [app, join(app, "Contents", "MacOS", "Workshop")].map(real) : [];
   return (token) => {
     if (!ours.length) return say("key.no-app");
     if (!token) return say("security.no-token");

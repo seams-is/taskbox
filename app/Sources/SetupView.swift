@@ -125,7 +125,7 @@ struct SetupView: View {
   }
 
   // Whole-Mac work runs in a separate account: one of this Mac's, or one the person adds in System Settings
-  // (macOS asks an admin there). taskbox only lists them; it never makes or changes one.
+  // (macOS asks an admin there). Workshop only lists them; it never makes or changes one.
   private func wholeMacForm(_ accounts: [String]) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Copy.appWholeMacAsk).fixedSize(horizontal: false, vertical: true)
@@ -187,7 +187,7 @@ let stepNames = [
 ]
 
 // Adding a Mac: pick it from the Macs on this tailnet (Tailscale's own list, refreshed while this is open) or
-// type its tailnet name; wait for taskbox's setup on it, then pair. Once the pairing starts this closes, and both
+// type its tailnet name; wait for Workshop's setup on it, then pair. Once the pairing starts this closes, and both
 // Macs pop up with one code to compare and approve (Pairing.swift). Either Mac can add the other: once paired,
 // the two are equal peers.
 struct AddMacView: View {
@@ -311,7 +311,7 @@ struct AddMacView: View {
 // A pairing's six digits as "123 456".
 func spacedCode(_ code: String) -> String { code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code }
 
-// One Mac on the tailnet: its name, online or when last seen, and what its taskbox says. One that can't be
+// One Mac on the tailnet: its name, online or when last seen, and what its Workshop says. One that can't be
 // picked is greyed with why.
 struct TailnetMacRow: View {
   let mac: TailnetMac

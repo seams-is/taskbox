@@ -159,7 +159,7 @@ describe("release/setup.ts", () => {
         if (a[1]?.endsWith("/git/ref/heads/main")) return { code: 0, stdout: "abc123\n" };
         if (a[1]?.includes("/git/ref/heads/sparkle-key")) return { code: 1, stderr: "Not Found" };
         if (a[1]?.includes("contents/app/Info.plist?ref=main")) return { code: 0, stdout: JSON.stringify({ sha: "s1", content: Buffer.from(main).toString("base64") }) };
-        if (a[0] === "pr") return { code: 0, stdout: "https://github.com/seams-is/taskbox/pull/99\n" };
+        if (a[0] === "pr") return { code: 0, stdout: "https://github.com/seams-is/workshop/pull/99\n" };
         return { code: 0 };
       },
     });
@@ -177,7 +177,7 @@ describe("release/setup.ts", () => {
     w = world({ keychain: KEY, answers: [] });
     w.d.bunVersion = "1.3.0";
     expect(await setup(w.d)).toBe(1);
-    expect(w.out()).toContain("taskbox pins 1.4.4");
+    expect(w.out()).toContain("Workshop pins 1.4.4");
     expect(w.out()).toContain('"$(scripts/fetch.sh bun)/bun-darwin-aarch64/bun" release/setup.ts');
     expect(w.out()).not.toContain("curl");
     w = world({ keychain: KEY, ids: [`Developer ID Application: Owner (${TEAM})`, "Developer ID Installer: Someone (OTHERTEAM)"] });
@@ -216,7 +216,7 @@ describe("release/setup.ts", () => {
 describe("sparkleTool: Sparkle at its pin, through scripts/fetch.sh", () => {
   const root = join(import.meta.dir, "..");
   test("takes the tool from the folder fetch.sh names", async () => {
-    const dir = tmp("taskbox-setup-sparkle-");
+    const dir = tmp("workshop-setup-sparkle-");
     mkdirSync(join(dir, "bin"));
     writeFileSync(join(dir, "bin", "generate_keys"), "");
     const asked: string[][] = [];

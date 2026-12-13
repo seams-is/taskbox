@@ -7,7 +7,7 @@ import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers
 import { CONNECTING, isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
 
 export const CAPACITY_TRANSITIONS = [
-  { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside taskbox appears" },
+  { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside Workshop appears" },
   { id: "C2", from: "busy", to: "idle", trigger: "the last one ends" },
   { id: "C3", from: "busy", to: "full", trigger: "room runs out" },
   { id: "C4", from: "full", to: "busy", trigger: "something ends, or the budget grows" },
@@ -73,7 +73,7 @@ export function loweredText(mac: string, low: Lowered[]): string {
   return say("setting.needs-person", { changes: changes.charAt(0).toUpperCase() + changes.slice(1), mac });
 }
 
-// OTLP export (telemetry.md §7): why an endpoint isn't one taskbox sends to, or undefined when it is. An http or
+// OTLP export (telemetry.md §7): why an endpoint isn't one Workshop sends to, or undefined when it is. An http or
 // https base URL only (OTLP/HTTP adds v1/metrics and v1/logs to it), with no name, password, query or fragment:
 // state.json holds no secret, so the collector checks who sends some other way (on this Mac, or the tailnet).
 export const EXPORT_URL_MAX = 2048;
@@ -95,11 +95,11 @@ export interface Load {
   memoryGB: number;
   wholeMac: boolean;
   perKind: Record<WorkKind, number>;
-  outside: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
+  outside: { name: string; os: "macos" | "linux"; workshop: boolean; memoryGB: number }[];
 }
 
-// What runs now: taskbox's items, services (each a Linux VM) and warm VMs by what they declared, and every VM
-// process taskbox doesn't own (the person's own and leaked ones) by what the host reports. One memory guard.
+// What runs now: Workshop's items, services (each a Linux VM) and warm VMs by what they declared, and every VM
+// process Workshop doesn't own (the person's own and leaked ones) by what the host reports. One memory guard.
 export function load(m: Model): Load {
   const active = Object.values(m.items).filter((i) => isActive(i.state));
   const services = Object.values(m.services).filter((s) => isOpenService(s.state));
@@ -169,8 +169,8 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   "person-key": { blocks: "none", fix: say("app.accept-key"), needsYou: true, text: say("check.person-key") },
   // Blocks no work: paired Macs refuse this Mac's approvals until the old key hands over to the new one.
   "person-handover": { blocks: "none", fix: say("app.hand-over-key"), needsYou: true, text: say("check.person-handover") },
-  // Blocks no work: taskbox, or its menu app, holds more memory than it ever should (src/shell/telemetry.ts).
-  "taskbox-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.taskbox-memory", { issues: ISSUES }) },
+  // Blocks no work: workshop, or its menu app, holds more memory than it ever should (src/shell/telemetry.ts).
+  "workshop-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.workshop-memory", { issues: ISSUES }) },
   "app-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.app-memory", { issues: ISSUES }) },
   // Blocks no work: a running job wrote nothing and moved no step for 60 min. Named where the Mac says which.
   "job-stuck": { blocks: "none", fix: "", needsYou: true, text: say("check.job-stuck") },
@@ -193,7 +193,7 @@ export const needText = (m: Model, n: Need) => m.settings.needs[n].detail ?? NEE
 
 export const OFFER_NAMES: Record<OfferType, string> = { vm: say("offer.vm"), host: say("offer.host"), github: say("offer.github") };
 export const OFFER_WORDS: Record<OfferState, string> = { "waiting-for-setup": say("offer.waiting-for-setup"), active: say("offer.active"), error: say("offer.error"), paused: say("offer.paused") };
-// Said when the shell hasn't judged a need yet, and the one action that meets it (none: taskbox does it).
+// Said when the shell hasn't judged a need yet, and the one action that meets it (none: Workshop does it).
 const NEED_INFO: Record<Need, { text: string; action: string }> = {
   tools: { text: say("need.tools"), action: "" },
   github: { text: say("need.github"), action: "Connect GitHub" },
@@ -204,10 +204,10 @@ export interface OfferRow {
   type: OfferType;
   state: OfferState;
   detail: string;
-  action: string; // "" when taskbox does it by itself
+  action: string; // "" when Workshop does it by itself
   since?: number;
   checked?: number; // GitHub jobs: when GitHub was last read, which the detail says
-  needsYou: boolean; // a person must act: a need waits on them (a failed one taskbox retries by itself)
+  needsYou: boolean; // a person must act: a need waits on them (a failed one Workshop retries by itself)
 }
 
 // Each service this Mac offers, in one of four states. A service waiting for setup never holds the Mac or another.
@@ -232,7 +232,7 @@ export function offerRows(m: Model): OfferRow[] {
     if (!need) return { type, state: "active", detail: type === "github" ? (gh.detail ?? "") : "", action: "", needsYou: false, ...read };
     if (need === "tools" && onVm) return { type, state: "waiting-for-setup", detail: say("offer.waiting-vm"), action: "", needsYou: false };
     const n = m.settings.needs[need];
-    // failed: taskbox tries again by itself, but a failed connect waits for the person to connect again; connecting:
+    // failed: Workshop tries again by itself, but a failed connect waits for the person to connect again; connecting:
     // the person is at it in the browser, whose page says what to do.
     const connecting = CONNECTING.includes(n.state);
     const action = (n.state === "failed" && !n.connectFailed) || connecting ? "" : NEED_INFO[need].action;
@@ -271,8 +271,8 @@ export function computedTransition(dim: "capacity" | "health", from: string, to:
   return t.find((r) => r.from === from && r.to === to)?.id;
 }
 
-// A final reason taskbox gave as a word, in a sentence with what to do: "interrupted" from mac (the Mac it ran on)
-// as "taskbox on mac restarted while it ran…". An exit status, a person's words or a reason taskbox doesn't know
+// A final reason Workshop gave as a word, in a sentence with what to do: "interrupted" from mac (the Mac it ran on)
+// as "Workshop on mac restarted while it ran…". An exit status, a person's words or a reason Workshop doesn't know
 // stay as they are. on: the Mac's name as the CLI's last word, "" for this Mac.
 const REASONS = {
   interrupted: "reason.interrupted",
