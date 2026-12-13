@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOG_WAIT_MS, status, step, stored } from "../src/engine/index.ts";
+import { LOG_WAIT_MS, scan, status, step, stepScanningAll, stored } from "../src/engine/index.ts";
 import { realHost } from "../src/shell/host.ts";
 import { appPersonKey, PersonReader, personFailing } from "../src/shell/keys.ts";
 import { CODESIGN } from "../src/shell/update/app.ts";
@@ -39,7 +39,8 @@ const LONG = 60_000;
 
 const withItems = (n: number) => {
   const b = installed();
-  Object.assign(b.m.items, bigItems(n));
+  // A new items object, never one changed in place: the engine keeps what it worked out per model object.
+  b.m = { ...b.m, items: { ...b.m.items, ...bigItems(n) } };
   return b;
 };
 const best = (runs: number, f: () => void): number => {
@@ -61,8 +62,9 @@ test.serial("bytes: a status reply and the state file grow no faster per finishe
 
 // A status with a Mac's whole history: test/status-size.test.ts.
 
-// Today step(tick) is linear in items: 200 -> 2,000 is about 10x, 2,000 items about 2.6 ms (6 ms before a tick
-// that moves nothing stopped copying the model).
+// Today step(tick) is linear in items: 200 -> 2,000 is about 8x, 2,000 items about 0.7 ms (1.6 ms before its rows
+// walked only the items in their states, and 6 ms before a tick that moves nothing stopped copying the model).
+// What is left is mostly the invariants.
 test.serial("time: step(tick) scales no worse than linearly in items", () => {
   const small = withItems(200);
   const big = withItems(2000);
@@ -72,6 +74,22 @@ test.serial("time: step(tick) scales no worse than linearly in items", () => {
   console.log(`bench: step(tick) ${t200.toFixed(2)} ms at 200 items, ${t2000.toFixed(2)} ms at 2,000`);
   within(t2000 / Math.max(t200, 0.05), 25);
   within(t2000, 25);
+}, LONG);
+
+// A tick that moves nothing checks the same guards whatever the history: each row on items walks only the items
+// in its states, and W.files and B.prune wait for their due time. Before, every item row checked every item, and
+// at 2,000 finished items that was 20,004 guards.
+test.serial("count: an idle tick checks 3 guards at 0, 200 or 2,000 finished items", () => {
+  const checked = (n: number, f = step) => {
+    const b = withItems(n);
+    step(b.m, { type: "tick" }, b.now);
+    scan.checked = 0;
+    const r = f(b.m, { type: "tick" }, b.now);
+    expect(r.fired).toEqual([]);
+    return scan.checked;
+  };
+  expect([checked(0), checked(200), checked(2000)]).toEqual([3, 3, 3]);
+  expect(checked(2000, stepScanningAll)).toBe(20004);
 }, LONG);
 
 // Today 1,000 items save in about 2 ms.
@@ -215,7 +233,7 @@ test.serial("time: an agent's tick and facts with 2,000 items and five watchers"
   installShell(a.agent);
   const items = bigItems(2000);
   for (const i of Object.values(items)) i.since = a.agent.now;
-  Object.assign(a.agent.model.items, items);
+  a.agent.model = { ...a.agent.model, items: { ...a.agent.model.items, ...items } };
   const handle = localHandler(a.agent, {} as never, fileBinding(join(a.dir, "binding.json"), join(a.dir, "none")), "4.0.0");
   let lines = 0;
   for (let i = 0; i < 5; i++) await handle({ op: "watch" }, () => void lines++, () => {}, () => {});

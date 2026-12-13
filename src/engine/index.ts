@@ -2,7 +2,7 @@
 // processes. docs/engine.md says how it fits together.
 export * from "./types.ts";
 export * from "./time.ts";
-export { copy, create, step, stored, storedView, CODES, isCode, type Code, type Refusal, type Result } from "./engine.ts";
+export { copy, create, scan, step, stepScanningAll, stored, storedView, CODES, isCode, type Code, type Refusal, type Result } from "./engine.ts";
 export { migrate } from "./migrate.ts";
 export { busyWith, idle, progressProblem, ROWS, type Row, warmUnwanted } from "./tables.ts";
 export { CAPACITY_TRANSITIONS, HEALTH_TRANSITIONS, CHECK_INFO, checkText, stuckText, exportProblem, OFFER_NAMES, OFFER_WORDS, capacity, health, load, offerRows, room, computedTransition, type OfferRow } from "./computed.ts";
