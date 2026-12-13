@@ -4,7 +4,7 @@
 # account can read (src/shell/setup/binding.ts reads it), lets only that account open Softnet's folder, and gives
 # that account the app where it can update it, so later updates need no admin: Sparkle replaces an app with no
 # admin only when the account may write the app's folder too. So a standard account, which can't write
-# /Applications, gets it in its own ~/Applications (the Workshop command then links there); so does an account that
+# /Applications, gets it in its own ~/Applications (the workshop command then links there); so does an account that
 # keeps Workshop there already. Else it stays in /Applications.
 # The account is the one at the screen. A Mac already bound to an account that still exists keeps it: changing
 # the account means Remove, then install again. Nothing else on the Mac is changed.
@@ -54,9 +54,9 @@ c_folder_not_roots() { printf '%s' "${1} isn't a folder of root's that only root
 # postinstall.guid-unread (bug: user)
 c_guid_unread() { printf '%s' "can't read ${1}'s GeneratedUID. This is a bug to report at https://github.com/seams-is/workshop/issues (attach /var/log/install.log)."; }
 # postinstall.link-failed (bug: target)
-c_link_failed() { printf '%s' "can't link the Workshop command to ${1}. This is a bug to report at https://github.com/seams-is/workshop/issues (attach /var/log/install.log)."; }
+c_link_failed() { printf '%s' "can't link the workshop command to ${1}. This is a bug to report at https://github.com/seams-is/workshop/issues (attach /var/log/install.log)."; }
 # postinstall.link-folder (fix: app target)
-c_link_folder() { printf '%s' "the Workshop command, /usr/local/bin/workshop, still links to ${1}, as its folder isn't root's alone: link it yourself with ln -sfh '${2}' /usr/local/bin/workshop"; }
+c_link_folder() { printf '%s' "the workshop command, /usr/local/bin/workshop, still links to ${1}, as its folder isn't root's alone: link it yourself with ln -sfh '${2}' /usr/local/bin/workshop"; }
 # postinstall.name-chars (bug: user)
 c_name_chars() { printf '%s' "the account name ${1} has characters Workshop doesn't write, so Workshop wasn't set up. This is a bug to report at https://github.com/seams-is/workshop/issues (attach /var/log/install.log)."; }
 # postinstall.network-not-roots (fix: dir)
@@ -223,7 +223,7 @@ to_home() {
 }
 give_app || status=1
 
-# The Workshop command links to the app where it is. The pkg's link names /Applications: in ~/Applications a new
+# The workshop command links to the app where it is. The pkg's link names /Applications: in ~/Applications a new
 # link is made here, in root's folder, then renamed over it, only in a /usr/local/bin that is root's alone.
 relink() {
   target="$home/Applications/Workshop.app/Contents/Helpers/workshop"

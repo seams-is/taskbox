@@ -20,7 +20,7 @@ CDPATH=
 # uninstall.binding (label: path)
 c_binding() { printf '%s' "the record of this Mac's Workshop account (${1})"; }
 # uninstall.cli (label: file)
-c_cli() { printf '%s' "the Workshop command (${1})"; }
+c_cli() { printf '%s' "the workshop command (${1})"; }
 # uninstall.cli-elsewhere (label: file target)
 c_cli_elsewhere() { printf '%s' "${1} (it links to ${2}, not to Workshop)"; }
 # uninstall.cli-file (label: file)

@@ -69,14 +69,14 @@ export const ROOT = {
   "postinstall.app-not-moved": { kind: "bug", text: "can't put Workshop.app in {place}, so it stays in {apps}, where each update asks for an admin. Open the installer again; if it happens again, this is {BUG}." },
   "postinstall.app-blocked": { kind: "fix", text: "something was put at {app} while the installer ran, so Workshop.app couldn't go back: delete {app}, then open the installer again." },
   "postinstall.app-given": { kind: "progress", text: "gave Workshop.app to {user}, so it updates without an admin" },
-  "postinstall.link-failed": { kind: "bug", text: "can't link the Workshop command to {target}. This is {BUG}." },
-  "postinstall.link-folder": { kind: "fix", text: "the Workshop command, /usr/local/bin/workshop, still links to {app}, as its folder isn't root's alone: link it yourself with ln -sfh '{target}' /usr/local/bin/workshop" },
+  "postinstall.link-failed": { kind: "bug", text: "can't link the workshop command to {target}. This is {BUG}." },
+  "postinstall.link-folder": { kind: "fix", text: "the workshop command, /usr/local/bin/workshop, still links to {app}, as its folder isn't root's alone: link it yourself with ln -sfh '{target}' /usr/local/bin/workshop" },
   "postinstall.quit-old": { kind: "progress", text: "quit the Workshop that was running, so the new one opens; Workshop restarts on the new version once no work runs" },
   "postinstall.open-app": { kind: "fix", text: "open Workshop from Applications to finish setting up" },
 
   // Remove's admin step: after "removed: ", what went; after "left: ", what stayed and why.
   "uninstall.not-root": { kind: "fix", text: "failed: only Workshop's Remove runs this, with an admin's approval" },
-  "uninstall.cli": { kind: "label", text: "the Workshop command ({file})" },
+  "uninstall.cli": { kind: "label", text: "the workshop command ({file})" },
   "uninstall.cli-folder": { kind: "fix", text: "{file} (its folder isn't root's alone: delete it yourself with rm {file})" },
   "uninstall.cli-elsewhere": { kind: "label", text: "{file} (it links to {target}, not to Workshop)" },
   "uninstall.cli-file": { kind: "label", text: "{file} (a file, not Workshop's link)" },

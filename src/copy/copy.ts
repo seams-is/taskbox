@@ -73,7 +73,7 @@ export const COPY = {
   // A release copy of the engine outside the two places a release runs from (src/shell/placement.ts).
   "placement.elsewhere": {
     kind: "fix",
-    text: "This Workshop is a release in {app}, and a release runs only from Workshop.app in /Applications or ~/Applications, so it did nothing. Use the Workshop command, or open Workshop from Applications; if it isn't there, install Workshop from its pkg.",
+    text: "This Workshop is a release in {app}, and a release runs only from Workshop.app in /Applications or ~/Applications, so it did nothing. Use the workshop command, or open Workshop from Applications; if it isn't there, install Workshop from its pkg.",
   },
   "placement.agent-elsewhere": { kind: "progress", text: "stopping: this background process runs from {app}, not from Workshop.app in /Applications or ~/Applications. Workshop there registers it again." },
   // Lowering a safety setting on this Mac (B.offers): only its person can, with Touch ID or the Mac's password.

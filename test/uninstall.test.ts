@@ -55,7 +55,7 @@ describe("Remove's root step", () => {
     expect(x.code).toBe(0);
     for (const p of ["usr/local/bin/workshop", "Library/Application Support/Workshop"]) expect(there(join(r, p))).toBe(false);
     expect(there(join(r, "usr/local/bin"))).toBe(true);
-    expect(x.out).toContain("removed: the Workshop command");
+    expect(x.out).toContain("removed: the workshop command");
     expect(x.out).toContain("removed: Softnet, the VMs' network filter");
     expect(x.out).toContain("removed: the record of this Mac's Workshop account");
     expect(x.out).toContain("removed: the note about taskbox v3");

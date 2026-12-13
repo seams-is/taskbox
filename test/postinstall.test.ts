@@ -98,7 +98,7 @@ describe("the pkg's postinstall", () => {
     expect(acl(join(m.dir, "network")).match(/allow search/g)).toHaveLength(1);
   });
 
-  test("a standard account gets the app in its own ~/Applications, and the Workshop command links there; again, the copy there is replaced", () => {
+  test("a standard account gets the app in its own ~/Applications, and the workshop command links there; again, the copy there is replaced", () => {
     const m = mac({ standard: true });
     const x = run(m);
     expect(x.out).not.toContain("bug");
