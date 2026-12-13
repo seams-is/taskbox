@@ -90,7 +90,7 @@ describe("publish", () => {
   });
 
   test("a channel that doesn't pin the app's key stops it before anything is downloaded or signed", async () => {
-    for (const [channelKey, why] of [["none", "pins no key for workshop"], ["other", "pins another key for workshop"], ["scheme", "gives Workshop the scheme signed, not sparkle"]] as const) {
+    for (const [channelKey, why] of [["none", "pins no key for workshop"], ["other", "pins another key for workshop"], ["scheme", "gives workshop the scheme signed, not sparkle"]] as const) {
       const w = publishWorld({ channelKey });
       expect(await publish(w.d, w.version)).toBe(1);
       expect(w.said.at(-1)).toContain(why);
