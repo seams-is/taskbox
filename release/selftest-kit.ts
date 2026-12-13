@@ -53,12 +53,12 @@ const commitOf = (repo: string, ref: string) => {
   }
 };
 
-// From v4 on a release is Taskbox.app in a pkg: OUT holds statement.json, its signature, the revoke list and the
+// From v4 on a release is Workshop.app in a pkg: OUT holds statement.json, its signature, the revoke list and the
 // pkg, as the updater takes them. The app and the pkg are built from ref's tree, as a release builds them
 // (app/build.sh, release/pkg.sh), ad hoc and unsigned, with the run's key as the signers, no team and the version
 // set to version, so a stand-in for an older release can be built from the candidate's own tree.
 export function buildAppRelease(repo: string, ref: string, version: string, key: Key, out: string): void {
-  const work = mkdtempSync(join(tmpdir(), "taskbox-appkit-"));
+  const work = mkdtempSync(join(tmpdir(), "workshop-appkit-"));
   try {
     const tree = treeWithKey(repo, commitOf(repo, ref), key, work);
     const src = join(work, "src");
@@ -79,7 +79,7 @@ export function buildAppRelease(repo: string, ref: string, version: string, key:
     run("/bin/bash", [join(src, "app/build.sh")], { cwd: src, env });
     mkdirSync(out, { recursive: true });
     // Where that tree's app/build.sh puts it: app/build.noindex, or app/build before it.
-    const built = ["app/build.noindex/Taskbox.app", "app/build/Taskbox.app"].map((p) => join(src, p)).find((p) => existsSync(p))!;
+    const built = ["app/build.noindex/Workshop.app", "app/build/Workshop.app"].map((p) => join(src, p)).find((p) => existsSync(p))!;
     run("/bin/sh", [join(src, "release/pkg.sh"), built, out], { cwd: src, env });
     signRelease(key, version, join(out, pkgName(version)));
   } finally {
@@ -95,16 +95,16 @@ export function standIn(candidate: string): string {
 }
 
 // One release in OUT/NAME: the folder install.sh takes (statement.json, statement.json.sig, the tarball,
-// the revoke list, taskbox.json from the release's own example and its commit), plus settings-repo.
+// the revoke list, workshop.json from the release's own example and its commit), plus settings-repo.
 // ref: the commit to build, by default the version's tag.
 export function buildRelease(repo: string, version: string, key: Key, out: string, ref = `v${version}`): { commit: string; tree: string } {
   const commit = commitOf(repo, ref);
-  const work = mkdtempSync(join(tmpdir(), "taskbox-kit-"));
+  const work = mkdtempSync(join(tmpdir(), "workshop-kit-"));
   try {
     const tree = treeWithKey(repo, commit, key, work);
     mkdirSync(out, { recursive: true });
-    const tarball = join(out, `taskbox-v${version}.tar.gz`);
-    const tar = spawnSync("/usr/bin/git", ["-C", repo, "archive", "--format=tar", "--prefix=taskbox/", tree], { maxBuffer: 1 << 30 });
+    const tarball = join(out, `workshop-v${version}.tar.gz`);
+    const tar = spawnSync("/usr/bin/git", ["-C", repo, "archive", "--format=tar", "--prefix=workshop/", tree], { maxBuffer: 1 << 30 });
     if (tar.status !== 0) throw new Error(`git archive failed for v${version}`);
     writeFileSync(tarball, spawnSync("/usr/bin/gzip", ["-n", "-9"], { input: tar.stdout, maxBuffer: 1 << 30 }).stdout);
     // The release's own statement and revoke list tools, from its own tree, as the release workflow runs them.
@@ -118,9 +118,9 @@ export function buildRelease(repo: string, version: string, key: Key, out: strin
     writeFileSync(join(out, "statement.json"), statement);
     writeFileSync(join(out, "statement.json.sig"), sshsig(key, new TextEncoder().encode(statement), { namespace: NAMESPACE, flags: 0x05 }));
     // Settings: the release's own example, as a box's settings repo would hold them.
-    const example = JSON.parse(readFileSync(join(src, "taskbox.example.json"), "utf8")) as { org?: unknown; repo?: unknown };
-    writeFileSync(join(out, "taskbox.json"), readFileSync(join(src, "taskbox.example.json")));
-    writeFileSync(join(out, "taskbox.json.commit"), `${commit}\n`);
+    const example = JSON.parse(readFileSync(join(src, "workshop.example.json"), "utf8")) as { org?: unknown; repo?: unknown };
+    writeFileSync(join(out, "workshop.json"), readFileSync(join(src, "workshop.example.json")));
+    writeFileSync(join(out, "workshop.json.commit"), `${commit}\n`);
     writeFileSync(join(out, "settings-repo"), `${String(example.org)}/${String(example.repo)}\n`);
     return { commit, tree };
   } finally {
@@ -137,7 +137,7 @@ async function main(): Promise<number> {
   const repo = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
   const slug = repoSlug(git(repo, ["remote", "get-url", "origin"]));
   if (!slug) throw new Error("this checkout's origin isn't a GitHub repo, so the last published release can't be found");
-  const res = await fetch(`https://api.github.com/repos/${slug}/releases?per_page=100`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "taskbox-selftest" } });
+  const res = await fetch(`https://api.github.com/repos/${slug}/releases?per_page=100`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "workshop-selftest" } });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${slug}'s releases`);
   const from = lastGood((await res.json()) as { tag_name?: unknown; draft?: unknown }[], version);
   if (!from) throw new Error(`${slug} has no published release below ${version} to upgrade from`);

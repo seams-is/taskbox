@@ -31,7 +31,7 @@ export function forceRemove(path: string): void {
 // The folders of earlier runs whose process has ended.
 export function sweepRuns(base: string, alive: (pid: number) => boolean, me = process.pid): void {
   for (const name of readdirSync(base)) {
-    const pid = Number(/^taskbox-test-run-(\d+)-/.exec(name)?.[1]);
+    const pid = Number(/^workshop-test-run-(\d+)-/.exec(name)?.[1]);
     if (!pid || pid === me || alive(pid)) continue;
     forceRemove(join(base, name));
   }

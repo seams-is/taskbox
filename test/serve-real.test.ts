@@ -1,8 +1,8 @@
-// Opt-in, on a Mac with the pinned Tart and the Cirrus Labs Ubuntu image cached: TASKBOX_REAL_TART=1 bun test
+// Opt-in, on a Mac with the pinned Tart and the Cirrus Labs Ubuntu image cached: WORKSHOP_REAL_TART=1 bun test
 // test/serve-real.test.ts. Serves a tiny Python app through a real Cloudflare quick tunnel (no account, no
 // token), fetches it once from outside, closes it and checks its VM is gone. It is exposed for well under 2 min.
-// A Mac without taskbox's pkg has no setuid Softnet, so the VM uses Tart's own network here; nothing else may.
-// TASKBOX_TART names Tart (default ~/.tart/bin/tart.app/Contents/MacOS/tart) and TASKBOX_REAL_IMAGE the image.
+// A Mac without Workshop's pkg has no setuid Softnet, so the VM uses Tart's own network here; nothing else may.
+// WORKSHOP_TART names Tart (default ~/.tart/bin/tart.app/Contents/MacOS/tart) and WORKSHOP_REAL_IMAGE the image.
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -14,10 +14,10 @@ import { folderIn } from "../src/shell/work/folder.ts";
 import { realProcs, Tart, workExecutors } from "../src/shell/work/index.ts";
 import { tmp } from "./tmpclean.ts";
 
-const ON = process.env.TASKBOX_REAL_TART === "1";
+const ON = process.env.WORKSHOP_REAL_TART === "1";
 const home = userInfo().homedir;
-const BIN = process.env.TASKBOX_TART ?? join(home, ".tart/bin/tart.app/Contents/MacOS/tart");
-const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:latest";
+const BIN = process.env.WORKSHOP_TART ?? join(home, ".tart/bin/tart.app/Contents/MacOS/tart");
+const IMAGE = process.env.WORKSHOP_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:latest";
 
 (ON ? test.serial : test.skip)(
   "a real service: a Python app in a Linux VM, a quick tunnel, live only once fetched from outside, then closed",
@@ -27,8 +27,8 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
     const tartConfig = { bin: BIN, home, softnet: null, tartHome: join(home, ".tart") };
     const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, state: join(root, "state"), noSecrets: () => false });
     const id = `svc-real-${realClock.now().toString(36)}`;
-    const vm = `tb-${id}`;
-    const marker = `hello from a taskbox service ${id}`;
+    const vm = `wk-${id}`;
+    const marker = `hello from a Workshop service ${id}`;
     const code = join(root, "app");
     mkdirSync(code);
     writeFileSync(
@@ -59,7 +59,7 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
         events.push(e);
         if (e.type === "service-live") sv.state = "live";
       },
-      log: (l) => console.log(`taskbox: ${l}`),
+      log: (l) => console.log(`workshop: ${l}`),
     };
     const until = async (types: Fact["type"][], ms: number) => {
       for (let w = 0; w < ms && !events.some((e) => types.includes(e.type)); w += 250) await realClock.sleep(250);
@@ -80,7 +80,7 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
       const ip = (JSON.parse(dns.stdout) as { Answer: { type: number; data: string }[] }).Answer.find((a) => a.type === 1)!.data;
       const got = await procs.run({ argv: ["/usr/bin/curl", "-sS", "--max-time", "15", "--resolve", `${host}:443:${ip}`, url], env: { PATH: "/usr/bin:/bin" }, timeoutMs: 20_000 });
       expect(got.stdout.trim()).toBe(marker);
-      console.log(`taskbox: fetched ${url} from outside: "${got.stdout.trim()}"`);
+      console.log(`workshop: fetched ${url} from outside: "${got.stdout.trim()}"`);
     } finally {
       await x.vm.handle({ do: "close-service", id }, ctx);
       closedAt = realClock.now();
@@ -89,7 +89,7 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
     expect(((await new Tart(procs, tartConfig).list()) ?? []).some((v) => v.Name === vm)).toBe(false);
     expect(await x.vm.alive()).toEqual([]);
     console.log(
-      `taskbox: time to a live URL ${((liveAt! - t0) / 1000).toFixed(1)} s (VM clone and boot, code in, cloudflared fetched and checked, tunnel, outside check); ` +
+      `workshop: time to a live URL ${((liveAt! - t0) / 1000).toFixed(1)} s (VM clone and boot, code in, cloudflared fetched and checked, tunnel, outside check); ` +
         `exposed about ${((closedAt - liveAt!) / 1000).toFixed(1)} s after live; closed and VM deleted. Its log:\n${readFileSync(folderIn(ctx.dir(id)).log, "utf8")}`,
     );
     rmSync(root, { recursive: true, force: true });

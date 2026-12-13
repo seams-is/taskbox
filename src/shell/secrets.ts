@@ -1,4 +1,4 @@
-// Secrets never leave a Mac in what taskbox shows about itself (its log, about, a report): private keys, GitHub's tokens,
+// Secrets never leave a Mac in what Workshop shows about itself (its log, about, a report): private keys, GitHub's tokens,
 // signed tokens, tunnel tokens, runner configs, Authorization headers, name=value pairs whose name says secret and
 // passwords in URLs are cut out of the text, whatever wrote them, and so is each value given. The log is cut as it
 // is written, and again before a line leaves the Mac (telemetry.md §5).

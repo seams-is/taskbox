@@ -39,7 +39,7 @@ describe("root's own folders", () => {
   });
 
   test("a real folder of the owner's that no one else may write: in, by its own inode", () => {
-    const d = join(temp(), "Taskbox");
+    const d = join(temp(), "Workshop");
     mkdirSync(d, { mode: 0o755 });
     expect(enter(d)).toBe(String(statSync(d).ino));
     chmodSync(d, 0o700);
@@ -66,7 +66,7 @@ describe("root's own folders", () => {
 
   test("a path swapped between the real folder and a symlink while it checks: it never ends up in the other folder", () => {
     const t = temp();
-    const real = join(t, "real"), evil = join(t, "evil"), p = join(t, "Taskbox");
+    const real = join(t, "real"), evil = join(t, "evil"), p = join(t, "Workshop");
     mkdirSync(real, { mode: 0o755 });
     mkdirSync(evil, { mode: 0o755 }); // the owner's too, and closed: only the swap could send it there
     const realIno = String(statSync(real).ino);
@@ -97,7 +97,7 @@ wait`;
   test("Remove's script and the pkg's scripts read their test stand-ins only when not run as root", () => {
     for (const [name, s] of Object.entries(SCRIPTS)) {
       const asRoot = s.indexOf('if [ "$(/usr/bin/id -u)" = 0 ]; then');
-      const testVar = s.search(/TASKBOX_(PRE|POST|UN)INSTALL_TEST:-/);
+      const testVar = s.search(/WORKSHOP_(PRE|POST|UN)INSTALL_TEST:-/);
       expect([name, asRoot > 0, testVar > asRoot]).toEqual([name, true, true]);
     }
   });

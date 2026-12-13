@@ -9,7 +9,7 @@ const words = {
   revokeListNamesNone: (version: string) => `${version}'s statement names no revoke list`,
   revokeListNotReadable: (version: string) => `${version}'s revoke list can't be read`,
   revokeListNotNamed: (version: string) => `${version}'s revoke list isn't the one its statement names`,
-  revokeListNotUnderstood: (version: string) => `${version}'s revoke list isn't one taskbox reads`,
+  revokeListNotUnderstood: (version: string) => `${version}'s revoke list isn't one Workshop reads`,
 } as const;
 
 export const REVOKES = "signers-revokes.json";

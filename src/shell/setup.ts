@@ -41,7 +41,7 @@ type Judged = { state: StepState; detail?: string; ask?: SetupAsk; refuse?: true
 type Judge = (x: { a: Agent; h: SetupHost; b: Binding; ans: SetupAnswers; proof?: Proof }) => Promise<Judged>;
 const refused = (r: { ok: boolean; why?: string; code?: Code; person?: ProofAction }): Judged | undefined => (r.ok ? undefined : { ok: false, why: r.why ?? "", ...(r.code ? { code: r.code } : {}), ...(r.person ? { person: r.person } : {}) });
 
-// The accounts whole-Mac work may use: this Mac's own people, never the account taskbox runs as.
+// The accounts whole-Mac work may use: this Mac's own people, never the account Workshop runs as.
 async function others(a: Agent, h: SetupHost): Promise<Account[] | { why: string }> {
   const list = await h.accounts();
   if ("why" in list) return { why: say("whole.cant-list", { why: list.why }) };
@@ -59,7 +59,7 @@ export async function wholeMacAccount(a: Agent, h: SetupHost, name: string): Pro
 }
 
 // The person's pick, or Add a user: the account is set (B.wholeMac), or System Settings opens for a new one.
-// Read-only: taskbox lists the accounts and never makes, changes or logs in to one. The pick is a safety setting,
+// Read-only: Workshop lists the accounts and never makes, changes or logs in to one. The pick is a safety setting,
 // so it comes with the person's yes (person.ts); without one the answer is needs-person, and the app or the
 // command line asks for it.
 async function chooseWholeMac(a: Agent, h: SetupHost, ans: SetupAnswers, proof?: Proof): Promise<{ ok: false; why: string; code?: Code; person?: ProofAction } | { ok: true; added?: true } | undefined> {
@@ -168,7 +168,7 @@ export async function setup(a: Agent, h: SetupHost, b: Binding, version: string,
   }
   const done = (ask?: SetupAsk): SetupResult => ({ ok: true, steps: steps(a), offered: offerRows(a.model), installed: m().install.state === "installed", ...(ask ? { ask } : {}) });
   if (m().install.state !== "setting-up") {
-    // Set up already: the whole-Mac account can still be chosen (taskbox setup --whole-mac-account, an older Mac).
+    // Set up already: the whole-Mac account can still be chosen (workshop setup --whole-mac-account, an older Mac).
     const chose = await chooseWholeMac(a, h, ans, proof);
     return chose && !chose.ok ? chose : done();
   }
@@ -222,7 +222,7 @@ export const steps = (a: Agent): StepView[] => SETUP_STEPS.map((s) => ({ step: s
 // What each offered service needs, judged on the agent's turn, so it ticks off by itself: Tart downloads while
 // setup goes on, and GitHub ticks off once it's connected. One judging of each at a time; one waiting on the
 // person is judged again every 15 s, a failed one each minute. GitHub is read again each minute once met too, as
-// nothing else tells taskbox its installation changed (repositories, uninstalled, suspended); force reads it now,
+// nothing else tells Workshop its installation changed (repositories, uninstalled, suspended); force reads it now,
 // when the person looks (the recheck op). Each judging is recorded with its time, even when nothing changed.
 const AGAIN_MS: Record<Need, Partial<Record<NeedState, number>>> = {
   tools: { "waiting-on-you": 15_000, failed: 60_000, done: Infinity },

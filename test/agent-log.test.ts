@@ -1,4 +1,4 @@
-// taskbox's own log (diagnose.ts agentLog): a JSON line each, with its level; only this account can open its folder
+// Workshop's own log (diagnose.ts agentLog): a JSON line each, with its level; only this account can open its folder
 // or read it, and it moves aside past its limit, keeping one older file, so it never grows without end. A follow
 // carries on in the new file. An older version's text lines still read, by time too.
 import { expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { tmp } from "./tmpclean.ts";
 const mode = (p: string) => statSync(p).mode & 0o777;
 
 test("its folder is 0700 and the file 0600, an older install's wider modes made narrow", () => {
-  const dir = join(tmp("agent-log-"), "taskbox");
+  const dir = join(tmp("agent-log-"), "workshop");
   mkdirSync(dir, { mode: 0o755 });
   const file = join(dir, "agent.log");
   writeFileSync(file, "", { mode: 0o644 });
@@ -41,7 +41,7 @@ test("a JSON line each: its time first, its level and any attrs; read as text fo
   const file = join(tmp("agent-log-"), "agent.log");
   let t = Date.UTC(2026, 11, 12, 9);
   const log = agentLog(file, () => t);
-  log("taskbox 4.1.0 started on box");
+  log("Workshop 4.1.0 started on box");
   t += 1000;
   log("GitHub: no answer", "warn");
   t += 1000;
@@ -50,7 +50,7 @@ test("a JSON line each: its time first, its level and any attrs; read as text fo
   log("job-1: its commit is abc123", "info", { item: "job-1", level: "ignored", time: "ignored" });
   const raw = readFileSync(file, "utf8").trim().split("\n");
   expect(raw.map((l) => JSON.parse(l))).toEqual([
-    { time: "2026-12-12T09:00:00.000Z", level: "info", msg: "taskbox 4.1.0 started on box" },
+    { time: "2026-12-12T09:00:00.000Z", level: "info", msg: "Workshop 4.1.0 started on box" },
     { time: "2026-12-12T09:00:01.000Z", level: "warn", msg: "GitHub: no answer" },
     { time: "2026-12-12T09:00:02.000Z", level: "bug", msg: "bug: effect failed: x. This is a bug to report" },
     { time: "2026-12-12T09:00:03.000Z", level: "info", msg: "job-1: its commit is abc123", item: "job-1" },
@@ -59,7 +59,7 @@ test("a JSON line each: its time first, its level and any attrs; read as text fo
   const r = readLog(file, { lines: 100 });
   // Text: the time, then the line; how bad when it's more than news, said once.
   expect(logLines(r.text).split("\n")).toEqual([
-    "2026-12-12T09:00:00.000Z taskbox 4.1.0 started on box",
+    "2026-12-12T09:00:00.000Z Workshop 4.1.0 started on box",
     "2026-12-12T09:00:01.000Z warn: GitHub: no answer",
     "2026-12-12T09:00:02.000Z bug: effect failed: x. This is a bug to report",
     "2026-12-12T09:00:03.000Z job-1: its commit is abc123",

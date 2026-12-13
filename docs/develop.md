@@ -1,11 +1,11 @@
-# Developing and releasing taskbox
+# Developing and releasing workshop
 
 Each workflow is one command; each says every step as it runs, what to do when one fails, and cleans up after itself. Owner-only commands run in the owner's own Terminal app, from an up-to-date clone.
 
 ## Every day
 
 - **Set up and check:** `scripts/check.sh` brings bun at its pin, installs, and runs the typecheck, the generated-copy and spec checks and the tests. `--affected` runs only the tests the change reaches; `--on MAC` runs it in a fresh macOS VM on a paired Mac. CI runs the whole suite.
-- **Try something:** `app/build.sh` builds Taskbox Dev in `app/build.noindex`, an app of its own that never touches the installed one. `taskbox run --kind macos --no-secrets -- CMD` runs anything in a VM that is deleted afterwards.
+- **Try something:** `app/build.sh` builds Workshop Dev in `app/build.noindex`, an app of its own that never touches the installed one. `workshop run --kind macos --no-secrets -- CMD` runs anything in a VM that is deleted afterwards.
 - **Clean up:** `scripts/clean.sh` lists what the scripts left (old downloads, builds, temp folders, stopped self-test VMs, merged branches); `--yes` removes it.
 
 ## Pins

@@ -1,4 +1,4 @@
-// Setting up a Mac to release taskbox: bun release/setup.ts, run by the owner in the Terminal app from a clone.
+// Setting up a Mac to release workshop: bun release/setup.ts, run by the owner in the Terminal app from a clone.
 // Safe to run again any time: it checks what is there and only asks about what isn't.
 // bun release/setup.ts --check: every key, identity, secret and setting a release needs, checked and changed in
 // no way, with no secret printed (docs/secrets.md lists them all): what is missing, different or near expiry says
@@ -97,7 +97,7 @@ export async function tools(d: Deps): Promise<void> {
   d.out(`  command line tools: ${x.stdout.trim()}`);
   d.out("checking bun is at its pin ...");
   if (d.bunVersion !== d.bunPin)
-    throw new Stop(`this is bun ${d.bunVersion}; taskbox pins ${d.bunPin} (versions.json). Run it with the pinned bun instead: "$(scripts/fetch.sh bun)/bun-darwin-aarch64/bun" release/setup.ts (fetch.sh downloads it once and checks its SHA-256).`);
+    throw new Stop(`this is bun ${d.bunVersion}; Workshop pins ${d.bunPin} (versions.json). Run it with the pinned bun instead: "$(scripts/fetch.sh bun)/bun-darwin-aarch64/bun" release/setup.ts (fetch.sh downloads it once and checks its SHA-256).`);
   d.out(`  bun ${d.bunVersion}`);
 }
 
@@ -138,7 +138,7 @@ export async function sparkleKey(d: Deps): Promise<string> {
 
 async function backup(d: Deps): Promise<void> {
   for (;;) {
-    const f = expand(await answer(d, "Where to write the key's backup file (for example a USB drive: /Volumes/NAME/taskbox-sparkle-key)? "));
+    const f = expand(await answer(d, "Where to write the key's backup file (for example a USB drive: /Volumes/NAME/workshop-sparkle-key)? "));
     if (d.exists(f)) {
       d.out(`  there is already a file at ${f}; generate_keys won't overwrite it. Pick another path.`);
       continue;
@@ -171,7 +171,7 @@ export async function checkPin(d: Deps, key: string): Promise<void> {
     d.out(`  !!! pinned: ${pinned}`);
     d.out(`  !!! yours:  ${key}`);
     d.out("  !!! Macs on the current release take updates only from the pinned key. Changing it means every Mac must");
-    d.out("  !!! reinstall taskbox by hand. If you have the pinned key's backup, restore it instead (generate_keys -f).");
+    d.out("  !!! reinstall Workshop by hand. If you have the pinned key's backup, restore it instead (generate_keys -f).");
     d.out("");
     if ((await answer(d, "Type replace to open a PR that pins your key instead, or anything else to leave the pin: ")) !== "replace") {
       d.out(`  left as it is. To change it by hand: ${change}`);
@@ -286,7 +286,7 @@ export async function setup(d: Deps): Promise<number> {
     }
     const code = await d.setupGithub();
     if (code !== 0) throw new Stop("release/setup-github.sh stopped (its message is above).");
-    d.out("done: this Mac can release taskbox.");
+    d.out("done: this Mac can release workshop.");
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
@@ -345,7 +345,7 @@ if (import.meta.main) {
   };
   const args = process.argv.slice(2);
   if (args.length > 1 || (args[0] && args[0] !== "--check")) {
-    console.log("usage: bun release/setup.ts [--check]   (set up this Mac to release taskbox; --check only checks, and changes nothing)");
+    console.log("usage: bun release/setup.ts [--check]   (set up this Mac to release workshop; --check only checks, and changes nothing)");
     process.exit(2);
   }
   await guardClone(args[0] === "--check");
@@ -353,7 +353,7 @@ if (import.meta.main) {
     gh: async (a) => (Bun.which("gh") ? spawn(["gh", ...a]) : { code: 127, stdout: "", stderr: "gh: not found" }),
     tool: (p, a) => spawn([p, ...a]),
     generateKeys: async (a) => inherit([(gk ??= await sparkleTool(root, "generate_keys", (l) => console.log(l))), ...a]),
-    setupGithub: (a = []) => Bun.spawn(["/bin/bash", join(root, "release", "setup-github.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, TASKBOX_CLONE_CHECKED: "1" } }).exited,
+    setupGithub: (a = []) => Bun.spawn(["/bin/bash", join(root, "release", "setup-github.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, WORKSHOP_CLONE_CHECKED: "1" } }).exited,
     root,
     bunVersion: Bun.version,
     bunPin: versions.bun.version,

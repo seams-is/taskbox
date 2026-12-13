@@ -1,14 +1,14 @@
-// The release channel: seams-is/releases serves taskbox's signed feed at app/Info.plist's SUFeedURL
-// (https://releases.seams.is/taskbox/appcast.xml). It takes a feed only by a PR its own feed.ts opens with auto-merge
-// on; its CI merges it only if the feed is signed by the key its namespaces.json pins for taskbox
+// The release channel: seams-is/releases serves Workshop's signed feed at app/Info.plist's SUFeedURL
+// (https://releases.seams.is/workshop/appcast.xml). It takes a feed only by a PR its own feed.ts opens with auto-merge
+// on; its CI merges it only if the feed is signed by the key its namespaces.json pins for workshop
 // (scheme sparkle), then deploys it.
 import { join } from "node:path";
 import { bundleVersion, itemsOf } from "./appcast.ts";
 import type { Run } from "./publish.ts";
 
 export const CHANNEL = "seams-is/releases";
-export const NAMESPACE = "taskbox";
-const FEED_FILE = `site/${NAMESPACE}/appcast.xml`; // where feed.ts puts taskbox's feed in the channel
+export const NAMESPACE = "workshop";
+const FEED_FILE = `site/${NAMESPACE}/appcast.xml`; // where feed.ts puts Workshop's feed in the channel
 
 export interface ChannelDeps {
   gh(args: string[]): Promise<Run>;
@@ -18,7 +18,7 @@ export interface ChannelDeps {
 
 const why = (r: Run) => (r.stderr.trim() || r.stdout.trim()).split("\n").pop()?.slice(0, 200) || `exit ${r.code}`;
 
-// Why the channel wouldn't take a feed signed by key, or undefined: its namespaces.json must give taskbox the
+// Why the channel wouldn't take a feed signed by key, or undefined: its namespaces.json must give Workshop the
 // sparkle scheme and that key.
 // Read before anything is signed or changed, so a release is never left served on one feed only.
 export async function channelKeyProblem(d: Pick<ChannelDeps, "gh">, key: string): Promise<string | undefined> {
@@ -35,7 +35,7 @@ export async function channelKeyProblem(d: Pick<ChannelDeps, "gh">, key: string)
   return undefined;
 }
 
-// Puts file up as taskbox's feed: a fresh clone of the channel, then its `bun feed.ts publish`, which checks the
+// Puts file up as Workshop's feed: a fresh clone of the channel, then its `bun feed.ts publish`, which checks the
 // signature, opens a PR and turns on auto-merge. The PR's URL, or why it couldn't.
 export async function putFeed(d: ChannelDeps, file: string): Promise<{ url: string } | { problem: string }> {
   const dir = join(d.work, "releases");

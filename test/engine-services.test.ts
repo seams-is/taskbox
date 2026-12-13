@@ -87,7 +87,7 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
   const head = { installer: done, offers: done, account: done, checks: done, tailscale: done };
 
   test("waiting for GitHub: the update brings it out set up, with nothing asked", () => {
-    const s = rc2({ ...head, tools: done, agent: done, github: { state: "waiting-on-you", detail: "Connect GitHub: taskbox connect github ORG" }, pair: { state: "pending" } });
+    const s = rc2({ ...head, tools: done, agent: done, github: { state: "waiting-on-you", detail: "Connect GitHub: workshop connect github ORG" }, pair: { state: "pending" } });
     const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     expect(Object.keys(b.m.install.setup)).toEqual([...SETUP_STEPS]);
     expect(b.m.settings.needs).toEqual({ tools: { state: "done" }, github: { state: "waiting-on-you" } });

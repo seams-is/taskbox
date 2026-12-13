@@ -17,4 +17,4 @@ Every one a release needs, in one place. `bun release/setup.ts --check` checks t
 | **Workflow token** | GitHub: read-only by default; each workflow asks for more per job (tested in `test/release-workflow.test.ts`) | every workflow | `setup-github.sh` | n/a | n/a | n/a |
 | **The owner's gh login** | gh's own store | `setup.ts`, `tag.ts`, `publish.ts`, `rollback.ts` | `gh auth login`; pushing workflow files needs `gh auth refresh -s workflow` | n/a | `gh auth logout`, or GitHub, Settings, Applications | log in again |
 
-Not release material: each Mac's own keys (its device key and the person key, in its Secure Enclave and keychain) are made by taskbox and never leave that Mac; a GitHub App's key lives in that Mac's taskbox folder (`github/app.pem`), made by `taskbox connect github`, and is revoked in the App's settings on GitHub.
+Not release material: each Mac's own keys (its device key and the person key, in its Secure Enclave and keychain) are made by Workshop and never leave that Mac; a GitHub App's key lives in that Mac's Workshop folder (`github/app.pem`), made by `workshop connect github`, and is revoked in the App's settings on GitHub.

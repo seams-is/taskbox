@@ -7,7 +7,7 @@ import { channelOf, parseStatement, parseVersion, type Statement, statementText,
 const words = {
   draftNotAVersion: (version: string) => `${version} isn't a release version`,
   draftNoRevokeList: (asset: string) => `the release carries no ${asset}`,
-  draftStatementUnreadable: "the statement isn't one taskbox reads: check each value",
+  draftStatementUnreadable: "the statement isn't one Workshop reads: check each value",
 } as const;
 
 // The newest answers version a statement declares (N in ANSWERS).
@@ -25,7 +25,7 @@ export function draftStatement(o: { version: string; commit: string; tree: strin
   if (o.assets[REVOKES] === undefined) throw new Error(words.draftNoRevokeList(REVOKES));
   const s: Statement = {
     v: 1,
-    name: "taskbox",
+    name: "workshop",
     version: o.version,
     channel: channelOf(o.version),
     tag: tagOf(o.version),

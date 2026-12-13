@@ -20,7 +20,7 @@ const SIGN_IN = say("tailscale.sign-in");
 export interface TailscaleDeps {
   run: Runner;
   fetch: Fetch;
-  support: string; // ~/Library/Application Support/taskbox
+  support: string; // ~/Library/Application Support/workshop
   app?: string;
   exists(path: string): boolean;
 }
@@ -54,7 +54,7 @@ export async function openTailscale(d: TailscaleDeps): Promise<string> {
   return store ? say("tailscale.store-open", { signIn }) : say("tailscale.install-from", { signIn });
 }
 
-// Tailscale's newest pkg, downloaded into taskbox's own folder and checked; or why not.
+// Tailscale's newest pkg, downloaded into Workshop's own folder and checked; or why not.
 async function installer(d: TailscaleDeps): Promise<{ pkg: string } | string> {
   const dir = tailscaleDir(d.support);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

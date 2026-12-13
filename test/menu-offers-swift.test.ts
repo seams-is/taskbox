@@ -10,7 +10,7 @@ import { listen } from "../src/shell/socket.ts";
 import { appSources, buildSwift } from "./swift-kit.ts";
 import { offersId } from "../src/shell/person.ts";
 
-const dir = mkdtempSync("/tmp/tb-menu-"); // short: the socket's path has a length limit
+const dir = mkdtempSync("/tmp/wk-menu-"); // short: the socket's path has a length limit
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // switch's knob is the brightest grey on the right. It prints the knobs' boxes, clicks each, and prints them again with
@@ -131,7 +131,7 @@ describeOnScreen("the menu's offer switches", () => {
       write(offers.host ? { ok: false, why: "host jobs refused here for this test" } : { ok: true });
       end();
     }, () => {});
-    const run = Bun.spawn([bin, process.env.MENU_PNG ?? ""], { env: { ...process.env, TASKBOX_SOCKET: socket }, stdout: "pipe", stderr: "pipe" });
+    const run = Bun.spawn([bin, process.env.MENU_PNG ?? ""], { env: { ...process.env, WORKSHOP_SOCKET: socket }, stdout: "pipe", stderr: "pipe" });
     const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
     const code = await run.exited;
     if (code !== 0) throw new Error(`the harness ended with ${code}:\n${out}\n${err}`);

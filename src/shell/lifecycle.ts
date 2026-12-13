@@ -1,5 +1,5 @@
-// The install's own effects. Taskbox.app updates itself (Sparkle), so none of them updates. Removal ends the work here,
-// deletes taskbox's VMs and images when the person chose Remove everything (remove-data.ts), then the app's --remove (app/Sources/Remove.swift) removes this account's files and keys, and the pkg's root parts
+// The install's own effects. Workshop.app updates itself (Sparkle), so none of them updates. Removal ends the work here,
+// deletes Workshop's VMs and images when the person chose Remove everything (remove-data.ts), then the app's --remove (app/Sources/Remove.swift) removes this account's files and keys, and the pkg's root parts
 // (Softnet, the CLI link, the machine-wide binding) with one admin approval.
 import type { Log } from "./diagnose.ts";
 import { rmSync, writeFileSync } from "node:fs";
@@ -44,7 +44,7 @@ export const lifecycle = (d: LifecycleDeps): Lifecycle => ({
           if (r.deleted.length) d.log(say("lifecycle.removed-data", { n: r.deleted.length, names: r.deleted.map((x) => x.name).join(", ") }));
           for (const x of r.left) d.log(say("lifecycle.not-removed-data", { name: x.name, why: x.why ?? "" }), "error");
         }
-        // The App's key goes with taskbox; the App itself stays on GitHub, and Remove names the page that deletes it.
+        // The App's key goes with workshop; the App itself stays on GitHub, and Remove names the page that deletes it.
         try {
           d.githubKey?.forget();
         } catch (x) {

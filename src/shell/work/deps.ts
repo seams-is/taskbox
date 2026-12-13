@@ -8,6 +8,7 @@ import type { WorkOrder } from "./order.ts";
 import type { Procs } from "./proc.ts";
 import type { Tart } from "./tart.ts";
 import { say } from "../../copy/copy.ts";
+import { oldJobVars } from "../old-name.ts";
 
 export interface WorkDeps {
   procs: Procs;
@@ -48,5 +49,5 @@ export function secretsProblem(d: WorkDeps, it: Item, o: WorkOrder): string | un
 
 // The variables a command gets: its own, its secrets where allowed, and where it runs.
 export function varsOf(d: WorkDeps, it: Item, o: WorkOrder, work: string): Record<string, string> {
-  return { ...(o.env ?? {}), ...(it.noSecrets || d.noSecrets() ? {} : (o.secrets ?? {})), TASKBOX_ITEM: it.id, TASKBOX_WORK: work };
+  return { ...(o.env ?? {}), ...(it.noSecrets || d.noSecrets() ? {} : (o.secrets ?? {})), ...oldJobVars(it.id, work), WORKSHOP_ITEM: it.id, WORKSHOP_WORK: work }; // oldJobVars: the rename release only
 }

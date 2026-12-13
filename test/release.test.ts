@@ -17,14 +17,14 @@ const ST = statementFor("3.0.1");
 
 function release(o: { signer?: ReturnType<typeof keyPair>; pinned?: string; statement?: string; namespace?: string; flags?: number } = {}) {
   const owner = keyPair();
-  const dir = tmp("taskbox-verify-");
+  const dir = tmp("workshop-verify-");
   const statement = new TextEncoder().encode(o.statement ?? statementText(ST));
   const sig = sshsig(o.signer ?? owner, statement, { namespace: o.namespace ?? NAMESPACE, flags: o.flags });
   const signers = join(dir, "allowed_signers");
   writeFileSync(signers, o.pinned ?? `# a release key\n${owner.line}`);
   const sigPath = join(dir, "statement.json.sig");
   writeFileSync(sigPath, sig);
-  return { statement, signature: new TextEncoder().encode(sig), tarball: TGZ, sigPath, signers, workRoot: tmp("taskbox-work-"), installed: { version: "3.0.0" } as { version: string; sha256?: string } | null, owner };
+  return { statement, signature: new TextEncoder().encode(sig), tarball: TGZ, sigPath, signers, workRoot: tmp("workshop-work-"), installed: { version: "3.0.0" } as { version: string; sha256?: string } | null, owner };
 }
 
 describe("verifying a release with ssh-keygen", () => {
@@ -67,7 +67,7 @@ describe("verifying a release with ssh-keygen", () => {
     expect((await verifyRelease(real, { ...rc, channel: "beta" })).ok).toBe(true);
   }, 20_000);
 
-  test("no presence flag fails: taskbox checks it, since ssh-keygen doesn't", async () => {
+  test("no presence flag fails: Workshop checks it, since ssh-keygen doesn't", async () => {
     const r = release({ flags: 0 });
     expect((await real.run("/usr/bin/ssh-keygen", ["-Y", "verify", "-f", r.signers, "-I", "taskbox-release", "-n", NAMESPACE, "-s", r.sigPath], { stdin: r.statement })).code).toBe(0);
     expect(await verifyRelease(real, r)).toEqual({ ok: false, code: "signature", why: "the signature doesn't show its signer was present" });
@@ -75,10 +75,10 @@ describe("verifying a release with ssh-keygen", () => {
     expect(skFlags(release({ flags: 0x05 }).signature)).toBe(0x05);
   }, 20_000);
 
-  test("a release key made for taskbox's application takes only a signature made with its PIN; the box refuses one with a touch alone", async () => {
+  test("a release key made for Workshop's application takes only a signature made with its PIN; the box refuses one with a touch alone", async () => {
     const yk = keyPair({ app: RELEASE_APP });
     const touchOnly = release({ signer: yk, pinned: yk.line, flags: 0x01 });
-    // ssh-keygen passes it: its allowed signers file has no PIN rule, so taskbox reads the flag.
+    // ssh-keygen passes it: its allowed signers file has no PIN rule, so Workshop reads the flag.
     expect((await real.run("/usr/bin/ssh-keygen", ["-Y", "verify", "-f", touchOnly.signers, "-I", "taskbox-release", "-n", NAMESPACE, "-s", touchOnly.sigPath], { stdin: touchOnly.statement })).code).toBe(0);
     expect(await verifyRelease(real, touchOnly)).toEqual({ ok: false, code: "signature", why: "the signature doesn't show the security key checked its PIN" });
     expect(await verifySigned(real, { message: touchOnly.statement, signature: touchOnly.signature, pinned: yk.line, workRoot: touchOnly.workRoot })).toEqual({ ok: false, why: "the signature doesn't show the security key checked its PIN" });
@@ -93,13 +93,13 @@ describe("verifying a release with ssh-keygen", () => {
   }, 20_000);
 
   test("no replay: older fails, the same fails without --repair, and --repair takes only the recorded tarball", async () => {
-    expect(await verifyRelease(real, { ...release(), installed: { version: "3.0.2" } })).toEqual({ ok: false, code: "replay", why: "3.0.1 is older than the installed 3.0.2. Going back is taskbox rollback, to a kept install" });
+    expect(await verifyRelease(real, { ...release(), installed: { version: "3.0.2" } })).toEqual({ ok: false, code: "replay", why: "3.0.1 is older than the installed 3.0.2. Going back is workshop rollback, to a kept install" });
     expect(await verifyRelease(real, { ...release(), installed: { version: "3.0.1" } })).toMatchObject({ ok: false, code: "replay" });
     expect(await verifyRelease(real, { ...release(), installed: { version: "3.0.1", sha256: sha("other") }, repair: true })).toMatchObject({ ok: false, code: "replay", why: "3.0.1 isn't the tarball recorded at its install, so --repair won't take it" });
     expect((await verifyRelease(real, { ...release(), installed: { version: "3.0.1", sha256: sha(TGZ) }, repair: true })).ok).toBe(true);
     // An rc before its release is older.
     expect((await verifyRelease(real, { ...release(), installed: { version: "3.0.1-rc.3" } })).ok).toBe(true);
-    expect(await verifyRelease(real, { ...release(), installed: { version: "main" } })).toMatchObject({ ok: false, why: "the installed release has no version taskbox reads" });
+    expect(await verifyRelease(real, { ...release(), installed: { version: "main" } })).toMatchObject({ ok: false, why: "the installed release has no version Workshop reads" });
   }, 20_000);
 
   test("no jumps: two majors ahead fails", async () => {
@@ -110,7 +110,7 @@ describe("verifying a release with ssh-keygen", () => {
 
   test("minFrom names the release to install first", async () => {
     const r = release({ statement: statementText(statementFor("3.2.0", { minFrom: "3.1.0" })) });
-    expect(await verifyRelease(real, r)).toEqual({ ok: false, code: "min-from", why: "3.2.0 needs 3.1.0 or later first. taskbox update --to 3.1.0 installs it" });
+    expect(await verifyRelease(real, r)).toEqual({ ok: false, code: "min-from", why: "3.2.0 needs 3.1.0 or later first. workshop update --to 3.1.0 installs it" });
   }, 20_000);
 
   test("the settings' schema must be one the release reads", async () => {
@@ -121,7 +121,7 @@ describe("verifying a release with ssh-keygen", () => {
   test("a statement of a version this release doesn't know is refused by its version, though signed", async () => {
     const r = release({ statement: `${JSON.stringify({ ...ST, v: 2 })}\n` });
     expect(await verifyRelease(real, r)).toEqual({ ok: false, code: "statement", why: "the signed statement is version 2, which this release doesn't read" });
-    expect(await verifyRelease(real, release({ statement: '{"format":1}\n' }))).toEqual({ ok: false, code: "statement", why: "the signed statement isn't one taskbox reads" });
+    expect(await verifyRelease(real, release({ statement: '{"format":1}\n' }))).toEqual({ ok: false, code: "statement", why: "the signed statement isn't one Workshop reads" });
   }, 20_000);
 
   test("ssh-keygen checks the downloaded bytes, from a folder of verifyRelease's own, removed after", async () => {
@@ -136,14 +136,14 @@ describe("verifying a release with ssh-keygen", () => {
   test("no pinned key, or an odd signers file, verifies nothing, before ssh-keygen runs", async () => {
     const never: VerifyDeps = { run: async () => { throw new Error("ssh-keygen ran"); } };
     expect(await verifyRelease(never, release({ pinned: "# nothing yet\n" }))).toEqual({ ok: false, code: "signature", why: "no release key is pinned yet" });
-    expect(await verifyRelease(never, release({ pinned: `* ${keyPair().line}` }))).toEqual({ ok: false, code: "signature", why: "the signers file has a line taskbox doesn't take" });
+    expect(await verifyRelease(never, release({ pinned: `* ${keyPair().line}` }))).toEqual({ ok: false, code: "signature", why: "the signers file has a line Workshop doesn't take" });
     expect(await verifyRelease(never, { ...release(), signers: undefined, pinned: "# none\n" })).toMatchObject({ ok: false, why: "no release key is pinned yet" });
   });
 
   test("a folder that can't be made refuses the release; ssh-keygen's own failure throws", async () => {
     const never: VerifyDeps = { run: async () => { throw new Error("ssh-keygen ran"); } };
-    expect(await verifyRelease(never, { ...release(), workRoot: join(tmpdir(), "taskbox-no-such-folder", "x") })).toEqual({ ok: false, code: "signature", why: "taskbox couldn't write the files ssh-keygen checks" });
-    const workRoot = tmp("taskbox-work-");
+    expect(await verifyRelease(never, { ...release(), workRoot: join(tmpdir(), "workshop-no-such-folder", "x") })).toEqual({ ok: false, code: "signature", why: "Workshop couldn't write the files ssh-keygen checks" });
+    const workRoot = tmp("workshop-work-");
     await expect(verifyRelease({ run: async () => { throw new Error("spawn failed"); } }, { ...release(), workRoot })).rejects.toThrow("spawn failed");
     expect(readdirSync(workRoot)).toEqual([]);
   });
@@ -211,10 +211,10 @@ describe("the statement", () => {
   test("is shown with its PR, merge date, commit, tarball and assets", () => {
     expect(describeStatement(ST)).toEqual([
       "  Release: 3.0.1 (stable)",
-      "  PR:      #61 on taskbox's repo",
+      "  PR:      #61 on Workshop's repo",
       "  Merged:  2026-11-30 10:00 UTC",
       `  Commit:  ccccccc (${"c".repeat(40)})`,
-      `  Tarball: taskbox-v3.0.1.tar.gz, SHA-256 ${ST.sha256}`,
+      `  Tarball: workshop-v3.0.1.tar.gz, SHA-256 ${ST.sha256}`,
       `  Asset:   tailscale-1.104.5.tar.gz, SHA-256 ${sha(ASSET)}`,
     ]);
   });

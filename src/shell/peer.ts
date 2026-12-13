@@ -56,7 +56,7 @@ export function unreachedWhy(peer: string, x: unknown): string {
   const e = (x ?? {}) as { name?: unknown; code?: unknown; message?: unknown };
   const words = `${String(e.code ?? "")} ${String(e.message ?? "")}`;
   if (e.name === "TimeoutError" || e.name === "AbortError" || /timed? ?out/i.test(words)) return say("peer.slow", { peer });
-  // Refused, or closed by that Mac mid-answer (Taskbox quit there while a request was open): its network answered.
+  // Refused, or closed by that Mac mid-answer (Workshop quit there while a request was open): its network answered.
   if (/refused|ECONNRESET/i.test(words)) return say("peer.refused", { peer });
   return say("peer.unreached", { peer });
 }
@@ -327,7 +327,7 @@ export class Peers {
   // What an unpaired Mac may read: enough to add this one (setup's step), nothing about its work.
   hello(): Record<string, unknown> {
     const s = status(this.a.model, this.a.now);
-    return { taskbox: 1, name: this.me, protocol: PROTOCOL, ops: OPS, version: this.a.model.install.version, install: s.install, ...(s.setup ? { setup: s.setup } : {}) };
+    return { workshop: 1, name: this.me, protocol: PROTOCOL, ops: OPS, version: this.a.model.install.version, install: s.install, ...(s.setup ? { setup: s.setup } : {}) };
   }
 
   // A request on /v1, from the address it came from.
@@ -394,7 +394,7 @@ export class Peers {
     const o = open(raw, me, this.a.now, keyOf);
     const msg = (body: Record<string, unknown>, extra: Partial<Message> = {}) => ({ ...replyTo(me, peek!, this.a.now, body), ...extra });
     if (!o.ok) {
-      // A reveal for a pairing whose nonce is gone here: it expired (5 min, or taskbox restarted).
+      // A reveal for a pairing whose nonce is gone here: it expired (5 min, or Workshop restarted).
       if (o.code === "not-paired" && peek?.kind === "pair-reveal") return { reply: unsigned(say("pair.expired", { peer: me }), "not-paired") };
       // open() checked its form, its time and that it's for this Mac before it looked for a key.
       if (o.code === "not-paired" && from !== undefined) {
@@ -593,7 +593,7 @@ export class Peers {
       return { ok: false, why: unreachedWhy(address, x) };
     }
     const peer = hi?.name;
-    if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: say("pair.not-taskbox", { address }) };
+    if (hi?.workshop !== 1 || typeof peer !== "string") return { ok: false, why: say("pair.not-workshop", { address }) };
     if (peer === this.me) return { ok: false, why: say("pair.this-mac") };
     if ((a.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: say("pair.busy", { me: this.me }) };
     const myPerson = a.myPerson();
@@ -644,7 +644,7 @@ export class Peers {
 
   // The person compared the code this Mac showed with the other Mac's, and said yes with Touch ID or the password
   // here; code is the one shown. Only then is the key the code was computed over pinned (the engine keeps it), and
-  // the address it came from kept. A pairing whose nonce is gone (5 min passed, or taskbox restarted) has expired:
+  // the address it came from kept. A pairing whose nonce is gone (5 min passed, or Workshop restarted) has expired:
   // it ends here too, and the person starts again.
   confirm(peer: string, code: string, proof?: Proof): Answer {
     const a = this.a;

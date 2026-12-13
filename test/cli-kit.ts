@@ -34,7 +34,7 @@ export function cliFor(a: Agent, o: { cwd?: string; folders?: string[]; env?: Re
   const call = async (req: Record<string, unknown>) => {
     let got: Record<string, unknown> = {};
     const p = run(req, (v) => ((got = v), false));
-    // Taskbox.app, as it answers an ask: the person's yes, with this Mac's person key (app: false, nobody there).
+    // Workshop.app, as it answers an ask: the person's yes, with this Mac's person key (app: false, nobody there).
     const k = req.op === "ask-person" && o.app !== false ? a.asking : undefined;
     if (k) {
       const e = k.event as { offers: Offers; caps?: Record<WorkKind, number> };

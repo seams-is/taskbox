@@ -22,7 +22,7 @@ function saved(rc5 = false): { path: string; at: number } {
   }
   b.serve({ id: "web" });
   b.ok({ type: "service-live", id: "web", url: URL });
-  const path = join(tmp("taskbox-state-"), "state.json");
+  const path = join(tmp("workshop-state-"), "state.json");
   save(path, b.m, freshShell());
   if (rc5) {
     // What rc.5 wrote: mid-update, no whole-Mac account step, no Private offer, no folders' times.
@@ -59,7 +59,7 @@ describe("an old state loads, and the first step catches it up", () => {
     expect(m.install.setup["whole-mac"]).toBeDefined();
   });
 
-  test("taskbox off for a week: the same, from today's state", () => {
+  test("Workshop off for a week: the same, from today's state", () => {
     const { path, at } = saved();
     const { m } = startLater(path, at + 7 * D + H);
     expect(m.items.old!.filesGone).toBe(true);

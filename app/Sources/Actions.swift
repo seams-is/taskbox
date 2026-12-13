@@ -1,5 +1,5 @@
 // What a button does outside the engine: a person's yes (Touch ID or the password), and opening the Mac's own apps
-// and Settings panes. taskbox changes no macOS setting; it only opens the pane where the person can.
+// and Settings panes. Workshop changes no macOS setting; it only opens the pane where the person can.
 import AppKit
 import ServiceManagement
 
@@ -18,7 +18,7 @@ enum Person {
 
   private static func sign(me: String, on: String, action: String, id: String, reason: String?) async -> Result<[String: Any], PersonKey.Failure> {
     let at = Int64(Date().timeIntervalSince1970 * 1000)
-    let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
+    let text = "workshop-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
     let reason = reason ?? [
       "approve": Copy.appSheetApprove(id: id, mac: on), "deny": Copy.appSheetDeny(id: id, mac: on), "confirm-code": Copy.appSheetPair(mac: id),
       "set-up-again": Copy.appSheetSetUpAgain(mac: on), "remove": Copy.appSheetRemove(mac: on), "set-offers": Copy.appSheetSetOffers(mac: on),
@@ -137,8 +137,8 @@ enum Person {
   }
 }
 
-// A change asked for at this Mac's command line that only its person may make (taskbox offer, the whole-Mac
-// account in taskbox setup, or taskbox export's collector): macOS's own sheet asks for Touch ID or the password at once, naming every setting it would set, and the answer goes back to the
+// A change asked for at this Mac's command line that only its person may make (workshop offer, the whole-Mac
+// account in workshop setup, or workshop export's collector): macOS's own sheet asks for Touch ID or the password at once, naming every setting it would set, and the answer goes back to the
 // background process, which makes the change with the yes, or tells the command line why not. Once per ask.
 @MainActor
 enum PersonAsks {
@@ -146,7 +146,7 @@ enum PersonAsks {
 
   static func update(_ s: Snapshot) {
     guard let a = s.asking, !answered.contains(a.id) else { return }
-    // What the yes names: the settings (taskbox offer), or the whole-Mac account (taskbox setup).
+    // What the yes names: the settings (workshop offer), or the whole-Mac account (workshop setup).
     let yes: (action: String, id: String, reason: String)
     if a.event.type == "set-offers", let offers = a.event.offers, let name = a.wholeMac?.name {
       let both = Copy.appPersonBoth(offers: Person.offersReason(me: s.name, offers: offers, caps: a.event.caps), name: name)
@@ -156,7 +156,7 @@ enum PersonAsks {
     } else if a.event.type == "set-whole-mac", let name = a.event.account?.name {
       yes = ("set-whole-mac", name, Copy.appPersonAskedSetup(reason: Copy.appPersonWholeMac(mac: s.name, name: name)))
     } else if a.event.type == "set-export", let url = a.event.endpoint {
-      // taskbox export: the yes names the collector (proofId in src/shell/person.ts), as the sheet does.
+      // workshop export: the yes names the collector (proofId in src/shell/person.ts), as the sheet does.
       yes = ("set-export", url, Copy.appPersonExport(mac: s.name, url: url))
     } else {
       return
@@ -223,7 +223,7 @@ enum Open {
       if here { log(); return Copy.appFixReportHere(log: Report.log) }
       return Copy.appFixReportThere(mac: mac, log: Report.log)
     case "Open installer":
-      NSWorkspace.shared.open(URL(string: "https://github.com/seams-is/taskbox/releases/latest")!)
+      NSWorkspace.shared.open(URL(string: "https://github.com/seams-is/workshop/releases/latest")!)
       return here ? Copy.appFixInstallerHere : Copy.appFixInstallerThere(mac: mac)
     // A paired Mac on v4.0.0-rc.5 waits for an admin (src/engine/view.ts): its notice holds the command to run there.
     case "Install as an admin":

@@ -1,8 +1,8 @@
-// taskbox's own health, kept by the agent from its start: how much memory and CPU it uses, the menu app's memory
+// Workshop's own health, kept by the agent from its start: how much memory and CPU it uses, the menu app's memory
 // (read by its pid, procstats.ts other), the jobs that ended and how long they took, the work here now and the paired Macs by reach.
 // Counters run from this process's start; gauges are read from the model when asked. Names, units and attributes
 // are OpenTelemetry's (semconv 1.45: process and CI/CD metrics), in METRICS, so an OTLP exporter maps a snapshot
-// one to one. Nothing here is sent anywhere unless the person sets a collector (otlp.ts): taskbox about and the report show it.
+// one to one. Nothing here is sent anywhere unless the person sets a collector (otlp.ts): workshop about and the report show it.
 import { awakeSince, isFinal, type Item, type Model, reach, type WorkKind, WORK_KINDS } from "../engine/index.ts";
 import { memoryOf, type ProcStats } from "./procstats.ts";
 import type { ExportStatus } from "./otlp.ts";
@@ -29,7 +29,7 @@ export type RunResult = (typeof RESULTS)[number];
 export type RunState = "pending" | "executing" | "finalizing";
 export type Histogram = { count: number; sum: number; buckets: number[] };
 
-// Taskbox.app as read now: its pid (from its watch's connection) and its own figures.
+// Workshop.app as read now: its pid (from its watch's connection) and its own figures.
 export type AppNow = { pid: number; uptime: number; footprint: number };
 
 export interface Snapshot {
@@ -47,14 +47,14 @@ export interface Snapshot {
   export?: ExportStatus; // the OTLP export's last result, while one is set (otlp.ts)
 }
 
-// Past these, the engine warns (check taskbox-memory; about 75 MB holds 5,000 items today) or the menu app does
+// Past these, the engine warns (check workshop-memory; about 75 MB holds 5,000 items today) or the menu app does
 // (check app-memory).
 export const ENGINE_WARN_BYTES = 250e6;
 export const APP_WARN_BYTES = 200e6;
 // A running job that wrote nothing and moved no step for this long of the Mac's awake time is stuck (check job-stuck).
 export const STUCK_MS = 60 * 60_000;
 
-// A reason taskbox gives in words (computed.ts REASONS), kept as error.type; any other is OTel's _OTHER, so a
+// A reason Workshop gives in words (computed.ts REASONS), kept as error.type; any other is OTel's _OTHER, so a
 // job's own words never become an attribute.
 const WORDS = ["interrupted", "timed-out", "prestart", "disk", "memory", "lost: vm", "lost: runner", "lost: process", "lost: server", "lost: tunnel"];
 const errorType = (reason: string) => {
@@ -81,7 +81,7 @@ export class Recorder {
   constructor(
     readonly start: number,
     private stats: () => ProcStats,
-    private app: () => AppNow | undefined = () => undefined, // none while Taskbox.app isn't open here
+    private app: () => AppNow | undefined = () => undefined, // none while Workshop.app isn't open here
   ) {}
 
   // An item reached a final state at now: counted once, by the agent as it applies the step that ended it.
@@ -124,7 +124,7 @@ export class Recorder {
     };
   }
 
-  // Which process is over its line: taskbox's own footprint, and Taskbox.app's while it is open.
+  // Which process is over its line: Workshop's own footprint, and Workshop.app's while it is open.
   memoryHigh(): { engine: boolean; app: boolean } {
     const app = this.app();
     return { engine: memoryOf(this.stats()) > ENGINE_WARN_BYTES, app: !!app && app.footprint > APP_WARN_BYTES };

@@ -26,14 +26,14 @@ export async function hashFile(file: string): Promise<{ size: number; sha256: st
   return { size, sha256: h.digest("hex") };
 }
 
-// taskbox's own images, pinned by digest in versions.json: a VM runs exactly the image this release was tested
+// Workshop's own images, pinned by digest in versions.json: a VM runs exactly the image this release was tested
 // with, never whatever a tag points at today. tag says where the digest was read; a newer one comes in by a
 // versions.json change in a PR (docs/release.md). A person's own --image runs as they gave it.
 export type ImagePin = { tag: string; image: string };
 export const IMAGES = (JSON.parse(EMBEDDED["versions.json"]) as { images: Record<"linux" | "macos" | "macosXcode", ImagePin> }).images;
 // What a VM job runs in when it names no image: one place, so the CLI and the executors agree.
 export const DEFAULT_IMAGES = { linux: IMAGES.linux.image, macos: IMAGES.macos.image } as const;
-// An image taskbox pulled: any of its own repositories (each pinned image's, and its tag's), by this release's
+// An image Workshop pulled: any of its own repositories (each pinned image's, and its tag's), by this release's
 // digest or an older one's: a :latest that releases before v4.0.0-rc.6 pulled by tag, or a digest a newer
 // versions.json replaced. An oldImage is one this release doesn't pin, which no job here needs. A person's own
 // images, of any other repository, are neither.
@@ -42,7 +42,7 @@ const repoOf = (name: string) => name.replace(/@sha256:[0-9a-f]+$/, "").replace(
 const OWN_REPOS = new Set(Object.values(IMAGES).flatMap((i) => [repoOf(i.image), repoOf(i.tag)]));
 export const ownImage = (name: string) => repoOf(name) !== name && OWN_REPOS.has(repoOf(name));
 export const oldImage = (name: string) => ownImage(name) && !PINNED.has(name);
-// The folder in the work folder whose contents come back as the job's outputs (taskbox run --out).
+// The folder in the work folder whose contents come back as the job's outputs (workshop run --out).
 export const OUT_DIR = "out";
 
 // A VM's image is a registry reference, host/path:tag or host/path@sha256:digest, never a VM already on this Mac.
@@ -50,7 +50,7 @@ const IMAGE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(
 export const imageProblem = (image: unknown): string | undefined =>
   typeof image === "string" && image.length <= 300 && IMAGE.test(image) ? undefined : say("order.image");
 
-// Why a folder can't be served (taskbox serve DIR), or undefined: never the disk, the home folder or a folder
+// Why a folder can't be served (workshop serve DIR), or undefined: never the disk, the home folder or a folder
 // above it, whose files would all be on the internet. Dotfiles are left out of what is sent (serve.ts codeIn).
 export function serveFolderProblem(dir: string, home: string): string | undefined {
   const d = normalize(dir).replace(/(.)\/+$/, "$1");

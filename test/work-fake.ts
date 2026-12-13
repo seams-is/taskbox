@@ -16,7 +16,7 @@ import { type RunnerHub, VmExecutor } from "../src/shell/work/vm.ts";
 import { tmp } from "./tmpclean.ts";
 
 export const TART = "/Users/builder/.tart/bin/tart.app/Contents/MacOS/tart";
-export const SOFTNET = "/Library/Application Support/Taskbox/network/softnet";
+export const SOFTNET = "/Library/Application Support/Workshop/network/softnet";
 export const UID = 501;
 
 export class FakeChild implements Child {
@@ -385,7 +385,7 @@ export function rig(): Rig {
 
 export function item(id: string, over: Partial<Item> = {}): Item {
   const kind = over.kind ?? "host";
-  return { id, kind, shape: "job", memoryGB: 8, state: "starting", holder: "the-box", from: "mac-b", queuedAt: 0, since: 0, ran: false, ...(kind !== "host" ? { vm: `tb-${id}` } : {}), ...over };
+  return { id, kind, shape: "job", memoryGB: 8, state: "starting", holder: "the-box", from: "mac-b", queuedAt: 0, since: 0, ran: false, ...(kind !== "host" ? { vm: `wk-${id}` } : {}), ...over };
 }
 
 // What the executors reported, but each job's checklist, which test/progress.test.ts follows on its own.

@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export async function inVerifyFolder<T>(root: string, o: { signers: string; signature: string | Uint8Array; readable?: boolean }, run: (f: { signers: string; signature: string }) => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(root, "taskbox-verify-"));
+  const dir = mkdtempSync(join(root, "workshop-verify-"));
   try {
     const mode = o.readable ? 0o644 : 0o600;
     chmodSync(dir, o.readable ? 0o755 : 0o700);

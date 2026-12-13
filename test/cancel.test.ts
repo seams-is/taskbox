@@ -10,7 +10,7 @@ const ok = (stdout = ""): Run => ({ code: 0, stdout, stderr: "" });
 const no = (stderr: string): Run => ({ code: 1, stdout: "", stderr });
 const V = "1.0.0-rc.2";
 const T = `v${V}`;
-const feedOf = (v: string) => Buffer.from(appcast({ version: v, zip: `Taskbox-v${v}.zip`, edSignature: "A".repeat(86) + "==", length: 9, date: new Date("2026-12-01T00:00:00Z") })).toString("base64");
+const feedOf = (v: string) => Buffer.from(appcast({ version: v, zip: `Workshop-v${v}.zip`, edSignature: "A".repeat(86) + "==", length: 9, date: new Date("2026-12-01T00:00:00Z") })).toString("base64");
 
 interface World {
   local?: boolean; // the tag in this clone
@@ -42,8 +42,8 @@ function world(o: World = {}) {
   const gh = async (a: string[]): Promise<Run> => {
     at(a);
     const j = a.join(" ");
-    if (j.startsWith(`api repos/seams-is/taskbox/git/ref/tags/${T}`)) return s.remote ? ok(`${"a".repeat(40)}\n`) : no("gh: Not Found (HTTP 404)");
-    if (j.startsWith(`api -X DELETE repos/seams-is/taskbox/git/refs/tags/${T}`)) return s.ruleset ? no("gh: Repository rule violations found\n\nCannot delete this tag (HTTP 422)") : ((s.remote = false), ok());
+    if (j.startsWith(`api repos/seams-is/workshop/git/ref/tags/${T}`)) return s.remote ? ok(`${"a".repeat(40)}\n`) : no("gh: Not Found (HTTP 404)");
+    if (j.startsWith(`api -X DELETE repos/seams-is/workshop/git/refs/tags/${T}`)) return s.ruleset ? no("gh: Repository rule violations found\n\nCannot delete this tag (HTTP 422)") : ((s.remote = false), ok());
     if (j.startsWith("run list")) return ok(s.run ? `55\t${s.run}\t${s.run === "completed" ? (s.cancelled ? "cancelled" : "success") : ""}\n` : "");
     if (j.startsWith("run cancel 55")) {
       if (s.run === "completed") return no("Cannot cancel a workflow run that is completed. (HTTP 409)");
@@ -60,9 +60,9 @@ function world(o: World = {}) {
     }
     if (j.startsWith(`release view ${T}`)) return s.release ? ok(JSON.stringify({ isDraft: s.release === "draft", assets: [{ name: "a.zip" }, { name: "a.pkg" }, { name: "appcast.xml" }] })) : no("release not found");
     if (j.startsWith(`release delete ${T}`)) return (s.release = undefined), ok();
-    if (j.startsWith("api repos/seams-is/releases/contents/site/taskbox/appcast.xml?ref=main")) return ok(feedOf(s.served ? V : "1.0.0-rc.1"));
-    if (j.startsWith("api repos/seams-is/releases/contents/site/taskbox/appcast.xml?ref=")) return ok(feedOf(V));
-    if (j.startsWith("pr list --repo seams-is/releases")) return ok(JSON.stringify(s.prOpen ? [{ number: 8, url: "https://github.com/seams-is/releases/pull/8", headRefName: "feed/taskbox-1", headRefOid: "f".repeat(40) }] : []));
+    if (j.startsWith("api repos/seams-is/releases/contents/site/workshop/appcast.xml?ref=main")) return ok(feedOf(s.served ? V : "1.0.0-rc.1"));
+    if (j.startsWith("api repos/seams-is/releases/contents/site/workshop/appcast.xml?ref=")) return ok(feedOf(V));
+    if (j.startsWith("pr list --repo seams-is/releases")) return ok(JSON.stringify(s.prOpen ? [{ number: 8, url: "https://github.com/seams-is/releases/pull/8", headRefName: "feed/workshop-1", headRefOid: "f".repeat(40) }] : []));
     if (j.startsWith("pr close 8 --repo seams-is/releases")) return (s.prOpen = false), ok();
     return no(`the fake gh doesn't know ${j}`);
   };
@@ -91,7 +91,7 @@ describe("cancel", () => {
     expect(said).toContain("  1. stop the release run 55 (in progress) and wait for it to end");
     expect(said).toContain(`  4. delete the tag ${T} in this clone`);
     expect(w.changed().map((c) => c.slice(0, 2).join(" "))).toEqual(["run cancel", "release delete", "api -X", "git tag"]);
-    expect(w.calls).toContainEqual(["api", "-X", "DELETE", `repos/seams-is/taskbox/git/refs/tags/${T}`]);
+    expect(w.calls).toContainEqual(["api", "-X", "DELETE", `repos/seams-is/workshop/git/refs/tags/${T}`]);
     expect(w.left()).toEqual(nothing);
     expect(w.said.at(-1)).toBe(`cancelled ${T}: nothing of it is left. To release ${V}: bun release/tag.ts ${V}`);
   });
@@ -105,12 +105,12 @@ describe("cancel", () => {
   test("a run that ignores cancel is force-cancelled; one that never ends stops it before anything else changes", async () => {
     const w = world({ remote: true, run: "in_progress", stubborn: true });
     expect(await cancel(w.d, V, false)).toBe(0);
-    expect(w.calls).toContainEqual(["run", "cancel", "55", "--repo", "seams-is/taskbox", "--force"]);
+    expect(w.calls).toContainEqual(["run", "cancel", "55", "--repo", "seams-is/workshop", "--force"]);
     expect(w.left()).toEqual(nothing);
 
     const stuck = world({ remote: true, release: "draft", run: "in_progress", neverEnds: true });
     expect(await cancel(stuck.d, V, false)).toBe(1);
-    expect(stuck.said.at(-1)).toBe("failed   the release run 55 hasn't stopped after 3 minutes: see https://github.com/seams-is/taskbox/actions/runs/55. Run this again once it has ended.");
+    expect(stuck.said.at(-1)).toBe("failed   the release run 55 hasn't stopped after 3 minutes: see https://github.com/seams-is/workshop/actions/runs/55. Run this again once it has ended.");
     expect(stuck.changed().every((c) => c[0] === "run")).toBe(true);
   });
 

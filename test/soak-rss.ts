@@ -61,7 +61,7 @@ seeded(box, KEPT_MAX);
 for (const p of peers) seeded(p, PEER_ITEMS);
 await box.agent.readPeers();
 
-const dir = mkdtempSync("/tmp/tb-soak-"); // short: the socket's path has a length limit
+const dir = mkdtempSync("/tmp/wk-soak-"); // short: the socket's path has a length limit
 process.on("exit", () => rmSync(dir, { recursive: true, force: true })); // also when a turn throws
 const sock = join(dir, "a.sock");
 const server = listen(sock, process.getuid!(), localHandler(box.agent, {} as never, fileBinding(join(box.dir, "binding.json"), join(box.dir, "none")), "4.0.0"), () => {});
@@ -89,7 +89,7 @@ const drained = async () => {
 const running: string[] = [];
 for (let t = 1; t <= TURNS; t++) {
   exec.turn = t;
-  // A job submitted the way `taskbox run` does, and the one before it finishing.
+  // A job submitted the way `workshop run` does, and the one before it finishing.
   for (const id of running.splice(0)) exec.ctx!.report({ type: "item-finished", id, result: "exit 0" });
   const id = `soak-${t}`;
   sentTurn = t;

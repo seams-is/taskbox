@@ -1,4 +1,4 @@
-// Taskbox in the Dock and ⌘-Tab while one of its windows is open (app/Sources/DockIcon.swift): a titled window
+// Workshop in the Dock and ⌘-Tab while one of its windows is open (app/Sources/DockIcon.swift): a titled window
 // shown makes it a regular app, closing the last one makes it menu-bar-only again, a minimised one keeps it in the
 // Dock, and the menu's own panel never counts. Driven by the windows' own notifications, as in the app.
 import { expect, test } from "bun:test";
@@ -8,7 +8,7 @@ import { tmp } from "./tmpclean.ts";
 
 const harness = `import AppKit
 
-// Each step in a running app, as Taskbox is: its policy is awaited until it is what the step expects (the window
+// Each step in a running app, as Workshop is: its policy is awaited until it is what the step expects (the window
 // server's own notifications come when they come), and a step expecting no change is given a moment to show one.
 @MainActor func steps(_ list: [(String, String, () -> Void)]) {
   guard let (name, want, act) = list.first else { exit(0) }
@@ -57,7 +57,7 @@ const harness = `import AppKit
 }
 `;
 
-describeOnScreen("Taskbox's Dock icon", () => {
+describeOnScreen("Workshop's Dock icon", () => {
   test("shows while a window is open or minimised, never for the menu's panel, and goes once the last closes", async () => {
     const { bin } = await buildSwift({ dir: tmp("dock-icon-"), name: "dock", main: harness, sources: [source("DockIcon.swift")], app: true });
     expect((await run([bin], { timeoutMs: 90_000 })).stdout.trim().split("\n")).toEqual(["start accessory", "menu accessory", "window regular", "minimised regular", "restored regular", "closed accessory"]);

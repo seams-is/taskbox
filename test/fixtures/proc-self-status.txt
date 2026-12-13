@@ -1,4 +1,4 @@
-Name:	taskbox
+Name:	workshop
 Umask:	0022
 State:	S (sleeping)
 Tgid:	1234

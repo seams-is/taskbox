@@ -1,7 +1,7 @@
 // An app release as the updater takes it, built with Apple's tools, for the VM self-test and the tests:
-// Taskbox.app (the engine at Contents/Helpers/taskbox, signed ad hoc, as a build that never saw a Developer ID,
+// Workshop.app (the engine at Contents/Helpers/workshop, signed ad hoc, as a build that never saw a Developer ID,
 // and the release keys it pins in Contents/Resources/signers, as app/build.sh puts them), its pkg (pkgbuild, with
-// taskbox's postinstall), and the release folder: statement.json naming the pkg and the revoke list, signed by a
+// Workshop's postinstall), and the release folder: statement.json naming the pkg and the revoke list, signed by a
 // key made for the run, beside them. The real release's app and pkg are signed by the release run.
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,9 +29,9 @@ export interface Pin {
   sig?: string;
 }
 
-// The app's bundle in root/Applications/Taskbox.app, around an engine binary.
+// The app's bundle in root/Applications/Workshop.app, around an engine binary.
 export function buildApp(root: string, engine: string, version: string, pin?: Pin): string {
-  const app = join(root, "Applications", "Taskbox.app");
+  const app = join(root, "Applications", "Workshop.app");
   mkdirSync(join(app, "Contents", "Helpers"), { recursive: true });
   if (pin) {
     const at = join(app, "Contents", "Resources");
@@ -40,12 +40,12 @@ export function buildApp(root: string, engine: string, version: string, pin?: Pi
     if (pin.transition !== undefined) writeFileSync(join(at, TRANSITION), pin.transition);
     if (pin.sig) writeFileSync(join(at, TRANSITION_SIG), pin.sig);
   }
-  copyFileSync(engine, join(app, "Contents", "Helpers", "taskbox"));
-  chmodSync(join(app, "Contents", "Helpers", "taskbox"), 0o755);
+  copyFileSync(engine, join(app, "Contents", "Helpers", "workshop"));
+  chmodSync(join(app, "Contents", "Helpers", "workshop"), 0o755);
   const plist = join(app, "Contents", "Info.plist");
   run("/usr/bin/plutil", ["-create", "xml1", plist]);
-  for (const [k, v] of [["CFBundleIdentifier", "is.seams.taskbox"], ["CFBundleName", "Taskbox"], ["CFBundlePackageType", "APPL"], ["CFBundleShortVersionString", version], ["CFBundleVersion", version]]) run("/usr/bin/plutil", ["-insert", k!, "-string", v!, plist]);
-  run("/usr/bin/codesign", ["--force", "--sign", "-", join(app, "Contents", "Helpers", "taskbox")]);
+  for (const [k, v] of [["CFBundleIdentifier", "is.seams.workshop"], ["CFBundleName", "Workshop"], ["CFBundlePackageType", "APPL"], ["CFBundleShortVersionString", version], ["CFBundleVersion", version]]) run("/usr/bin/plutil", ["-insert", k!, "-string", v!, plist]);
+  run("/usr/bin/codesign", ["--force", "--sign", "-", join(app, "Contents", "Helpers", "workshop")]);
   run("/usr/bin/codesign", ["--force", "--sign", "-", app]);
   return app;
 }
@@ -54,8 +54,8 @@ export function buildApp(root: string, engine: string, version: string, pin?: Pi
 // postinstall), less Softnet: the app, the CLI link, and the scripts.
 export function buildPkg(root: string, version: string, out: string): string {
   mkdirSync(join(root, "usr", "local", "bin"), { recursive: true });
-  spawnSync("/bin/ln", ["-sf", "/Applications/Taskbox.app/Contents/Helpers/taskbox", join(root, "usr", "local", "bin", "taskbox")]);
-  const work = mkdtempSync(join(tmpdir(), "taskbox-pkg-"));
+  spawnSync("/bin/ln", ["-sf", "/Applications/Workshop.app/Contents/Helpers/workshop", join(root, "usr", "local", "bin", "workshop")]);
+  const work = mkdtempSync(join(tmpdir(), "workshop-pkg-"));
   const scripts = join(work, "scripts");
   mkdirSync(scripts);
   for (const s of ["preinstall", "postinstall"]) {
@@ -64,8 +64,8 @@ export function buildPkg(root: string, version: string, out: string): string {
   }
   mkdirSync(out, { recursive: true });
   const pkg = join(out, pkgName(version));
-  run("/usr/bin/pkgbuild", ["--root", root, "--scripts", scripts, "--identifier", "is.seams.taskbox", "--version", version, "--install-location", "/", "--ownership", "recommended", join(work, "taskbox.pkg")]);
-  run("/usr/bin/productbuild", ["--package", join(work, "taskbox.pkg"), pkg]);
+  run("/usr/bin/pkgbuild", ["--root", root, "--scripts", scripts, "--identifier", "is.seams.workshop", "--version", version, "--install-location", "/", "--ownership", "recommended", join(work, "workshop.pkg")]);
+  run("/usr/bin/productbuild", ["--package", join(work, "workshop.pkg"), pkg]);
   rmSync(work, { recursive: true, force: true });
   return pkg;
 }
@@ -78,7 +78,7 @@ export function signRelease(key: Key, version: string, pkg: string, over: Partia
   const list = new TextEncoder().encode(revokeListText(revokes));
   writeFileSync(join(dir, REVOKES), list);
   const s: Statement = {
-    v: 1, name: "taskbox", version, channel: channelOf(version), tag: `v${version}`, tarball: `taskbox-v${version}.tar.gz`,
+    v: 1, name: "workshop", version, channel: channelOf(version), tag: `v${version}`, tarball: `workshop-v${version}.tar.gz`,
     sha256: "0".repeat(64), tree: "0".repeat(40), assets: { [pkgName(version)]: sha(new Uint8Array(readFileSync(pkg))), [REVOKES]: sha(list) }, minFrom: "2.6.1",
     settingsSchema: [4, 4], answers: [3, 4], pr: 1, mergedAt: "2026-12-04T00:00:00Z", commit: "0".repeat(40), notes: "app release built for a test", ...over,
   };
@@ -89,7 +89,7 @@ export function signRelease(key: Key, version: string, pkg: string, over: Partia
 
 // One whole release folder for version, around an engine binary. Its app pins key unless pin says otherwise.
 export function appRelease(key: Key, engine: string, version: string, out: string, o: { pin?: Pin; revokes?: string[] } = {}): string {
-  const root = mkdtempSync(join(tmpdir(), "taskbox-pkg-root-"));
+  const root = mkdtempSync(join(tmpdir(), "workshop-pkg-root-"));
   try {
     buildApp(root, engine, version, o.pin ?? { signers: key.line });
     const pkg = buildPkg(root, version, out);

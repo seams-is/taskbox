@@ -1,6 +1,6 @@
 // The minimal benchmark suite: sizes and counts that must not grow, and timings that must stay linear.
 // Counts and bytes are exact and always checked. Timings are loose (ratios, or 5-10x today's), and checked only
-// with TASKBOX_BENCH=1, as CI does in a run of this file alone: in the whole suite, and more so with
+// with WORKSHOP_BENCH=1, as CI does in a run of this file alone: in the whole suite, and more so with
 // --concurrent, a loaded machine misses them. Without it the timed work still runs and its results are checked.
 // Today's numbers are in each comment. A budget that fails is a regression to fix, not a number to raise
 // without saying why. CLI cold start and binary size are in .github/workflows/ci.yml (the compiled job).
@@ -28,8 +28,8 @@ import { tmp } from "./tmpclean.ts";
 import { quietJob } from "./quiet-job.ts";
 import { type Io, main } from "../src/shell/main.ts";
 
-const TIMED = process.env.TASKBOX_BENCH === "1";
-// A timing budget, checked only with TASKBOX_BENCH=1.
+const TIMED = process.env.WORKSHOP_BENCH === "1";
+// A timing budget, checked only with WORKSHOP_BENCH=1.
 const within = (ms: number, budget: number) => {
   if (TIMED) expect(ms).toBeLessThan(budget);
 };
@@ -112,7 +112,7 @@ test.serial("count: an idle turn spawns at most 3 processes", async () => {
   expect(per).toBeLessThanOrEqual(3);
 }, LONG);
 
-// The recorder's part of a turn (telemetry.ts): taskbox's own memory and CPU read in process (procstats.ts), the
+// The recorder's part of a turn (telemetry.ts): Workshop's own memory and CPU read in process (procstats.ts), the
 // warnings and the snapshot worked out from the model. With a fake host and executor, a turn starts no process.
 test.serial("count: the recorder adds no spawns to an idle turn", async () => {
   let spawns = 0;
@@ -137,14 +137,14 @@ test.serial("count: the recorder adds no spawns to an idle turn", async () => {
 // handover is due and dismissed, each read runs codesign and the app. Today: one read a minute, so over ten
 // minutes of 5 s turns 20 spawns, not 240.
 test("count: a changed person key or a handover due runs the app at most once a minute", async () => {
-  const PERSON = keyPair({ app: "ssh:taskbox-person" }).key;
+  const PERSON = keyPair({ app: "ssh:workshop-person" }).key;
   let spawns = 0;
   const run: Runner = async (argv) => {
     spawns++;
     return { code: 0, stdout: argv[0] === CODESIGN ? "" : `changed ${PERSON}\nhandover-due\n`, stderr: "", timedOut: false, tooBig: false };
   };
   let now = 0;
-  const reader = new PersonReader(() => appPersonKey(run, "/Applications/Taskbox.app", tmpdir(), { trust: "release" }), () => now);
+  const reader = new PersonReader(() => appPersonKey(run, "/Applications/Workshop.app", tmpdir(), { trust: "release" }), () => now);
   await reader.again(true);
   const before = spawns;
   for (let t = 0; t < 120; t++) {
@@ -221,10 +221,10 @@ test.serial("count: a step and a save use no structuredClone of the model", () =
   expect(n).toBe(0);
 }, LONG);
 
-// taskbox job logs, following a job that prints nothing for a minute: how often it asks, and what each Mac signs.
+// workshop job logs, following a job that prints nothing for a minute: how often it asks, and what each Mac signs.
 // Today at most 9 reads a minute, each held by the agent until there is something to show (LOG_WAIT_MS); 60
 // before, one a second, each a signed exchange on both Macs when the job is on a paired Mac.
-describe("count: taskbox job logs, a quiet minute", () => {
+describe("count: workshop job logs, a quiet minute", () => {
   for (const where of ["here", "on a paired Mac"] as const) {
     test.serial(`${where}: about one read each LOG_WAIT_MS`, async () => {
       const { clock, a, b, signs } = await quietJob();

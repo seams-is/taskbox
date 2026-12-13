@@ -18,7 +18,7 @@ import Foundation
 
 // What PersonKey.swift needs of the app: where the agent's state is, and that this isn't a release.
 enum Agent {
-  static let socketPath = "/tmp/taskbox-test-none/agent.sock"
+  static let socketPath = "/tmp/workshop-test-none/agent.sock"
   static let override: String? = "test"
 }
 

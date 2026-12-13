@@ -10,7 +10,7 @@ import { tmp } from "./tmpclean.ts";
 const REPO = join(import.meta.dir, "..");
 
 function world() {
-  const root = tmp("taskbox-fetch-");
+  const root = tmp("workshop-fetch-");
   mkdirSync(join(root, "scripts"));
   for (const f of ["fetch.sh", "lib.sh"]) copyFileSync(join(REPO, "scripts", f), join(root, "scripts", f));
   // A tarball holding one file, made with the system tar.
@@ -29,11 +29,11 @@ function world() {
   pins(sha);
   const cache = join(root, "cache");
   const run = (name = "tool") => {
-    const r = Bun.spawnSync(["/bin/bash", join(root, "scripts", "fetch.sh"), name], { env: { ...process.env, XDG_CACHE_HOME: cache, TASKBOX_FETCH_CURL: curl } });
+    const r = Bun.spawnSync(["/bin/bash", join(root, "scripts", "fetch.sh"), name], { env: { ...process.env, XDG_CACHE_HOME: cache, WORKSHOP_FETCH_CURL: curl } });
     return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() };
   };
   const curls = () => (existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0);
-  const pinsDir = join(cache, "taskbox-build", "pins");
+  const pinsDir = join(cache, "workshop-build", "pins");
   return { run, curls, pins, sha, pinsDir };
 }
 

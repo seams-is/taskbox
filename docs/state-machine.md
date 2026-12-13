@@ -305,7 +305,7 @@ stateDiagram-v2
 
 | Row | From | To | When |
 | --- | --- | --- | --- |
-| C1 | idle | busy | an item or warm VM starts, or a VM outside taskbox appears |
+| C1 | idle | busy | an item or warm VM starts, or a VM outside Workshop appears |
 | C2 | busy | idle | the last one ends |
 | C3 | busy | full | room runs out |
 | C4 | full | busy | something ends, or the budget grows |
@@ -335,7 +335,7 @@ stateDiagram-v2
 - 9: Every change is signed
 - 10: No secrets holds at both ends
 - 11: One account per Mac
-- 12: taskbox changes no macOS settings
+- 12: Workshop changes no macOS settings
 - 14: Every state is visible on every paired Mac
 - 15: A service never outlives its lifetime
 - 16: A tokened service is never on a no-secrets Mac
@@ -344,6 +344,6 @@ stateDiagram-v2
 - 19: Nothing times out for time the Mac slept
 - 20: Finished work is kept for its time, and no longer
 - 21: Setup goes in order
-- 22: Whole-Mac work is never in taskbox's own account
+- 22: Whole-Mac work is never in Workshop's own account
 - 23: GitHub is connected only when a person here asks
 - 24: A paired Mac's approval key moves only by its own signed handover

@@ -1,5 +1,5 @@
 // The setup window beside the live feed (app/Sources/SetupShows.swift, SetupView.swift): a setup pass the
-// background process didn't answer never shows under "taskbox is set up on this Mac", and gives way to the feed's
+// background process didn't answer never shows under "Workshop is set up on this Mac", and gives way to the feed's
 // next answer. And what that failure says (Agent.ask): which process didn't answer and what to do, not macOS's
 // "No such file or directory".
 import { afterAll, describe, expect, test } from "bun:test";
@@ -9,7 +9,7 @@ import { say } from "../src/copy/copy.ts";
 import { appSources, buildSwift, run, source, SWIFTC } from "./swift-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
-const short = mkdtempSync("/tmp/tb-setup-"); // short: the socket's path has a length limit
+const short = mkdtempSync("/tmp/wk-setup-"); // short: the socket's path has a length limit
 afterAll(() => rmSync(short, { recursive: true, force: true }));
 
 describe.skipIf(!SWIFTC)("the setup window's problem line", () => {
@@ -65,7 +65,7 @@ for (s, u, b) in [(true, true, false), (false, true, false), (false, true, true)
 `,
     });
     const socket = join(short, "none.sock");
-    const r = await run([bin], { env: { ...process.env, TASKBOX_SOCKET: socket }, timeoutMs: 30_000 });
+    const r = await run([bin], { env: { ...process.env, WORKSHOP_SOCKET: socket }, timeoutMs: 30_000 });
     expect(r.stdout.trim().split("\n")).toEqual(["false true", say("app.agent.not-answering", { why: say("app.feed.not-running"), path: r.stdout.match(/its log is (.*)\.$/m)?.[1] ?? "?" })]);
     expect(r.stdout).not.toContain("No such file or directory");
   }, 240_000);

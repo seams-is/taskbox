@@ -56,7 +56,7 @@ const sizeOf = (f: string) => {
   }
 };
 
-// What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
+// What the agent reads from this Mac. All of it read-only: Workshop changes no macOS setting.
 // addresses: each tailnet address Tailscale lists, online or not; names: each tailnet name's one address.
 export interface Host {
   facts(): Promise<Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> }>;
@@ -85,7 +85,7 @@ export type LogChunk = { ok: true; text: string; offset: number; state: string; 
 // The install's own effects: the updater, the installer's removal and the app's windows. See lifecycle.ts.
 export interface Lifecycle {
   handle(e: Effect, report: (f: Fact) => void): Promise<void>;
-  plan?(): Promise<Plan>; // Remove's choice: taskbox's VMs and images, and the rest of ~/.tart (remove-data.ts)
+  plan?(): Promise<Plan>; // Remove's choice: Workshop's VMs and images, and the rest of ~/.tart (remove-data.ts)
 }
 
 export interface AgentDeps {
@@ -94,7 +94,7 @@ export interface AgentDeps {
   self: { name: string; uid: number };
   version: string;
   key: DeviceKey;
-  person?(): string | undefined; // this Mac's person key, from Taskbox.app (keys.ts appPersonKey), once made and while not changed
+  person?(): string | undefined; // this Mac's person key, from Workshop.app (keys.ts appPersonKey), once made and while not changed
   handover?(): Handover | undefined; // what became of the person key from before rc.6, until its handover is done (handover.ts)
   host: Host;
   transport: Transport;
@@ -102,9 +102,9 @@ export interface AgentDeps {
   lifecycle: Lifecycle;
   notify(text: string): void;
   log: Log;
-  // taskbox update here, or asked by a paired Mac: Taskbox's Sparkle checks now (update/restart.ts).
+  // workshop update here, or asked by a paired Mac: Workshop's Sparkle checks now (update/restart.ts).
   update?(): Promise<Record<string, unknown>>;
-  // taskbox about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
+  // workshop about: what the Mac itself says, read now (about.ts). Without it, only what the agent knows.
   about?(): Promise<MacPart>;
   // Ends this process cleanly; launchd starts it again. Without it (a test, a checkout), it can't restart itself.
   restart?(): void;
@@ -112,7 +112,7 @@ export interface AgentDeps {
   restartDue?(): string | undefined;
   // Connect GitHub: the person's browser makes the App (setup/github.ts githubConnector), reporting what comes back.
   connect?(e: { org: string; attempt: number }, report: (f: Fact) => void): Promise<void>;
-  // This process's memory, CPU and uptime, and Taskbox.app's by its pid (procstats.ts): a test's own figures,
+  // This process's memory, CPU and uptime, and Workshop.app's by its pid (procstats.ts): a test's own figures,
   // or read in process.
   stats?(): ProcStats;
   // How the OTLP export posts to the collector (otlp.ts): a test's own, or fetch.
@@ -120,7 +120,7 @@ export interface AgentDeps {
   appStats?(pid: number): { footprint: number; uptime: number } | undefined;
 }
 
-// A VM of taskbox's, and what it is for, as taskbox vm list shows it.
+// A VM of Workshop's, and what it is for, as workshop vm list shows it.
 export interface VmRow {
   name: string;
   state: VmSeen["state"] | "expected";
@@ -140,7 +140,7 @@ export interface Notice {
   text: string;
 }
 export const NOTICES_KEPT = 20;
-// How long the command line waits for the person to answer in Taskbox.
+// How long the command line waits for the person to answer in Workshop.
 export const ASK_PERSON_MS = 120_000;
 
 // address: where this Mac reached the peer (remote only), for connect hints that mustn't resolve a bare name.
@@ -154,9 +154,9 @@ export class Agent {
   private stops: (() => void)[] = [];
   private turning = false;
   readonly notices: Notice[] = []; // the latest, in memory only: a notice is news, not state
-  // Taskbox.app's own watches open now: while none is, nothing here checks for updates (taskbox update says so).
+  // Workshop.app's own watches open now: while none is, nothing here checks for updates (workshop update says so).
   appOpen = 0;
-  // What Taskbox said of its last update check, in memory only (taskbox about, status, the log).
+  // What Workshop said of its last update check, in memory only (workshop about, status, the log).
   updateSaid?: UpdateSaid;
   private noticed = 0;
   // Each open service's tunnel token, in memory only: never on disk, and gone with the process (a restart
@@ -177,7 +177,7 @@ export class Agent {
   // Each observer's last failure, by name: logged once each time it changes, not every turn.
   private failedWhy = new Map<string, string>();
 
-  // taskbox's own health since this process started (telemetry.ts): taskbox about and the report show it.
+  // Workshop's own health since this process started (telemetry.ts): workshop about and the report show it.
   readonly telemetry: Recorder;
   // The OTLP export to the collector the person set (otlp.ts), once a minute while one is set; off by default.
   readonly exporter: Exporter;
@@ -200,8 +200,8 @@ export class Agent {
     });
   }
 
-  // Taskbox.app's pids, from its open watches that the socket's caller check says are Taskbox.app's (service.ts):
-  // the newest is the one whose memory taskbox reads. Each counts its watches.
+  // Workshop.app's pids, from its open watches that the socket's caller check says are Workshop.app's (service.ts):
+  // the newest is the one whose memory Workshop reads. Each counts its watches.
   private appPids = new Map<number, number>();
   appWatch(pid: number): () => void {
     this.appPids.set(pid, (this.appPids.get(pid) ?? 0) + 1);
@@ -280,9 +280,9 @@ export class Agent {
     this.persist(this.model);
   }
 
-  // Quit (the app's Quit, taskbox quit): what runs here ends now, then paired Macs are told this Mac is
+  // Quit (the app's Quit, workshop quit): what runs here ends now, then paired Macs are told this Mac is
   // stopped, so they show Stopped rather than lost. The caller then stops and exits: 0, so launchd leaves it stopped
-  // (KeepAlive restarts only a crash) until Taskbox opens again or the next login. Cleanup is waited for at most
+  // (KeepAlive restarts only a crash) until Workshop opens again or the next login. Cleanup is waited for at most
   // QUIT_WAIT_MS; what's left then is put right at the next start (W14 and the sweep).
   async quit(): Promise<void> {
     if (!this.model.facts.quitting) {
@@ -311,7 +311,7 @@ export class Agent {
   }
 
   // What the person is told, once, in the activity feed, when the state file couldn't be read: what happened,
-  // what it means, what to do, and where the kept copy is. taskbox deletes that copy itself after 30 days.
+  // what it means, what to do, and where the kept copy is. Workshop deletes that copy itself after 30 days.
   private damaged(d: Damaged): void {
     const files = d.kept.join(" and ");
     this.d.log(say(d.from === "previous" ? "agent.state-unread" : "agent.state-unread-fresh", { why: d.why, files }), "error");
@@ -377,7 +377,7 @@ export class Agent {
   }
 
   // A change asked for at this Mac's command line that only its person may make (one that lowers a safety
-  // setting, or the whole-Mac account): Taskbox shows it, and asks for Touch ID or the Mac's password there; its answer comes back with
+  // setting, or the whole-Mac account): Workshop shows it, and asks for Touch ID or the Mac's password there; its answer comes back with
   // answerAsk. In memory only, one at a time, for ASK_PERSON_MS: the CLI waits for it, and a newer ask ends it.
   // wholeMac: setup's whole-Mac account, asked with what it offers as one yes (BOTH in person.ts).
   private asked?: { id: string; event: CommandBody; wholeMac?: Account; at: number; done: (a: Answer) => void };
@@ -403,7 +403,7 @@ export class Agent {
       this.tellWatchers();
     });
   }
-  // Taskbox's answer to the ask: the person's proof, which the change is then made with, or why there is none.
+  // Workshop's answer to the ask: the person's proof, which the change is then made with, or why there is none.
   answerAsk(id: string, proof?: Proof, why?: string): Answer {
     const a = this.asked;
     if (!a || a.id !== id) return { ok: false, why: say("person.ask-gone") };
@@ -435,26 +435,26 @@ export class Agent {
     return () => this.watchers.delete(f);
   }
 
-  // Taskbox tells how its update check went (Updates.swift): kept for about and status, and logged. A failure was
+  // Workshop tells how its update check went (Updates.swift): kept for about and status, and logged. A failure was
   // silent before: the feed unreachable, a download that didn't check.
   saidUpdate(req: Record<string, unknown>): { ok: true } | { ok: false; why: string } {
     const state = UPDATE_STATES.find((s) => s === req.state);
     if (!state) return { ok: false, why: say("update.said-unknown", { state: String(req.state).slice(0, 40) }) };
     const text = (v: unknown) => (typeof v === "string" && v ? { value: v.slice(0, 200) } : undefined);
     const version = text(req.version)?.value;
-    const why = text(req.why)?.value.replace(/[.\s]+$/, ""); // Sparkle's sentence, ended by taskbox's
+    const why = text(req.why)?.value.replace(/[.\s]+$/, ""); // Sparkle's sentence, ended by Workshop's
     this.updateSaid = { at: this.now, state, ...(version ? { version } : {}), ...(why ? { why } : {}), ...(state === "found" && req.waits === true ? { waits: true } : {}) };
     this.d.log(say("update.log", { said: updateSaidText(this.updateSaid, new Date(this.now).toISOString().slice(11, 16)) }));
     this.tellWatchers();
     return { ok: true };
   }
 
-  // A person's or agent's command at this Mac. proof: a person's yes, made by Taskbox.app (person.ts).
+  // A person's or agent's command at this Mac. proof: a person's yes, made by Workshop.app (person.ts).
   local(body: CommandBody, proof?: Proof, payload?: Payload, token?: string): Answer {
     return this.command({ ...body, by: { mac: this.model.self.name, at: this.now } } as Command, proof, payload, token);
   }
 
-  // This Mac's person key, as Taskbox.app reads it from its protected keychain, where it is pinned (keys.ts
+  // This Mac's person key, as Workshop.app reads it from its protected keychain, where it is pinned (keys.ts
   // appPersonKey, PersonKey.swift): never from a file. None while it is changed and not yet accepted.
   myPerson(): string | undefined {
     return this.d.person?.();
@@ -568,8 +568,8 @@ export class Agent {
     return JSON.parse(this.secretless(JSON.stringify(about))) as About;
   }
 
-  // Every VM of taskbox's here, and what it is for: a job, a service, a runner standing by for GitHub, or
-  // nothing (leaked: taskbox deletes it). Ones the model expects but no executor sees yet show as expected.
+  // Every VM of Workshop's here, and what it is for: a job, a service, a runner standing by for GitHub, or
+  // nothing (leaked: Workshop deletes it). Ones the model expects but no executor sees yet show as expected.
   async vms(): Promise<VmRow[]> {
     const seen = new Map<string, VmSeen>();
     for (const x of this.d.executors) for (const v of (await x.vms?.().catch(() => [])) ?? []) if (!seen.has(v.name)) seen.set(v.name, v);
@@ -592,7 +592,7 @@ export class Agent {
     return (rows ?? (await this.vms())).filter((r) => theirs(r) === asker);
   }
 
-  // taskbox vm stop: the VM goes the way its owner ends, so the engine's model stays true. A job's VM: the job
+  // workshop vm stop: the VM goes the way its owner ends, so the engine's model stays true. A job's VM: the job
   // is cancelled; a service's: it closes; a runner standing by, or one nothing owns: stopped and deleted, a clone
   // in progress included. Logged here, and shown to this Mac's person. by: the paired Mac that asked, whose own
   // cancel or close it is, so the engine judges it as from that Mac; without it, this Mac.
@@ -631,7 +631,7 @@ export class Agent {
     if (p.read && this.peers.ops.has(peer) && !this.peers.ops.get(peer)?.includes(op)) return this.older(peer, op);
     const a = await this.send(peer, kind, body);
     // A Mac older than the op refuses its kind: by code, or, from one too old to send codes, in its words.
-    const unknown = a.ok ? false : a.code ? a.code === "not-for-here" || a.code === "unknown-request" : /not a taskbox message for this Mac|isn't something .* takes/.test(a.why);
+    const unknown = a.ok ? false : a.code ? a.code === "not-for-here" || a.code === "unknown-request" : /not a Workshop message for this Mac|isn't something .* takes/.test(a.why);
     if (!a.ok) return unknown ? this.older(peer, op) : { ok: false, why: a.why, code: a.code, ...(a.unreached ? { unreached: true as const } : {}) };
     return { ok: true, body: a.body };
   }
@@ -641,7 +641,7 @@ export class Agent {
     return { ok: false, why: say("older.cant", { peer, version: v ? say("older.version", { version: v }) : say("older.unknown"), does: say(DOES[op]) }) };
   }
 
-  // taskbox restart: at once when no work runs, or with now (what runs ends as interrupted); else at the first
+  // workshop restart: at once when no work runs, or with now (what runs ends as interrupted); else at the first
   // turn with none. Logged and shown in the menu here.
   restart(by: string, now: boolean): { ok: true; said: string } | { ok: false; why: string } {
     const restart = this.d.restart;
@@ -725,11 +725,11 @@ export class Agent {
     if (addresses) this.peers.saw(addresses, names);
     // The tailnet is read by address; the engine wants each paired Mac's name.
     if (facts.tailnet && addresses) facts.tailnet = { ...facts.tailnet, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
-    // taskbox's own warnings (telemetry.ts): its memory or the app's past their lines, and a running job gone quiet.
+    // Workshop's own warnings (telemetry.ts): its memory or the app's past their lines, and a running job gone quiet.
     // Without the host's facts this turn, the checks it raised stand.
-    const failing = facts.failing ? [...facts.failing] : this.model.facts.failing.filter((c) => !["taskbox-memory", "app-memory", "job-stuck"].includes(c));
+    const failing = facts.failing ? [...facts.failing] : this.model.facts.failing.filter((c) => !["workshop-memory", "app-memory", "job-stuck"].includes(c));
     const high = this.telemetry.memoryHigh();
-    if (high.engine) failing.push("taskbox-memory");
+    if (high.engine) failing.push("workshop-memory");
     if (high.app) failing.push("app-memory");
     const stuck = stuckJobs(this.model, this.now, (id) => statSync(folderIn(this.itemDir(id)).log, { throwIfNoEntry: false })?.mtimeMs);
     if (stuck.length) failing.push("job-stuck");
@@ -899,7 +899,7 @@ export class Agent {
   }
 
   // The item's log from offset, and where it stands.
-  // streams: stderr lines keep their mark (ERR, work/folder.ts), for taskbox exec.
+  // streams: stderr lines keep their mark (ERR, work/folder.ts), for workshop exec.
   logOf(id: string, offset: number, asker = this.model.self.name, streams = false): LogChunk {
     const no = this.readable(id, asker);
     if (no) return { ok: false, why: no };
@@ -983,7 +983,7 @@ export class Agent {
     if (!a.ok) return { ok: false, why: a.why, ...(a.unreached ? { unreached: true as const } : {}) };
     const b = a.body;
     if (typeof b.text !== "string" || typeof b.offset !== "number" || typeof b.state !== "string") return { ok: false, why: say("log.unreadable", { peer }) };
-    // A checklist taskbox can't read is left out: an older Mac sends none.
+    // A checklist Workshop can't read is left out: an older Mac sends none.
     const progress = b.progress && typeof b.progress === "object" && !progressProblem(b.progress as JobProgress) ? { progress: b.progress as JobProgress } : {};
     return { ok: true, text: b.text, offset: b.offset, state: b.state, ...(typeof b.reason === "string" ? { reason: b.reason } : {}), final: b.final === true, ...progress };
   }

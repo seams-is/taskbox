@@ -99,7 +99,7 @@ describe("the release workflow", () => {
 describe("the release's keys and pins", () => {
   test("the app pins Sparkle's feed and checks every hour, with automatic installs and the archive checked before it is unpacked", () => {
     const plist = read("app/Info.plist");
-    for (const k of ["SUFeedURL</key><string>https://releases.seams.is/taskbox/appcast.xml<", "SUEnableAutomaticChecks</key><true/>", "SUAutomaticallyUpdate</key><true/>", "SUVerifyUpdateBeforeExtraction</key><true/>", "SUScheduledCheckInterval</key><integer>3600<", "SUEnableSystemProfiling</key><false/>", "SUPublicEDKey</key>"]) expect(plist).toContain(k);
+    for (const k of ["SUFeedURL</key><string>https://releases.seams.is/workshop/appcast.xml<", "SUEnableAutomaticChecks</key><true/>", "SUAutomaticallyUpdate</key><true/>", "SUVerifyUpdateBeforeExtraction</key><true/>", "SUScheduledCheckInterval</key><integer>3600<", "SUEnableSystemProfiling</key><false/>", "SUPublicEDKey</key>"]) expect(plist).toContain(k);
   });
 
   test("the app takes only a feed signed by the key it pins, with no recovery to an unsigned feed", () => {
@@ -128,11 +128,11 @@ describe("the release's keys and pins", () => {
     expect(early).toBeLessThan(b.indexOf("swiftc"));
     expect(b).toContain("DEVELOPER_ID_PROFILE secret");
     expect(b).toContain('cp "$PROFILE" "$app/Contents/embedded.provisionprofile"');
-    expect(b).toContain('app_ents=(--entitlements "$out/Taskbox.entitlements")');
+    expect(b).toContain('app_ents=(--entitlements "$out/Workshop.entitlements")');
     // Only the signed release's app signing takes app_ents; the ad hoc app is signed without it.
     expect(b).toContain('if [ "${sign[*]}" = "--sign -" ]; then /usr/bin/codesign --force "${sign[@]}" "$app"');
     expect(b).toContain('"${sign[@]}" ${app_ents[@]+"${app_ents[@]}"} "$app"; fi');
-    expect(read("app/Taskbox.entitlements")).toContain("<key>keychain-access-groups</key><array><string>TEAMID.BUNDLEID</string></array>");
+    expect(read("app/Workshop.entitlements")).toContain("<key>keychain-access-groups</key><array><string>TEAMID.BUNDLEID</string><string>OLDGROUP</string></array>");
     expect(read(".github/workflows/release.yml")).toContain('[ -n "$DEVELOPER_ID_PROFILE" ] || { echo "::error::the DEVELOPER_ID_PROFILE secret is missing');
     expect(read("release/setup-github.sh")).toContain("put DEVELOPER_ID_PROFILE");
   });

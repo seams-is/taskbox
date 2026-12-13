@@ -41,10 +41,10 @@ case "$1" in
     [ -z "$input" ] || cat > "$FAKE/bodies/$n-$method-\${path//\\//_}"
     if [ -n "\${FAIL_API:-}" ] && [[ "$path" == *"$FAIL_API"* ]] && [ "$method" != GET ]; then echo "gh: HTTP 403 (fake)" >&2; exit 1; fi
     case "$method $path" in
-      "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || { if [[ "$all" == *"(.type)"* ]]; then echo "tag v*"; else echo 41; fi; } ;;
-      "GET repos/seams-is/taskbox/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
-      "GET repos/seams-is/taskbox/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
-      "GET repos/seams-is/taskbox/rulesets/7")
+      "GET repos/seams-is/workshop/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || { if [[ "$all" == *"(.type)"* ]]; then echo "tag v*"; else echo 41; fi; } ;;
+      "GET repos/seams-is/workshop/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
+      "GET repos/seams-is/workshop/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
+      "GET repos/seams-is/workshop/rulesets/7")
         if [[ "$all" == *enforcement* ]]; then echo "active deletion,non_fast_forward,pull_request,required_status_checks app,compiled,test,typecheck"
         elif [[ "$all" == *--jq\\ .name* ]]; then echo "Main rules"; else echo '{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}'; fi ;;
     esac
@@ -53,7 +53,7 @@ esac
 `;
 
 function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: { p12: string; p8: string; prof: string }) => string[]; files?: Record<string, string | null> } = {}) {
-  const root = tmp("taskbox-setup-gh-");
+  const root = tmp("workshop-setup-gh-");
   const fake = join(root, "fake");
   const bin = join(root, "bin");
   for (const d of [bin, join(fake, "secrets"), join(fake, "bodies")]) mkdirSync(d, { recursive: true });
@@ -68,7 +68,7 @@ function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: {
   const r = spawnSync("/bin/bash", [SCRIPT, ...(o.args ?? [])], {
     input: answers.join("\n") + "\n",
     encoding: "utf8",
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FAKE: fake, TASKBOX_CLONE_CHECKED: "1", ...o.env },
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, FAKE: fake, WORKSHOP_CLONE_CHECKED: "1", ...o.env },
     timeout: 30_000,
   });
   const secrets = Object.fromEntries(readdirSync(join(fake, "secrets")).map((n) => [n, readFileSync(join(fake, "secrets", n), "utf8")]));
@@ -94,17 +94,17 @@ describe("release/setup-github.sh", () => {
       expect(out).not.toContain(s);
       expect(calls).not.toContain(s);
     }
-    expect(calls).toContain("gh secret set DEVELOPER_ID_P12_PASSWORD --env release --repo seams-is/taskbox");
+    expect(calls).toContain("gh secret set DEVELOPER_ID_P12_PASSWORD --env release --repo seams-is/workshop");
     for (const step of ["checking gh is logged in", "setting the release environment", "reading the repo's branch ruleset", "creating a branch ruleset for main"]) expect(out).toContain(step);
     expect(out).toContain("Done.");
   });
 
   test("a new ruleset is made when there is none, and an existing one keeps its name and branches", () => {
     const fresh = run();
-    expect(Object.keys(fresh.bodies).some((k) => k.includes("POST-repos_seams-is_taskbox_rulesets"))).toBe(true);
+    expect(Object.keys(fresh.bodies).some((k) => k.includes("POST-repos_seams-is_workshop_rulesets"))).toBe(true);
     const kept = run({ env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" } });
     expect(kept.r.status).toBe(0);
-    const put = Object.entries(kept.bodies).find(([k]) => k.includes("PUT-repos_seams-is_taskbox_rulesets_7"));
+    const put = Object.entries(kept.bodies).find(([k]) => k.includes("PUT-repos_seams-is_workshop_rulesets_7"));
     const body = JSON.parse(put![1]);
     expect(body.name).toBe("Main rules");
     expect(body.conditions.ref_name.include).toEqual(["refs/heads/main"]);
@@ -118,7 +118,7 @@ describe("release/setup-github.sh", () => {
     expect(all.out).toContain("release secrets: all set on 2026-12-01, keeping them (bash release/setup-github.sh --secrets asks for them again)");
     expect(all.out).not.toContain("Path to the .p12");
     expect(all.secrets).toEqual({});
-    expect(all.calls).toContain("gh api -X PUT repos/seams-is/taskbox/environments/release");
+    expect(all.calls).toContain("gh api -X PUT repos/seams-is/workshop/environments/release");
     expect(all.out).toContain("creating a branch ruleset for main");
     const one = run({ env: { MISSING_SECRET: "NOTARY_ISSUER" } });
     expect(one.r.status).toBe(0);
@@ -127,11 +127,11 @@ describe("release/setup-github.sh", () => {
   });
 
   test("run alone, it checks the clone first (release/clone.ts), and stops before anything if that fails", () => {
-    const ok = run({ env: { TASKBOX_CLONE_CHECKED: "" } });
+    const ok = run({ env: { WORKSHOP_CLONE_CHECKED: "" } });
     expect(ok.r.status).toBe(0);
     expect(ok.calls.split("\n")[0]).toMatch(/^bun \S+\/release\/clone\.ts$/);
-    expect(run({ args: ["--check"], env: { TASKBOX_CLONE_CHECKED: "" } }).calls.split("\n")[0]).toMatch(/^bun \S+\/release\/clone\.ts --check$/);
-    const stopped = run({ env: { TASKBOX_CLONE_CHECKED: "", CLONE_NOT_READY: "1" } });
+    expect(run({ args: ["--check"], env: { WORKSHOP_CLONE_CHECKED: "" } }).calls.split("\n")[0]).toMatch(/^bun \S+\/release\/clone\.ts --check$/);
+    const stopped = run({ env: { WORKSHOP_CLONE_CHECKED: "", CLONE_NOT_READY: "1" } });
     expect(stopped.r.status).toBe(1);
     expect(stopped.out).toContain("not main (fake)");
     expect(stopped.out).not.toContain("STOPPED");

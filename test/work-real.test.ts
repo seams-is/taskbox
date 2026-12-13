@@ -1,8 +1,8 @@
-// Opt-in, on a Mac with the pinned Tart and the Cirrus Labs Ubuntu image cached: TASKBOX_REAL_TART=1 bun test
+// Opt-in, on a Mac with the pinned Tart and the Cirrus Labs Ubuntu image cached: WORKSHOP_REAL_TART=1 bun test
 // test/work-real.test.ts. Runs the smallest Linux VM job end to end with real Tart, and a real host job, and
-// cleans up. A Mac without taskbox's pkg has no setuid Softnet, so the VM uses Tart's own network here;
-// nothing else may. TASKBOX_TART names Tart (default ~/.tart/bin/tart.app/Contents/MacOS/tart) and
-// TASKBOX_REAL_IMAGE the image.
+// cleans up. A Mac without Workshop's pkg has no setuid Softnet, so the VM uses Tart's own network here;
+// nothing else may. WORKSHOP_TART names Tart (default ~/.tart/bin/tart.app/Contents/MacOS/tart) and
+// WORKSHOP_REAL_IMAGE the image.
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -22,10 +22,10 @@ import { pathsFor } from "../src/shell/store.ts";
 import { FakeHost, fakeApp, personKey, testKey } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
-const ON = process.env.TASKBOX_REAL_TART === "1";
+const ON = process.env.WORKSHOP_REAL_TART === "1";
 const home = userInfo().homedir;
-const BIN = process.env.TASKBOX_TART ?? join(home, ".tart/bin/tart.app/Contents/MacOS/tart");
-const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:latest";
+const BIN = process.env.WORKSHOP_TART ?? join(home, ".tart/bin/tart.app/Contents/MacOS/tart");
+const IMAGE = process.env.WORKSHOP_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:latest";
 
 function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
   const procs = realProcs(realClock);
@@ -44,7 +44,7 @@ function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
       return join(root, id);
     },
     report: (e) => events.push(e),
-    log: (l) => console.log(`taskbox: ${l}`),
+    log: (l) => console.log(`workshop: ${l}`),
   };
   const until = async (id: string, types: Fact["type"][], ms: number) => {
     for (let w = 0; w < ms && !events.some((e) => "id" in e && e.id === id && types.includes(e.type)); w += 250) await realClock.sleep(250);
@@ -58,7 +58,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
   "a Linux VM job, for real: code in, command run, exit as the result, outputs out, VM deleted",
   async () => {
     const id = `real-${realClock.now().toString(36)}`;
-    const vm = `tb-${id}`;
+    const vm = `wk-${id}`;
     const code = tmp("work-real-code-");
     writeFileSync(join(code, "job.sh"), '#!/bin/sh\necho "hello from $(uname -s)"\nmkdir -p out && echo made > out/result.txt\nexit 3\n', { mode: 0o755 });
     const archive = join(code, "code.tar");
@@ -77,14 +77,14 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
       expect(s.events.at(-1)).toEqual({ type: "item-finished", id, result: "exit 3" });
       expect(s.lines).toContain("hello from Linux");
       expect(await s.vm.alive()).toEqual([id, vm]);
-      expect((await s.vm.observe(s.ctx)).vms).toContainEqual({ name: vm, os: "linux", taskbox: true, memoryGB: 2 });
+      expect((await s.vm.observe(s.ctx)).vms).toContainEqual({ name: vm, os: "linux", workshop: true, memoryGB: 2 });
       await s.vm.handle({ do: "clean-up", id }, s.ctx);
       expect(s.events.at(-1)).toEqual({ type: "cleaned-up", id });
       const list = await s.procs.run({ argv: ["/usr/bin/tar", "-tf", folderIn(s.ctx.dir(id)).outputs], env: { PATH: "/usr/bin:/bin" } });
       expect(list.stdout).toContain("out/result.txt");
       expect(((await s.tart.list()) ?? []).some((v) => v.Name === vm)).toBe(false);
       expect(await s.vm.alive()).toEqual([]);
-      console.log(`taskbox: real Linux VM job ran end to end in ${((realClock.now() - t0) / 1000).toFixed(1)} s; its log:\n${readFileSync(folderIn(s.ctx.dir(id)).log, "utf8")}`);
+      console.log(`workshop: real Linux VM job ran end to end in ${((realClock.now() - t0) / 1000).toFixed(1)} s; its log:\n${readFileSync(folderIn(s.ctx.dir(id)).log, "utf8")}`);
     } finally {
       await s.tart.stop(vm);
       await s.tart.delete(vm);
@@ -107,11 +107,11 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
 
 // The whole path for real: the CLI over the agent's socket places a Linux job, the background process
 // (startShell, in a temp folder, with a test key and a fake Mac's facts) starts it, and the VM executor runs it in
-// real Tart. Nothing of this Mac's own taskbox is touched.
+// real Tart. Nothing of this Mac's own Workshop is touched.
 (ON ? test.serial : test.skip)(
   "the full path, for real: CLI to agent to the VM executor, exit as the result, the VM deleted",
   async () => {
-    const dir = mkdtempSync("/tmp/tb-real-");
+    const dir = mkdtempSync("/tmp/wk-real-");
     const paths = pathsFor(dir, join(dir, "state"));
     const logs: string[] = [];
     const x = workExecutors({ procs: realProcs(realClock), tart: { bin: BIN, home, softnet: null }, uid: userInfo().uid, state: join(paths.dir, "work"), noSecrets: () => false });
@@ -146,15 +146,15 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
       for (let w = 0; w < 300 && !["done", "failed", "cancelled"].includes(item()?.state ?? ""); w++) await realClock.sleep(1_000);
       expect([item()?.state, item()?.reason]).toEqual(["done", "exit 3"]);
       expect(readFileSync(folderIn(join(paths.items, id)).log, "utf8")).toContain("hello from Linux");
-      expect(((await new Tart(realProcs(realClock), { bin: BIN, home, softnet: null }).list()) ?? []).some((v) => v.Name === `tb-${id}`)).toBe(false);
+      expect(((await new Tart(realProcs(realClock), { bin: BIN, home, softnet: null }).list()) ?? []).some((v) => v.Name === `wk-${id}`)).toBe(false);
       expect(await cli(["job", "show", id])).toBe(0);
-      console.log(`taskbox: CLI to agent to real Tart in ${((realClock.now() - t0) / 1000).toFixed(1)} s: ${out.at(-1)}`);
+      console.log(`workshop: CLI to agent to real Tart in ${((realClock.now() - t0) / 1000).toFixed(1)} s: ${out.at(-1)}`);
     } finally {
       app.stop();
       shell.stop();
       const t = new Tart(realProcs(realClock), { bin: BIN, home, softnet: null });
-      await t.stop(`tb-${id}`);
-      await t.delete(`tb-${id}`);
+      await t.stop(`wk-${id}`);
+      await t.delete(`wk-${id}`);
       if (logs.some((l) => l.startsWith("bug:"))) console.log(logs.join("\n"));
       rmSync(dir, { recursive: true, force: true });
     }

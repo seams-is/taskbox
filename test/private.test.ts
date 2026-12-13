@@ -31,8 +31,8 @@ describe("the engine", () => {
     const b = installed({ ...ALL_OFFERS, private: true });
     b.submit({ id: "job-0000000a" });
     expect(b.m.items["job-0000000a"]!.private).toBe(true);
-    b.ok({ type: "warm-wanted", vm: "tb-warm-1", kind: "linux", memoryGB: 4 });
-    b.ok({ type: "warm-took-job", vm: "tb-warm-1", item: { id: "gh-warm-1", kind: "linux", shape: "job", memoryGB: 4, github: true } });
+    b.ok({ type: "warm-wanted", vm: "wk-warm-1", kind: "linux", memoryGB: 4 });
+    b.ok({ type: "warm-took-job", vm: "wk-warm-1", item: { id: "gh-warm-1", kind: "linux", shape: "job", memoryGB: 4, github: true } });
     expect(b.m.items["gh-warm-1"]!.private).toBe(true);
     // Turning it off later changes no job it already took.
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS } });
@@ -41,11 +41,11 @@ describe("the engine", () => {
     expect(b.m.items.j2!.private).toBeUndefined();
   });
 
-  test("a box that makes every job private takes only taskbox's random ids: a chosen one could say what the job is about", () => {
+  test("a box that makes every job private takes only Workshop's random ids: a chosen one could say what the job is about", () => {
     const b = paired(installed({ ...ALL_OFFERS, private: true }));
     for (const id of ["client-x-build", "job-1234", "exec-warm-1", "job-9f2c01ab9f2c01a"]) {
       const r = step(b.m, { type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 4 } }, b.now);
-      expect(r.refused?.why).toBe(`${b.m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`);
+      expect(r.refused?.why).toBe(`${b.m.self.name} makes every job private, so it takes only a random id: leave out --id and Workshop picks one`);
     }
     // Today's ids are 8 random bytes; the 4-byte ones from before rc.6 still count.
     for (const id of ["job-9f2c01ab9f2c01ab", "exec-00ff00ff00ff00ff", "job-9f2c01ab"]) b.submit({ id, kind: "host", memoryGB: 0 }, b.from(MAC_B));
@@ -99,7 +99,7 @@ describe("the executors", () => {
     v.orders.set("q", { image: "ghcr.io/acme/client-x:1", command: ["x"] });
     v.mac.images.add("ghcr.io/acme/client-x:1");
     v.mac.tartFails.set("clone", "no such image");
-    await v.work.handle({ do: "start-item", id: "q", vm: "tb-q" });
+    await v.work.handle({ do: "start-item", id: "q", vm: "wk-q" });
     expect(readFileSync(v.work.logOf("q"), "utf8")).toContain("ghcr.io/acme/client-x:1");
     expect(v.logs.join("\n")).not.toContain("client-x");
   });
@@ -110,11 +110,11 @@ describe("the executors", () => {
       r.items.set("q", item("q", { kind: "linux", private: priv }));
       r.orders.set("q", { image: "ghcr.io/acme/client-x:1", command: ["x"] });
       r.mac.images.add("ghcr.io/acme/client-x:1");
-      void r.work.handle({ do: "start-item", id: "q", vm: "tb-q" });
-      for (let i = 0; i < 20 && !r.mac.vms.get("tb-q")?.child; i++) await r.mac.advance(0);
-      r.mac.vms.get("tb-q")!.child!.line("client-x boot note");
+      void r.work.handle({ do: "start-item", id: "q", vm: "wk-q" });
+      for (let i = 0; i < 20 && !r.mac.vms.get("wk-q")?.child; i++) await r.mac.advance(0);
+      r.mac.vms.get("wk-q")!.child!.line("client-x boot note");
       await r.mac.advance(0);
-      expect(r.logs.some((l) => l.includes("tb-q: tart: client-x boot note"))).toBe(!priv);
+      expect(r.logs.some((l) => l.includes("wk-q: tart: client-x boot note"))).toBe(!priv);
     }
   });
 });
@@ -148,7 +148,7 @@ describe("the agent", () => {
     expect(box.notices.join("\n")).toContain("a host job from macbook runs here: job-9f2c01ab");
     expect(box.notices.join("\n")).not.toContain("test.sh");
     writeFileSync(folderIn(dir).log, "client x secrets of the trade\n");
-    expect(box.agent.logOf("job-9f2c01ab", 0)).toEqual({ ok: false, why: "job-9f2c01ab is private: only macbook, which sent it, can read its log and outputs. To stop it: taskbox job cancel job-9f2c01ab" });
+    expect(box.agent.logOf("job-9f2c01ab", 0)).toEqual({ ok: false, why: "job-9f2c01ab is private: only macbook, which sent it, can read its log and outputs. To stop it: workshop job cancel job-9f2c01ab" });
     expect(box.agent.outputsOf("job-9f2c01ab")).toMatchObject({ ok: false, why: expect.stringMatching(/is private: only macbook/) });
     expect(await a.agent.remoteLog("box", "job-9f2c01ab", 0)).toMatchObject({ ok: true, text: "client x secrets of the trade\n", final: false });
     // The box itself can still stop it.

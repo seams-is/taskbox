@@ -26,7 +26,7 @@ class FakeSetupHost implements SetupHost {
   async account() {
     return { ...this.me };
   }
-  // This Mac's people: the account taskbox runs as is listed too, as dscl lists it; setup leaves it out.
+  // This Mac's people: the account Workshop runs as is listed too, as dscl lists it; setup leaves it out.
   people: Account[] = [{ ...ACCOUNT }, { ...WHOLE_MAC }];
   usersOpened = 0;
   async accounts() {
@@ -48,13 +48,13 @@ class FakeSetupHost implements SetupHost {
     return { state: "done" as const, detail: "Tart here" };
   }
   async github() {
-    return { state: "waiting-on-you" as const, detail: "Connect GitHub: taskbox connect github ORG" };
+    return { state: "waiting-on-you" as const, detail: "Connect GitHub: workshop connect github ORG" };
   }
 }
 
 function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost; dir?: string; app?: boolean } = {}) {
   const asked: string[] = []; // each op the CLI sent
-  const asks: string[] = []; // each yes Taskbox asked the person for
+  const asks: string[] = []; // each yes Workshop asked the person for
   const h = o.h ?? new FakeSetupHost();
   const dir = o.dir ?? tmp("cli-");
   const handle = localHandler(a, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
@@ -77,7 +77,7 @@ function cli(a: Agent, o: { tty?: boolean; answers?: string[]; h?: FakeSetupHost
     call: async (req) => {
       let got: Record<string, unknown> = {};
       const p = run(req, (v) => ((got = v), false));
-      // Taskbox.app answers an ask with the person's yes (app: false, nobody there to give it).
+      // Workshop.app answers an ask with the person's yes (app: false, nobody there to give it).
       // The whole-Mac account is looked up first (an await), so the ask may come a moment later.
       for (let i = 0; req.op === "ask-person" && !a.asking && i < 50; i++) await new Promise((r) => setImmediate(r));
       const k = req.op === "ask-person" && o.app !== false ? a.asking : undefined;
@@ -107,7 +107,7 @@ describe("setup from the CLI", () => {
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { answers: ["vm,host", "studio", "yes"] });
     expect(await c.go("setup")).toBe(0);
-    // What it offers and the whole-Mac account: one yes in Taskbox, naming both.
+    // What it offers and the whole-Mac account: one yes in Workshop, naming both.
     expect(c.asks).toEqual(["set-offers+studio"]);
     expect(a.agent.model.settings.wholeMac).toEqual(WHOLE_MAC);
     expect(a.agent.model.install.state).toBe("installed");
@@ -116,7 +116,7 @@ describe("setup from the CLI", () => {
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
     expect(c.out.join("\n")).toContain(`done           This Mac's settings: read, never changed: macOS 26 or later; FileVault is on: after a restart this Mac waits at the login screen and takes no work until someone logs in.`);
     // Tart may be ready by now or still getting ready: what the services need goes on beside setup.
-    expect(c.out.slice(-3)[0]).toBe("taskbox is set up on this Mac.");
+    expect(c.out.slice(-3)[0]).toBe("Workshop is set up on this Mac.");
     expect(c.out.slice(-3)[1]).toMatch(/^ {2}VM jobs: (Active|Waiting for setup, getting Tart ready for VMs)$/);
     expect(c.out.slice(-3)[2]).toBe("  Host jobs: Active");
   });
@@ -180,7 +180,7 @@ describe("setup from the CLI", () => {
     expect(a.agent.local({ type: "submit", item: { id: "ws", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 } }).ok).toBe(true);
   });
 
-  test("whole-Mac work runs no command in taskbox's own account", async () => {
+  test("whole-Mac work runs no command in Workshop's own account", async () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
     installed(a.agent);
@@ -195,7 +195,7 @@ describe("setup from the CLI", () => {
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
     expect(await c.go("setup")).toBe(1);
-    expect(c.out.at(-1)).toMatch(/taskbox setup --offer LIST --yes/);
+    expect(c.out.at(-1)).toMatch(/workshop setup --offer LIST --yes/);
     expect(await c.go("setup", "--offer", "none", "--yes")).toBe(0);
     expect(a.agent.model.install.state).toBe("installed");
   });
@@ -205,10 +205,10 @@ describe("setup from the CLI", () => {
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
     const c = cli(a.agent, { tty: false });
-    c.h.failed = ["taskbox needs macOS 26 or later: Open Software Update"];
+    c.h.failed = ["Workshop needs macOS 26 or later: Open Software Update"];
     expect(await c.go("setup", "--offer", "vm", "--yes")).toBe(0);
     expect(a.agent.model.install.setup.checks.state).toBe("failed");
-    expect(c.out.join("\n")).toMatch(/taskbox needs macOS 26 or later: Open Software Update/);
+    expect(c.out.join("\n")).toMatch(/workshop needs macOS 26 or later: Open Software Update/);
     expect(c.out.join("\n")).not.toMatch(/setup again/);
     c.h.failed = [];
     await c.go("setup");
@@ -221,10 +221,10 @@ describe("setup from the CLI", () => {
     const c = cli(a.agent, { tty: false });
     c.h.failed = ["an old reason: Fix it"];
     await c.go("setup", "--offer", "vm", "--yes");
-    c.h.failed = ["taskbox needs macOS 26 or later: Open Software Update"];
+    c.h.failed = ["Workshop needs macOS 26 or later: Open Software Update"];
     await c.go("setup");
     // One line per thing: a note that is only shown never joins a failure.
-    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "taskbox needs macOS 26 or later: Open Software Update" });
+    expect(a.agent.model.install.setup.checks).toEqual({ state: "failed", detail: "Workshop needs macOS 26 or later: Open Software Update" });
   });
 
   test("setup says so when the engine won't record a step, rather than carrying on", async () => {
@@ -291,7 +291,7 @@ describe("commands", () => {
       "  ✓ Build  8 min",
       "  ▸ Test   1 min so far",
       "  62%, Frame 248 of 400",
-      "  The steps are what the job reports. taskbox job logs j1 follows its log.",
+      "  The steps are what the job reports. workshop job logs j1 follows its log.",
     ]);
   });
 
@@ -334,7 +334,7 @@ describe("commands", () => {
     const c = cli(a.agent);
     expect(await c.go("offer", "vm,private")).toBe(0);
     expect(await c.go("run", "--kind", "linux", "--id", "client-x-build", "--detach", "--", "make")).toBe(1);
-    expect(c.out.at(-1)).toBe("box makes every job private, so it takes only a random id: leave out --id and taskbox picks one");
+    expect(c.out.at(-1)).toBe("box makes every job private, so it takes only a random id: leave out --id and Workshop picks one");
     expect(a.agent.model.items["client-x-build"]).toBeUndefined();
     expect(await c.go("run", "--kind", "linux", "--detach", "--", "make")).toBe(0);
     const [id] = Object.keys(a.agent.model.items);
@@ -366,7 +366,7 @@ describe("commands", () => {
     expect(c.out.at(-1)).toBe(`${id}'s outputs aren't on box: it is private, so they went once they were fetched, or 24 h after it ended. If it left nothing in out/, there were none`);
   });
 
-  test("the CLI can't approve or deny, at a terminal or not: it points to Taskbox's menu", async () => {
+  test("the CLI can't approve or deny, at a terminal or not: it points to Workshop's menu", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
@@ -375,7 +375,7 @@ describe("commands", () => {
       for (const verb of ["approve", "deny"]) {
         const c = cli(a.agent, { tty });
         expect(await c.go(verb, "w")).toBe(1);
-        expect(c.out.at(-1)).toMatch(/can't .*needs a person.*Taskbox's menu.*Touch ID or the Mac's password/);
+        expect(c.out.at(-1)).toMatch(/can't .*needs a person.*Workshop's menu.*Touch ID or the Mac's password/);
       }
   });
 
@@ -394,10 +394,10 @@ describe("commands", () => {
     // Both Macs say what pairing lets the other do there, from their own offers.
     expect(r.grants).toBe(pairingGrant(OFFERS, "mac-b"));
     await ca.go("status");
-    expect(ca.out.join("\n")).toContain(`If they match, approve in Taskbox on each (Touch ID or the Mac's password); if not, deny.\n  ${pairingGrant(OFFERS, "mac-b")}`);
+    expect(ca.out.join("\n")).toContain(`If they match, approve in Workshop on each (Touch ID or the Mac's password); if not, deny.\n  ${pairingGrant(OFFERS, "mac-b")}`);
     // The CLI can't approve a pairing: a person does, in the app.
     expect(await ca.go("pair", "confirm", "mac-b", b.agent.pairing()[0]!.code)).toBe(1);
-    expect(ca.out.at(-1)).toMatch(/needs a person: Taskbox shows the pairing on this Mac/);
+    expect(ca.out.at(-1)).toMatch(/needs a person: Workshop shows the pairing on this Mac/);
     expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
     await settle(); // its first read finds mac-b still pairing: nothing is forgotten
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("paired");
@@ -440,7 +440,7 @@ describe("commands", () => {
     installed(a.agent, { vm: true, host: false, github: true, noSecrets: true, ask: true });
     const c = cli(a.agent);
     expect(await c.go("offer")).toBe(0);
-    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "Host jobs at once: 1", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none"]);
+    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "Host jobs at once: 1", "To change it: workshop offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none"]);
     expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true, ask: true });
     expect(await c.go("offer", "vm,private")).toBe(0);
     await c.go("offer");
@@ -448,16 +448,16 @@ describe("commands", () => {
     expect(peerOffers(status(a.agent.model, a.agent.now))).toBe("Offers: VM jobs; Private");
   });
 
-  test("export: on asks the person in Taskbox and names the collector; off asks no one; a bad URL says what to give", async () => {
+  test("export: on asks the person in Workshop and names the collector; off asks no one; a bad URL says what to give", async () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
     installed(a.agent);
     const c = cli(a.agent);
     expect(await c.go("export")).toBe(0);
-    expect(c.out.slice(-2)).toEqual(["This Mac sends its health and log nowhere.", "To change it: taskbox export URL, the collector's base http or https URL, or taskbox export off"]);
+    expect(c.out.slice(-2)).toEqual(["This Mac sends its health and log nowhere.", "To change it: workshop export URL, the collector's base http or https URL, or workshop export off"]);
     expect(await c.go("export", "http://127.0.0.1:4318")).toBe(0);
     expect(c.asks).toEqual(["set-export"]);
-    expect(c.out.at(-1)).toBe("This Mac sends its health and log to http://127.0.0.1:4318 every minute; taskbox about shows how it goes.");
+    expect(c.out.at(-1)).toBe("This Mac sends its health and log to http://127.0.0.1:4318 every minute; workshop about shows how it goes.");
     expect(a.agent.model.settings.export).toEqual({ endpoint: "http://127.0.0.1:4318" });
     // A yes to one collector is no yes to another: the proof names it.
     const other = await c.io.call({ op: "command", event: { type: "set-export", endpoint: "http://127.0.0.1:9999" }, proof: personYes(a.agent, "set-export", "http://127.0.0.1:4318") });
@@ -474,7 +474,7 @@ describe("commands", () => {
     await a.agent.start({ loop: false }); // not set up
     const c = cli(a.agent);
     const app = await c.io.call({ op: "command", event: { type: "set-offers", offers: { vm: true, host: true, github: true, noSecrets: false, ask: false } } });
-    expect(app).toMatchObject({ ok: false, why: "taskbox isn't set up on this Mac" });
+    expect(app).toMatchObject({ ok: false, why: "Workshop isn't set up on this Mac" });
     expect(await c.go("offer", "host")).toBe(1);
     expect(c.out.at(-1)).toBe(app.why as string);
     expect(a.agent.model.settings.offers.host).toBe(false);
@@ -493,7 +493,7 @@ describe("commands", () => {
     newer.io.version = "4.0.1";
     expect(await newer.go("pause")).toBe(0); // two answers: the view, then the pause's
     expect(newer.out.filter((l) => l.includes("background process"))).toEqual([
-      "taskbox's background process is still 4.0.0, but this CLI is 4.0.1. Taskbox restarts it on 4.0.1 once no work runs: open Taskbox if it isn't open.",
+      "Workshop's background process is still 4.0.0, but this CLI is 4.0.1. Workshop restarts it on 4.0.1 once no work runs: open Workshop if it isn't open.",
     ]);
     // One from before agents said their version.
     const old = cli(a.agent);
@@ -504,7 +504,7 @@ describe("commands", () => {
       return r;
     };
     await old.go("status");
-    expect(old.out[0]).toMatch(/^taskbox's background process is an older version, but this CLI is 4\.0\.1\./);
+    expect(old.out[0]).toMatch(/^workshop's background process is an older version, but this CLI is 4\.0\.1\./);
   });
 
   test("watch streams the view as JSON", async () => {

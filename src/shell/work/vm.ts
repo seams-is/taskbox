@@ -37,7 +37,7 @@ export const LINUX_DNS = [
   "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
   "if [ -d /run/systemd/resolve ]; then",
   "  mkdir -p /etc/systemd/resolved.conf.d",
-  '  printf "[Resolve]\\nDNS=%s\\nDomains=~.\\n" "$*" > /etc/systemd/resolved.conf.d/taskbox.conf',
+  '  printf "[Resolve]\\nDNS=%s\\nDomains=~.\\n" "$*" > /etc/systemd/resolved.conf.d/workshop.conf',
   "  systemctl restart systemd-resolved", // not copy: a script
   "else",
   "  rm -f /etc/resolv.conf",
@@ -121,13 +121,13 @@ export interface VmRun {
   result?: string; // a runner's job result
   gone?: boolean; // a warm VM already ended and reported
   refused?: boolean; // GitHub gave it a job this box doesn't take: the VM goes, no item
-  steps?: Steps; // a job's checklist (progress.ts), taskbox's own setup steps first
+  steps?: Steps; // a job's checklist (progress.ts), Workshop's own setup steps first
   worker?: WorkerLog; // a GitHub job's steps, from its runner's log (worker-log.ts)
   reading?: Promise<void>; // a read of that log, one at a time
   lastRead?: Promise<void>; // the read after the job's result, which cleanup waits for
 }
 
-export const warmName = () => `tb-warm-${randomBytes(4).toString("hex")}`;
+export const warmName = () => `wk-warm-${randomBytes(4).toString("hex")}`;
 
 export class VmExecutor implements Executor {
   readonly name = "tart";
@@ -191,7 +191,7 @@ export class VmExecutor implements Executor {
   }
 
   // Each turn: every running Tart VM, by its real process, the person's own and leaked ones included. A
-  // taskbox clone that is stopped and that nothing here is starting holds only disk, and goes.
+  // Workshop clone that is stopped and that nothing here is starting holds only disk, and goes.
   private sweptAt?: number;
   async observe(ctx: ExecutorCtx): Promise<Partial<Pick<Facts, "vms">>> {
     const r = await this.d.guard.seen();
@@ -199,7 +199,7 @@ export class VmExecutor implements Executor {
       const key = `${v.name}:${v.pid}`;
       if (this.told.has(key) || this.runs.has(v.name)) continue;
       this.told.add(key);
-      ctx.log(say(v.taskbox ? "vm.unowned" : "vm.outside", { vm: v.name }));
+      ctx.log(say(v.workshop ? "vm.unowned" : "vm.outside", { vm: v.name }));
     }
     // A stopped clone nothing owns holds only disk: looked for once a minute, not every turn.
     if (this.sweptAt === undefined || r.at - this.sweptAt >= CLONES_EVERY_MS) {
@@ -215,7 +215,7 @@ export class VmExecutor implements Executor {
     return Guard.facts(r);
   }
 
-  // Old copies of taskbox's own images (oldImage) hold disk that nothing here needs: deleted once a day, and
+  // Old copies of Workshop's own images (oldImage) hold disk that nothing here needs: deleted once a day, and
   // each minute while free space is under what VM work needs, but never while an image downloads or a clone
   // runs. A person's own images are theirs, and stay.
   private tidiedAt?: number;
@@ -231,7 +231,7 @@ export class VmExecutor implements Executor {
     }
   }
 
-  // Every VM of taskbox's: those this agent is downloading for, cloning, starting, running or stopping, then the rest Tart
+  // Every VM of Workshop's: those this agent is downloading for, cloning, starting, running or stopping, then the rest Tart
   // lists or that run (a leaked one, a stopped clone). Nobody else's.
   async vms(): Promise<VmSeen[]> {
     const seen = new Map<string, VmSeen>();
@@ -239,7 +239,7 @@ export class VmExecutor implements Executor {
       const pid = (r.clone ?? r.boot)?.pid;
       seen.set(r.vm, { name: r.vm, state: r.cleaning ? "stopping" : r.ended ? "stopped" : r.pulling ? "downloading" : r.clone ? "cloning" : r.booted ? "running" : "starting", ...(r.pulling && r.download ? { progress: progressText(r.download) } : {}), ...(pid ? { pid } : {}) });
     }
-    for (const v of (await this.d.guard.vms()) ?? []) if (v.taskbox && !seen.has(v.name)) seen.set(v.name, { name: v.name, state: "running", pid: v.pid });
+    for (const v of (await this.d.guard.vms()) ?? []) if (v.workshop && !seen.has(v.name)) seen.set(v.name, { name: v.name, state: "running", pid: v.pid });
     for (const v of (await this.d.tart.list()) ?? []) if (v.Source === "local" && OWN_VM.test(v.Name) && !seen.has(v.Name)) seen.set(v.Name, { name: v.Name, state: v.Running ? "running" : "stopped" });
     return [...seen.values()];
   }
@@ -250,7 +250,7 @@ export class VmExecutor implements Executor {
   private isPrivate = (run: VmRun) => !!(run.id && run.ctx.item(run.id)?.private);
   note(run: VmRun, line: string): void {
     if (!this.isPrivate(run)) run.ctx.log(`${run.id ?? run.service ?? run.vm}: ${line}`, "info", run.id ? { item: run.id } : { vm: run.vm });
-    if (run.f) appendLog(run.f, `taskbox: ${line}`);
+    if (run.f) appendLog(run.f, `workshop: ${line}`);
   }
 
   // why becomes the item's reason, so the Mac that sent it reads what happened, never a bare "vm".
@@ -567,7 +567,7 @@ export class VmExecutor implements Executor {
       this.d.onLine?.(run.id, l);
     }
     if (!run.id && /Running job:/.test(l)) {
-      const id = `gh-${run.vm.replace(/^tb-/, "")}`;
+      const id = `gh-${run.vm.replace(/^wk-/, "")}`;
       run.id = id;
       run.f = freshFolder(run.ctx.dir(id));
       appendLog(run.f, l);
@@ -692,7 +692,7 @@ export class VmExecutor implements Executor {
     run?.cmd?.kill("KILL");
     run?.tunnel?.kill("KILL");
     if (run?.boot) run.boot.kill("KILL");
-    else for (const v of (await this.d.guard.vms()) ?? []) if (v.name === vm && v.taskbox) await this.d.procs.run({ argv: ["/bin/kill", "-s", "KILL", String(v.pid)], env: { PATH: "/usr/bin:/bin" }, timeoutMs: 5_000 });
+    else for (const v of (await this.d.guard.vms()) ?? []) if (v.name === vm && v.workshop) await this.d.procs.run({ argv: ["/bin/kill", "-s", "KILL", String(v.pid)], env: { PATH: "/usr/bin:/bin" }, timeoutMs: 5_000 });
     await run?.boot?.exited;
     await this.d.tart.delete(vm);
     this.runs.delete(vm);
@@ -759,7 +759,7 @@ exit 1`;
 
 // Whether the job a runner took was given secrets, from the job message the runner's worker writes to its own
 // log (_diag/Worker_*.log): any variable GitHub marked secret but the job's own GITHUB_TOKEN. undefined when
-// the log doesn't hold a job message taskbox can read.
+// the log doesn't hold a job message Workshop can read.
 const OWN_TOKEN = new Set(["system.github.token", "github_token", "system.accesstoken"]);
 export function jobHasSecrets(log: string): boolean | undefined {
   const at = log.indexOf("Job message:"); // not copy: the runner's words

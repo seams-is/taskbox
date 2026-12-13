@@ -30,7 +30,7 @@ describe("status with many closed services", () => {
     for (let k = 0; k < 45 * 30; k++) {
       const since = b.now - k * 32 * M;
       const id = `web-${k}`;
-      b.m.services[id] = { id, port: 8000, memoryGB: 2, forMs: H, exit: "cloudflare-quick", state: k % 4 ? "closed" : "failed", holder: "the-box", from: "mac-b", since, startedAt: since - H, until: since, vm: `tb-${id}`, reason: "closed by mac-b" };
+      b.m.services[id] = { id, port: 8000, memoryGB: 2, forMs: H, exit: "cloudflare-quick", state: k % 4 ? "closed" : "failed", holder: "the-box", from: "mac-b", since, startedAt: since - H, until: since, vm: `wk-${id}`, reason: "closed by mac-b" };
     }
     const s = status(b.m, b.now);
     const ids = s.services!.map((v) => v.id);
@@ -127,7 +127,7 @@ describe("a paired Mac and a box with many finished items", () => {
 
     const c = cliFor(here.agent);
     expect(await c.go("job", "list", "the-box")).toBe(0);
-    expect(c.out.at(-1)).toBe(`${MANY - RECENT_MAX} finished more than a day ago: taskbox job list --all the-box lists them.`);
+    expect(c.out.at(-1)).toBe(`${MANY - RECENT_MAX} finished more than a day ago: workshop job list --all the-box lists them.`);
 
     c.out.length = 0;
     expect(await c.go("job", "list", "--all", "the-box")).toBe(0);
@@ -144,6 +144,6 @@ describe("a paired Mac and a box with many finished items", () => {
     await here.agent.readPeer("the-box");
     here.agent.peers.ops.set("the-box", ["about"]);
     const r = await here.agent.remoteOp("the-box", "items");
-    expect(!r.ok && r.why).toMatch(/^the-box runs taskbox .*, which can't list jobs that finished more than a day ago\. Update it/);
+    expect(!r.ok && r.why).toMatch(/^the-box runs workshop .*, which can't list jobs that finished more than a day ago\. Update it/);
   });
 });

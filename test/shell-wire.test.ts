@@ -119,11 +119,11 @@ describe("the local socket", () => {
 
 describe("the LaunchAgent, registered only by the app", () => {
   test("the app's plist: as the user, in their GUI session only, restarted by launchd after a crash but not after Quit, run from the app", () => {
-    const p = readFileSync(join(import.meta.dir, "../app/is.seams.taskbox.agent.plist"), "utf8");
+    const p = readFileSync(join(import.meta.dir, "../app/is.seams.workshop.agent.plist"), "utf8");
     expect(p).toContain("<key>LimitLoadToSessionType</key><string>Aqua</string>");
     expect(p).toContain("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>");
     expect(p).toContain("<key>RunAtLoad</key><true/>");
-    expect(p).toContain("<key>BundleProgram</key><string>Contents/Helpers/taskbox</string>");
+    expect(p).toContain("<key>BundleProgram</key><string>Contents/Helpers/workshop</string>");
     expect(p).toContain("<string>agent</string>");
     expect(p).not.toContain("UserName");
   });
@@ -140,7 +140,7 @@ describe("the LaunchAgent, registered only by the app", () => {
       await unregisterViaApp({ run, app: join(app, "gone") }, (l) => logs.push(l));
       expect(calls.length).toBe(2);
       expect(logs[0]).toContain("isn't there");
-      expect(await startViaApp({ run, app: join(app, "gone") })).toEqual({ ok: false, why: expect.stringContaining("install taskbox from its pkg") });
+      expect(await startViaApp({ run, app: join(app, "gone") })).toEqual({ ok: false, why: expect.stringContaining("install Workshop from its pkg") });
     } finally {
       rmSync(app, { recursive: true, force: true });
     }
@@ -148,7 +148,7 @@ describe("the LaunchAgent, registered only by the app", () => {
 });
 
 describe("addresses", () => {
-  test("only tailnet addresses: host and host:port become a URL on taskbox's port; anything else is refused", async () => {
+  test("only tailnet addresses: host and host:port become a URL on Workshop's port; anything else is refused", async () => {
     expect(await urlOf("100.64.0.2")).toBe("http://100.64.0.2:47821");
     expect(await urlOf("100.100.1.9:9000")).toBe("http://100.100.1.9:9000");
     expect(urlOf("192.168.1.20")).rejects.toThrow(/only over Tailscale/);

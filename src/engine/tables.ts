@@ -43,7 +43,7 @@ export interface Row {
 
 type Of<T extends EventType> = Extract<Event, { type: T }>;
 const E = <T extends EventType>(c: Ctx) => c.e as Of<T>;
-const who = (c: Ctx) => (isCommand(c.e) ? c.e.by.mac : "taskbox");
+const who = (c: Ctx) => (isCommand(c.e) ? c.e.by.mac : "workshop");
 const item = (c: Ctx) => c.m.items[c.key]!;
 // Only from this Mac itself, never from a paired Mac: what it offers, removal and pairing.
 const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : why);
@@ -51,7 +51,7 @@ const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.
 export const KEEP = "=";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-// Ids taskbox gives its own: a warm VM is tb-warm-HEX, and the GitHub job it takes gh-warm-HEX (work/vm.ts). No
+// Ids Workshop gives its own: a warm VM is wk-warm-HEX, and the GitHub job it takes gh-warm-HEX (work/vm.ts). No
 // job or service sent here may take one, so none shares a VM name or an id with GitHub's runners. Any case: the
 // disk under Tart's VMs ignores it.
 const RESERVED_ID = /^(gh|warm)-/i;
@@ -281,16 +281,16 @@ const installRows: Row[] = [
   },
 ];
 
-// The VM leak sweep: stop taskbox-named VMs that no open item or warm VM owns. Never touches the person's own.
+// The VM leak sweep: stop workshop-named VMs that no open item or warm VM owns. Never touches the person's own.
 export function sweep(c: Ctx): void {
   const owned = new Set([...Object.values(c.m.items).filter((i) => !isFinal(i.state)).map((i) => i.vm), ...openServices(c.m).map((s) => s.vm), ...Object.keys(c.m.warm)]);
-  for (const v of c.m.facts.vms) if (v.taskbox && !owned.has(v.name)) c.out.push({ do: "stop-vm", vm: v.name, why: say("vm.leak") });
+  for (const v of c.m.facts.vms) if (v.workshop && !owned.has(v.name)) c.out.push({ do: "stop-vm", vm: v.name, why: say("vm.leak") });
 }
 
 // --- Connect GitHub --------------------------------------------------------------------------------------
 
 // Connect GitHub, at this Mac only: GitHub's page to make the App opens in the person's browser (waiting-for-browser),
-// GitHub sends the App back and taskbox checks it (created), and once it is kept the GitHub need is judged as ever
+// GitHub sends the App back and Workshop checks it (created), and once it is kept the GitHub need is judged as ever
 // (doing, then waiting-on-you until the person installs it, then done). Asked again, a connect starts over; its
 // facts name the connect they belong to, so an earlier one's are refused.
 const GITHUB_ORG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -352,7 +352,7 @@ function connectRows(): Row[] {
       guard: (c) => (c.now >= (gh(c).until ?? 0) ? undefined : "lease-current"),
       run: (c) => ended(c, gh(c).state === "created" ? say("connect.slow", { org: gh(c).org! }) : say("connect.timeout", { org: gh(c).org! }), true),
     },
-    // taskbox restarted: the page that waited for GitHub went with it.
+    // Workshop restarted: the page that waited for GitHub went with it.
     { id: "GH6", dim: "need", on: ["agent-started"], from: CONNECTING, to: "failed", guard: (c) => (c.key === "github" ? undefined : "not-github"), run: (c) => ended(c, say("connect.restarted", { org: gh(c).org! }), true) },
     // The Mac slept: the connect's time moves on by it, as the shell's own wait does.
     {
@@ -413,7 +413,7 @@ const setupRows: Row[] = [
       delete c.m.settings.needs[e.need].connectFailed;
     },
   },
-  // GitHub's side can change while taskbox isn't running (the App uninstalled, its key revoked), and a state
+  // GitHub's side can change while Workshop isn't running (the App uninstalled, its key revoked), and a state
   // saved by an earlier version may carry a "connected" it never proved: each start proves it again before
   // any warm VM starts. Tart is on this Mac, and is checked where it's used.
   {
@@ -587,7 +587,7 @@ const itemRows: Row[] = [
       it.startedAt = c.now;
       it.lease = c.now + START_MS;
       delete it.reason;
-      if (it.kind !== "host") it.vm = `tb-${it.id}`;
+      if (it.kind !== "host") it.vm = `wk-${it.id}`;
       c.out.push({ do: "start-item", id: it.id, ...(it.vm ? { vm: it.vm } : {}) });
     },
   },
@@ -842,7 +842,7 @@ const serviceRows: Row[] = [
     },
     run: (c) => {
       const s = E<"serve">(c).service;
-      const sv: Service = { ...s, state: "starting", holder: c.m.self.name, from: who(c), since: c.now, startedAt: c.now, until: c.now + s.forMs, vm: `tb-${s.id}`, lease: c.now + SERVICE_START_MS };
+      const sv: Service = { ...s, state: "starting", holder: c.m.self.name, from: who(c), since: c.now, startedAt: c.now, until: c.now + s.forMs, vm: `wk-${s.id}`, lease: c.now + SERVICE_START_MS };
       c.m.services[s.id] = sv;
       c.out.push({ do: "start-service", id: sv.id, vm: sv.vm });
     },
@@ -922,7 +922,7 @@ const serviceRows: Row[] = [
   },
   { id: "SV13", dim: "service", on: ["cascade"], from: OPEN, to: "closing", run: (c) => closeTo(c, c.data!.to === "closed" ? "closed" : "failed", c.data!.reason) },
   {
-    // Its Mac's taskbox was put in the Trash or its account removed: the process that held it is ending, so it fails at once.
+    // Its Mac's Workshop was put in the Trash or its account removed: the process that held it is ending, so it fails at once.
     id: "SV15", dim: "service", on: ["cascade"], from: [...OPEN, "closing"], to: "failed",
     run: (c) => {
       svc(c).ending = { to: "failed", reason: c.data!.reason };
@@ -992,8 +992,8 @@ const warmRows: Row[] = [
 // --- Pairing ---------------------------------------------------------------------------------------------
 
 const local = here(say("pair.here-only"));
-// Names taskbox gives its own senders: an item from "github" is GitHub's, so no Mac may pair under one.
-const RESERVED_NAMES = ["github", "taskbox"] as const;
+// Names Workshop gives its own senders: an item from "github" is GitHub's, so no Mac may pair under one.
+const RESERVED_NAMES = ["github", "workshop"] as const;
 const pairable = (c: Ctx) => {
   if (c.key === c.m.self.name) return say("pair.self");
   if ((RESERVED_NAMES as readonly string[]).includes(c.key.toLowerCase()))
@@ -1229,7 +1229,7 @@ const boxRows: Row[] = [
     },
   },
   // The separate account whole-Mac work is for: chosen by the person here from this Mac's own accounts (the shell
-  // lists them), never the account taskbox runs as, and never changed under whole-Mac work that waits or runs.
+  // lists them), never the account Workshop runs as, and never changed under whole-Mac work that waits or runs.
   {
     id: "B.wholeMac", dim: "box", on: ["set-whole-mac"], from: ["box"], to: "box",
     guard: (c) => {

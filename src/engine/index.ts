@@ -1,4 +1,4 @@
-// taskbox's engine: the state machine the Mac app and the CLI both run. Pure: no files, clock, network or
+// Workshop's engine: the state machine the Mac app and the CLI both run. Pure: no files, clock, network or
 // processes. docs/engine.md says how it fits together.
 export * from "./types.ts";
 export * from "./time.ts";

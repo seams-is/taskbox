@@ -17,7 +17,7 @@ struct PeerView: Decodable, Identifiable {
   let headline: Headline?
   let lostContact: [String]
   let offers: String? // what it offers, from its last read (peerOffers in src/engine/view.ts); none from an older Mac
-  let skew: String? // another version of taskbox than this Mac's, said plainly (versionSkew in src/engine/view.ts)
+  let skew: String? // another version of Workshop than this Mac's, said plainly (versionSkew in src/engine/view.ts)
   var id: String { name }
 }
 
@@ -41,7 +41,7 @@ struct Alarm: Decodable, Identifiable {
 }
 
 // A service this Mac offers (VM work, host work, GitHub jobs) in its state: Waiting for setup, Active, Error
-// or Paused, with what it waits for and its one action ("" when taskbox does it by itself).
+// or Paused, with what it waits for and its one action ("" when Workshop does it by itself).
 struct OfferedRow: Decodable, Identifiable {
   let type: String
   let state: String
@@ -139,12 +139,12 @@ struct Snapshot: Decodable {
   let asking: Asking? // a change the command line asked for that needs the person here (PersonAsks)
   let agent: String? // the version of the background process that answered (none before 4.0.0-rc.4)
   let restartDue: String? // the app was replaced: the background process restarts on this version once no work runs
-  let quitting: Bool? // Quit, from this menu or taskbox quit: the app closes too
+  let quitting: Bool? // Quit, from this menu or workshop quit: the app closes too
   let github: Github? // GitHub's connection as the engine has it: what the GitHub jobs row says comes from view
   struct Github: Decodable { let state: String; let org: String? }
 }
 
-// A change asked for at this Mac's command line (taskbox offer) that only its person may make.
+// A change asked for at this Mac's command line (workshop offer) that only its person may make.
 struct Asking: Decodable {
   let id: String
   let event: Event
@@ -169,7 +169,7 @@ struct Reply: Decodable {
   // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).
   var confirm: Bool?
   var ends: [String]?
-  // remove-plan's answer: taskbox's VMs and images, and what else is in ~/.tart (src/shell/remove-data.ts).
+  // remove-plan's answer: Workshop's VMs and images, and what else is in ~/.tart (src/shell/remove-data.ts).
   var ours: [TartData]?
   var notOurs: [TartData]?
   var unread: String?
@@ -221,19 +221,19 @@ struct TailnetMac: Decodable, Identifiable, Equatable {
   let online: Bool
   let lastSeen: Double?
   let paired: Bool
-  let taskbox: String?
+  let workshop: String?
   let why: String?
   var id: String { "\(name) \(address ?? "")" }
   var pickable: Bool { why == nil && address != nil }
 
-  // "Online, taskbox set up", "Offline, last seen 3 hours ago", "Already paired with this Mac".
+  // "Online, Workshop set up", "Offline, last seen 3 hours ago", "Already paired with this Mac".
   var detail: String {
     if paired { return sentence(Copy.macsPaired) }
     var where_ = online ? Copy.macsOnline : Copy.macsOfflineRow
     if !online, let t = lastSeen {
       where_ = Copy.macsLastSeen(when: RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: t / 1000), relativeTo: Date()))
     }
-    let tb: String? = switch taskbox {
+    let tb: String? = switch workshop {
     case "installed": Copy.macsSetUp
     case "setting-up": Copy.macsSettingUp
     case "not-set-up": Copy.macsNotSetUp

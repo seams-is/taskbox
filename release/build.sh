@@ -2,8 +2,8 @@
 # A release's build, the same in the release run and in CI: release/build.sh OUT [--notarize].
 # With bun at its pin in versions.json (checked by hash, kept in a cache between builds) it writes
 #   OUT/engine               the engine, compiled and unsigned
-#   OUT/Taskbox-vX.zip       Taskbox.app (app/build.sh), as Sparkle takes an update: signed, notarized and stapled
-#   OUT/Taskbox-vX.pkg       the same app in the installer pkg (release/pkg.sh), for a first install
+#   OUT/Workshop-vX.zip       Workshop.app (app/build.sh), as Sparkle takes an update: signed, notarized and stapled
+#   OUT/Workshop-vX.pkg       the same app in the installer pkg (release/pkg.sh), for a first install
 # and nothing else: the app is built in a temp folder and deleted, so no copy is left to open outside Applications.
 # IDENTITY and INSTALLER are as release/pkg.sh takes them; without them the app is signed ad hoc and the pkg is
 # unsigned. With IDENTITY, PROFILE (the app's Developer ID provisioning profile) is needed too (app/build.sh). --notarize sends the app, then the pkg, to Apple with the App Store Connect API key in NOTARY_KEY_FILE
@@ -26,14 +26,14 @@ step "compiling the engine"
 rm -f "$OUT/engine"
 (cd "$REPO" && "$BUN" build --compile src/shell/bin.ts --outfile "$OUT/engine" > /dev/null)
 echo "engine $(shasum -a 256 "$OUT/engine" | cut -c1-64)"
-APPDIR=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-app.XXXXXX")
+APPDIR=$(mktemp -d "${TMPDIR:-/tmp}/workshop-app.XXXXXX")
 remove_at_exit "$APPDIR"
-step "building Taskbox.app"
+step "building Workshop.app"
 KIND=release BUILD="$APPDIR/build.noindex" BUN=$BUN ENGINE="$OUT/engine" /bin/bash "$REPO/app/build.sh"
-APP="$APPDIR/build.noindex/Taskbox.app"
+APP="$APPDIR/build.noindex/Workshop.app"
 VERSION=$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")
 # An ad hoc build's engine runs from anywhere, and reads nothing beside itself.
-[ -n "${IDENTITY:-}" ] || (cd / && "$APP/Contents/Helpers/taskbox" help < /dev/null > /dev/null)
+[ -n "${IDENTITY:-}" ] || (cd / && "$APP/Contents/Helpers/workshop" help < /dev/null > /dev/null)
 
 zipped() { rm -f "$2" && ditto -c -k --sequesterRsrc --keepParent "$1" "$2"; }
 if [ "$NOTARIZE" = --notarize ]; then
@@ -45,7 +45,7 @@ if [ "$NOTARIZE" = --notarize ]; then
   xcrun stapler staple "$APP"
   spctl --assess --type execute -vv "$APP"
 fi
-zipped "$APP" "$OUT/Taskbox-v$VERSION.zip"
-echo "built $OUT/Taskbox-v$VERSION.zip"
+zipped "$APP" "$OUT/Workshop-v$VERSION.zip"
+echo "built $OUT/Workshop-v$VERSION.zip"
 step "building the pkg"
 /bin/bash "$HERE/pkg.sh" "$APP" "$OUT" $NOTARIZE

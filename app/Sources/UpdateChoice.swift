@@ -1,4 +1,4 @@
-// The person's say over Taskbox's updates: Install updates automatically (Settings) and Check for Updates… (the
+// The person's say over Workshop's updates: Install updates automatically (Settings) and Check for Updates… (the
 // menu). Both are Sparkle's own: the switch is SPUUpdater's automaticallyDownloadsUpdates, which Sparkle keeps in
 // the app's user defaults (SUAutomaticallyUpdate), on by default from Info.plist; the menu item is its
 // checkForUpdates, live while its canCheckForUpdates is. Nothing here keeps a setting of its own. Updates.swift

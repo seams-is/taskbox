@@ -135,7 +135,7 @@ describe("GitHub jobs against a fake GitHub", () => {
 
     r.line("2026-12-04 10:00:00Z: Running job: build");
     await b.settle();
-    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    const id = `gh-${linux.replace(/^wk-/, "")}`;
     expect(b.agent.model.items[id]).toMatchObject({ state: "running", github: true, kind: "linux", from: "github" });
     expect(b.agent.model.warm[linux]).toBeUndefined();
     expect(keepWarm(b.agent.model, b.hub).map((f) => (f as { kind: string }).kind)).toEqual(["linux"]);
@@ -154,7 +154,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     const b = await box();
     await b.warm();
     const linux = Object.values(b.agent.model.warm).find((w) => w.kind === "linux")!.vm;
-    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    const id = `gh-${linux.replace(/^wk-/, "")}`;
     const log = readFileSync(join(import.meta.dir, "fixtures", "github", "worker-2.338.2-cancelled.log"), "utf8");
     const at = log.lastIndexOf("\n", log.indexOf("Step result: Canceled")) + 1; // up to the third step's end
     b.mac.diag = log.slice(0, at); // the job is in its third step
@@ -187,7 +187,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     b.mac.diag = `[2026-12-04 10:00:01Z INFO Worker] Job message:\n {\n  "variables": {\n    "system.github.token": { "value": "***", "isSecret": true },\n    "DEPLOY_KEY": { "value": "***", "isSecret": true }\n  }\n}\n[2026-12-04 10:00:02Z INFO Worker] next`;
     b.runner(linux)!.line("2026-12-04 10:00:00Z: Running job: deploy");
     await b.settle();
-    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    const id = `gh-${linux.replace(/^wk-/, "")}`;
     expect(b.agent.model.items[id]).toBeUndefined();
     expect(b.mac.vms.has(linux)).toBe(false);
     expect(b.gh.runners.size).toBe(1); // the macOS warm VM's runner is the only one left
@@ -203,7 +203,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     b.mac.diag = `[x INFO Worker] Job message:\n {"variables": {"system.github.token": {"value": "***", "isSecret": true}, "CI": {"value": "true"}}}`;
     b.runner(linux)!.line("2026-12-04 10:00:00Z: Running job: test");
     await b.settle();
-    expect(b.agent.model.items[`gh-${linux.replace(/^tb-/, "")}`]?.state).toBe("running");
+    expect(b.agent.model.items[`gh-${linux.replace(/^wk-/, "")}`]?.state).toBe("running");
   });
 
   test("a refused App key raises the github check, and it clears once GitHub takes the key again", async () => {
@@ -234,7 +234,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     await b.settle();
     expect(clones.every((c) => c.killed.length > 0)).toBe(true);
     expect(b.agent.model.warm).toEqual({});
-    expect([...b.mac.vms.keys()].filter((v) => v.startsWith("tb-warm-"))).toEqual([]);
+    expect([...b.mac.vms.keys()].filter((v) => v.startsWith("wk-warm-"))).toEqual([]);
     expect(b.agent.view().self.word).toBe("Ready");
   });
 
@@ -261,16 +261,16 @@ describe("GitHub runners: their group, their time, and GitHub's word", () => {
     const r = b.runner(linux)!;
     r.line("2026-12-04 10:00:00Z: Running job: build");
     await b.settle();
-    const id = `gh-${linux.replace(/^tb-/, "")}`;
+    const id = `gh-${linux.replace(/^wk-/, "")}`;
     expect(b.agent.model.items[id]?.state).toBe("running");
     return { ...b, id, linux, r, runnerId: Number(String(r.o.stdin).slice(4)) };
   }
 
-  test("runners join taskbox's own group, made with public repositories turned off", async () => {
+  test("runners join Workshop's own group, made with public repositories turned off", async () => {
     const b = await box();
     await b.warm();
     const made = b.gh.calls.find((c) => c.method === "POST" && c.path.endsWith("/runner-groups"));
-    expect(made?.body).toEqual({ name: "taskbox", visibility: "all", allows_public_repositories: false });
+    expect(made?.body).toEqual({ name: "workshop", visibility: "all", allows_public_repositories: false });
     const jits = b.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig"));
     expect(jits.length).toBe(2);
     expect(jits.every((c) => (c.body as { runner_group_id: number }).runner_group_id === 7)).toBe(true);
@@ -288,7 +288,7 @@ describe("GitHub runners: their group, their time, and GitHub's word", () => {
     await open.warm();
     expect(open.gh.calls.filter((c) => c.path.endsWith("generate-jitconfig"))).toEqual([]);
     expect(open.hub.failing()).toEqual(["github"]);
-    expect(open.logs.join("\n")).toContain("lets public repositories use its runners, so taskbox registers none there: turn off Allow public repositories at https://github.com/organizations/acme/settings/actions/runner-groups/1");
+    expect(open.logs.join("\n")).toContain("lets public repositories use its runners, so Workshop registers none there: turn off Allow public repositories at https://github.com/organizations/acme/settings/actions/runner-groups/1");
   });
 
   test("GitHub ends the job: once GitHub has let its runner go, two reads in a row, the job fails and its VM goes", async () => {

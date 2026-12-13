@@ -41,7 +41,7 @@ describe("code sent ahead of its job", () => {
     expect(stagingProblem(staged(1), SOURCE_MAX, { me: "the-box", peer: "mac-b", free: plenty })).toBeUndefined();
     // This Mac's own code (the CLI here) has no share, only the floor.
     expect(stagingProblem(staged(2), 1, { me: "the-box", free: plenty })).toBeUndefined();
-    expect(stagingProblem(staged(2), 2 * GB, { me: "the-box", free: 11 * GB })).toMatch(/^the-box has 10\.2 GB free, and taking 1\.9 GB of code would leave less than the 10 GB taskbox keeps free: free some space on the-box, then send it again$/);
+    expect(stagingProblem(staged(2), 2 * GB, { me: "the-box", free: 11 * GB })).toMatch(/^the-box has 10\.2 GB free, and taking 1\.9 GB of code would leave less than the 10 GB Workshop keeps free: free some space on the-box, then send it again$/);
     expect(STAGED_BYTES_MAX).toBe(SOURCE_MAX);
     expect(DISK_FLOOR_GB).toBe(10);
   });
@@ -77,7 +77,7 @@ describe("the engine's queue", () => {
     const b = paired(installed());
     b.ok({ type: "pause", by: b.me() }); // so every job waits
     for (let i = 0; i < QUEUED_MAX; i++) b.submit({ id: `q${i}`, kind: "host", memoryGB: 0 }, b.from(MAC_B));
-    b.no({ type: "submit", by: b.from(MAC_B), item: { id: "one-more", kind: "host", shape: "job", memoryGB: 0 } }, `mac-b already has ${QUEUED_MAX} jobs waiting on the-box, the most taskbox queues from one Mac: wait for some to start, or cancel some (taskbox job list the-box), then place it again`);
+    b.no({ type: "submit", by: b.from(MAC_B), item: { id: "one-more", kind: "host", shape: "job", memoryGB: 0 } }, `mac-b already has ${QUEUED_MAX} jobs waiting on the-box, the most Workshop queues from one Mac: wait for some to start, or cancel some (workshop job list the-box), then place it again`);
     b.submit({ id: "mine", kind: "host", memoryGB: 0 });
     b.ok({ type: "cancel", by: b.from(MAC_B), id: "q0" });
     b.submit({ id: "one-more", kind: "host", memoryGB: 0 }, b.from(MAC_B));
@@ -126,13 +126,13 @@ describe("what a job prints and leaves", () => {
       c.line(STARTED);
       c.exit({ code: 0 });
     });
-    const started = r.work.handle({ do: "start-item", id: "j1", vm: "tb-j1" });
+    const started = r.work.handle({ do: "start-item", id: "j1", vm: "wk-j1" });
     await r.mac.advance(10_000);
     await started;
     await r.work.handle({ do: "clean-up", id: "j1" });
     expect(of(r, "item-finished")).toHaveLength(1);
     expect(r.work.outputs("j1")).toBeUndefined();
-    expect(readFileSync(r.work.logOf("j1"), "utf8")).toContain("taskbox: the outputs passed 2 GB, taskbox's limit, so none came back: leave less in out/, or compress it there first");
+    expect(readFileSync(r.work.logOf("j1"), "utf8")).toContain("workshop: the outputs passed 2 GB, Workshop's limit, so none came back: leave less in out/, or compress it there first");
   });
 
   test("a host job's outputs past the limit are dropped, with the same words", async () => {
@@ -140,7 +140,7 @@ describe("what a job prints and leaves", () => {
     const f = folderIn(dir);
     mkdirSync(join(f.src, "out"), { recursive: true });
     const p = { run: async () => (writeFileSync(f.outputs, ""), truncateSync(f.outputs, OUTPUTS_MAX + 1), { exit: { code: 0 }, ok: true, stdout: "", stderr: "" }) } as unknown as Procs;
-    expect(await packOutputs(p, f, ["out"])).toBe("the outputs passed 2 GB, taskbox's limit, so none came back: leave less in out/, or compress it there first");
+    expect(await packOutputs(p, f, ["out"])).toBe("the outputs passed 2 GB, Workshop's limit, so none came back: leave less in out/, or compress it there first");
     expect(existsSync(f.outputs)).toBe(false);
   });
 
@@ -150,7 +150,7 @@ describe("what a job prints and leaves", () => {
     for (let i = 0; i < LOG_MAX / (64 * 1024) + 20; i++) appendLog(f, line);
     const text = readFileSync(f.log, "utf8");
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(LOG_MAX);
-    expect(text.endsWith(`${NOTE}taskbox: the log reached 10 MB, taskbox's limit for one job, so the rest of its output is left out: print less, or write it to a file in out/\n`)).toBe(true);
+    expect(text.endsWith(`${NOTE}workshop: the log reached 10 MB, Workshop's limit for one job, so the rest of its output is left out: print less, or write it to a file in out/\n`)).toBe(true);
     expect(text.split(NOTE).length).toBe(2);
   });
 });
@@ -176,7 +176,7 @@ describe("images", () => {
     const pulls = new Pulls(tart, mac, () => free);
     pullOf(mac, 30);
     const big = await pulls.get("ghcr.io/someone/huge:1").done;
-    expect(big).toEqual({ full: "ghcr.io/someone/huge:1 is 30 GB to download, up to 60 GB once unpacked, and this Mac has 46.6 GB free: taskbox keeps 10 GB free, so it didn't download it. Free some space on this Mac, or use a smaller image" });
+    expect(big).toEqual({ full: "ghcr.io/someone/huge:1 is 30 GB to download, up to 60 GB once unpacked, and this Mac has 46.6 GB free: Workshop keeps 10 GB free, so it didn't download it. Free some space on this Mac, or use a smaller image" });
     expect(mac.images.has("ghcr.io/someone/huge:1")).toBe(false);
     free = 200 * GB;
     expect(await pulls.get("ghcr.io/someone/huge:1").done).toBeUndefined();
@@ -189,11 +189,11 @@ describe("images", () => {
     pullOf(r.mac, 10);
     r.items.set("j1", item("j1", { kind: "linux", memoryGB: 4 }));
     r.orders.set("j1", { image: "ghcr.io/someone/big:1", command: ["x"] });
-    await r.work.handle({ do: "start-item", id: "j1", vm: "tb-j1" });
+    await r.work.handle({ do: "start-item", id: "j1", vm: "wk-j1" });
     expect(r.events.find((e) => e.type === "item-start-failed")).toMatchObject({ reason: "vm", why: expect.stringMatching(/^ghcr\.io\/someone\/big:1 is 10 GB to download, up to 20 GB once unpacked, and this Mac has 18\.6 GB free/) });
   });
 
-  test("old copies of taskbox's own images go on the daily tidy; pinned ones and a person's own stay", async () => {
+  test("old copies of Workshop's own images go on the daily tidy; pinned ones and a person's own stay", async () => {
     const r = rig();
     const old = ["ghcr.io/cirruslabs/ubuntu:latest", "ghcr.io/cirruslabs/macos-tahoe-base:latest", `ghcr.io/cirruslabs/ubuntu@sha256:${"1".repeat(64)}`];
     const keep = [IMAGES.linux.image, IMAGES.macos.image, IMAGES.macosXcode.image, "ghcr.io/someone/own:latest"];
@@ -202,7 +202,7 @@ describe("images", () => {
     for (const i of keep) expect([i, oldImage(i)]).toEqual([i, false]);
     await r.work.observe();
     expect([...r.mac.images].sort()).toEqual([...keep].sort());
-    expect(r.logs).toContain(`deleting ${old[0]}: an older copy of one of taskbox's own images, which no job here needs`);
+    expect(r.logs).toContain(`deleting ${old[0]}: an older copy of one of Workshop's own images, which no job here needs`);
     // Not again for a day, unless the disk runs low.
     r.mac.images.add(old[0]!);
     await r.mac.advance(2 * 60_000);
@@ -220,14 +220,14 @@ describe("images", () => {
       if (cores) r.disk.cores = cores;
       r.items.set("j1", item("j1", { kind: "linux", memoryGB: 1 }));
       r.orders.set("j1", { image: DEFAULT_IMAGES.linux, command: ["x"], ...(cpus ? { cpus } : {}) });
-      const s = r.work.handle({ do: "start-item", id: "j1", vm: "tb-j1" });
+      const s = r.work.handle({ do: "start-item", id: "j1", vm: "wk-j1" });
       await r.mac.advance(10_000);
       await s;
       return r.mac.tartArgvs("set")[0]!.slice(2);
     };
-    expect(await run(undefined)).toEqual(["tb-j1", "--memory", "1024", "--cpu", String(VM_CPUS)]);
-    expect(await run(16, 10)).toEqual(["tb-j1", "--memory", "1024", "--cpu", "8"]);
-    expect(await run(undefined, 4)).toEqual(["tb-j1", "--memory", "1024", "--cpu", "2"]);
+    expect(await run(undefined)).toEqual(["wk-j1", "--memory", "1024", "--cpu", String(VM_CPUS)]);
+    expect(await run(16, 10)).toEqual(["wk-j1", "--memory", "1024", "--cpu", "8"]);
+    expect(await run(undefined, 4)).toEqual(["wk-j1", "--memory", "1024", "--cpu", "2"]);
   });
 });
 
@@ -247,7 +247,7 @@ describe("the CLI's own side (S10 leftovers)", () => {
     const into = tmp("bounds-");
     mkdirSync(join(into, "sub"));
     writeFileSync(join(into, "sub", "b.txt"), "mine");
-    expect(await unpackInto(realRun, tar, into)).toBe(`${join(into, "sub", "b.txt")} is already there, and taskbox doesn't overwrite files: move it, choose another folder, or add --force to overwrite it`);
+    expect(await unpackInto(realRun, tar, into)).toBe(`${join(into, "sub", "b.txt")} is already there, and Workshop doesn't overwrite files: move it, choose another folder, or add --force to overwrite it`);
     expect(existsSync(join(into, "a.txt"))).toBe(false);
     expect(readFileSync(join(into, "sub", "b.txt"), "utf8")).toBe("mine");
     expect(await unpackInto(realRun, tar, into, true)).toBeUndefined();
@@ -260,9 +260,9 @@ describe("the CLI's own side (S10 leftovers)", () => {
 
   test("serve refuses the disk, the home folder and the folders above it, at the CLI and at the agent", () => {
     const home = homedir();
-    for (const d of ["/", home, `${home}/`, "/Users"]) expect([d, serveFolderProblem(d, home)]).toEqual([d, expect.stringMatching(/^taskbox won't serve .*: everything in it would be on the internet\. Serve a folder that holds only the site's files$/)]);
+    for (const d of ["/", home, `${home}/`, "/Users"]) expect([d, serveFolderProblem(d, home)]).toEqual([d, expect.stringMatching(/^workshop won't serve .*: everything in it would be on the internet\. Serve a folder that holds only the site's files$/)]);
     expect(serveFolderProblem(join(home, "site"), home)).toBeUndefined();
-    expect(serveOrderOf({ image: DEFAULT_IMAGES.linux, source: { dir: home } })).toMatch(/^taskbox won't serve/);
+    expect(serveOrderOf({ image: DEFAULT_IMAGES.linux, source: { dir: home } })).toMatch(/^workshop won't serve/);
     expect(serveOrderOf({ image: DEFAULT_IMAGES.linux, source: { dir: join(home, "site") } })).toMatchObject({ source: { dir: join(home, "site") } });
   });
 

@@ -1,9 +1,10 @@
 #!/bin/sh
-# taskbox's pkg preinstall: the move from taskbox v3. Installer.app runs it as root before the payload is
+# Workshop's pkg preinstall: the move from taskbox v3, and (for the rename release only) from taskbox v4, Workshop's
+# old name. Installer.app runs it as root before the payload is
 # placed, inside the pkg's one admin approval. On a Mac with no v3 it does nothing. Otherwise it removes what
 # v3 placed as root (its LaunchDaemons and LaunchAgents, its pf rules, its own tailscaled, /opt/taskbox and its
 # records, its sudo rule, the accounts it made) and v3's files in each account's Library, then writes what it
-# removed to moved-from-v3.txt, which Taskbox.app shows once. Nothing of a person's own is touched: no account
+# removed to moved-from-v3.txt, which Workshop.app shows once. Nothing of a person's own is touched: no account
 # a person uses (v3's service account stays), no home folder, no Tart image, no setting v3 changed.
 # Every step is safe to run again. A failed step is written down and the rest carry on.
 set -u
@@ -25,7 +26,7 @@ c_agent() { printf '%s' "the LaunchAgent ${1}"; }
 # preinstall.agent-in (label: label home)
 c_agent_in() { printf '%s' "the LaunchAgent ${1} in ${2}"; }
 # preinstall.app-symlink (fix: app)
-c_app_symlink() { printf '%s' "${1} is a symlink, so taskbox wasn't installed: the installer would place the app wherever it points. Delete it, then open the installer again."; }
+c_app_symlink() { printf '%s' "${1} is a symlink, so Workshop wasn't installed: the installer would place the app wherever it points. Delete it, then open the installer again."; }
 # preinstall.daemon (label: label)
 c_daemon() { printf '%s' "the LaunchDaemon ${1}"; }
 # preinstall.files (label: dir)
@@ -33,7 +34,7 @@ c_files() { printf '%s' "taskbox v3's install and records in ${1}"; }
 # preinstall.files-not-own (fix: dir)
 c_files_not_own() { printf '%s' "taskbox v3's files in ${1} weren't deleted: a folder on its way is a symlink or isn't the account's own. Delete them yourself if they are taskbox v3's"; }
 # preinstall.folder-not-roots (fix: dir)
-c_folder_not_roots() { printf '%s' "${1} isn't a folder of root's that only root can change (it is a symlink, someone else's, or others may write it), so taskbox wasn't installed. Delete it, then open the installer again."; }
+c_folder_not_roots() { printf '%s' "${1} isn't a folder of root's that only root can change (it is a symlink, someone else's, or others may write it), so Workshop wasn't installed. Delete it, then open the installer again."; }
 # preinstall.folder-shared (fix: file)
 c_folder_shared() { printf '%s' "${1} wasn't deleted: its folder isn't root's alone. Delete it yourself if it is taskbox v3's"; }
 # preinstall.found-v3 (progress)
@@ -46,6 +47,14 @@ c_not_deleted() { printf '%s' "${1} couldn't be deleted"; }
 c_not_own() { printf '%s' "${1} wasn't deleted: a folder on its way is a symlink or isn't the account's own. Delete it yourself if it is taskbox v3's"; }
 # preinstall.not-root (fix)
 c_not_root() { printf '%s' "failed: only Installer runs this, as root"; }
+# preinstall.old-moved (progress: from to)
+c_old_moved() { printf '%s' "moved ${1} to ${2}"; }
+# preinstall.old-name (progress)
+c_old_name() { printf '%s' "taskbox, Workshop's old name, is on this Mac: Workshop replaces it"; }
+# preinstall.old-removed (progress: what)
+c_old_removed() { printf '%s' "removed ${1}"; }
+# preinstall.old-stuck (fix: what)
+c_old_stuck() { printf '%s' "${1} couldn't be removed: delete it yourself once Workshop is installed"; }
 # preinstall.path-line (label: file)
 c_path_line() { printf '%s' "the PATH line marked \"added by taskbox\" in ${1}: it does nothing now, delete it when you like"; }
 # preinstall.pf (label: anchor)
@@ -61,25 +70,25 @@ c_report_missed() { printf '%s' "Not removed, for you to do:"; }
 # preinstall.report-removed (label)
 c_report_removed() { printf '%s' "Removed:"; }
 # preinstall.report-unwritten (bug: file)
-c_report_unwritten() { printf '%s' "the note of what was removed couldn't be written to ${1}. This is a bug to report at https://github.com/seams-is/taskbox/issues (attach /var/log/install.log)."; }
+c_report_unwritten() { printf '%s' "the note of what was removed couldn't be written to ${1}. This is a bug to report at https://github.com/seams-is/workshop/issues (attach /var/log/install.log)."; }
 # preinstall.service-account (label: name)
 c_service_account() { printf '%s' "the account ${1}, which ran taskbox v3's work, with its files and Tart images"; }
 # preinstall.settings (label)
-c_settings() { printf '%s' "macOS settings v3 changed (firewall, sleep, updates, AirPlay): taskbox now shows each as a check you can open"; }
+c_settings() { printf '%s' "macOS settings v3 changed (firewall, sleep, updates, AirPlay): Workshop now shows each as a check you can open"; }
 # preinstall.tailscale-out (label)
 c_tailscale_out() { printf '%s' "v3's own Tailscale, signed out of your tailnet (the Tailscale app, if you have it, is untouched)"; }
 # preinstall.tailscale-stuck (fix)
 c_tailscale_stuck() { printf '%s' "v3's Tailscale didn't sign out within 15 s: remove it in Tailscale's admin console"; }
 # --- end copy
-say() { echo "taskbox preinstall: $*"; } # not copy: install.log's tag for this script's lines
+say() { echo "workshop preinstall: $*"; } # not copy: install.log's tag for this script's lines
 R=${3:-/}
 R=${R%/}
-# Run as root, always. TASKBOX_PREINSTALL_TEST=DIR, and only when not root: the system commands are DIR's
+# Run as root, always. WORKSHOP_PREINSTALL_TEST=DIR, and only when not root: the system commands are DIR's
 # stand-ins, and the test's user stands in for root (test/preinstall.test.ts).
 if [ "$(/usr/bin/id -u)" = 0 ]; then
   OWNER=0 LAUNCHCTL=/bin/launchctl PFCTL=/sbin/pfctl SYSADMINCTL=/usr/sbin/sysadminctl DSCL=/usr/bin/dscl DSEDITGROUP=/usr/sbin/dseditgroup PKILL=/usr/bin/pkill SUDO=/usr/bin/sudo
 else
-  B=${TASKBOX_PREINSTALL_TEST:-}
+  B=${WORKSHOP_PREINSTALL_TEST:-}
   [ -n "$B" ] || { say "$(c_not_root)"; exit 1; }
   OWNER=$(/usr/bin/id -u) LAUNCHCTL=$B/launchctl PFCTL=$B/pfctl SYSADMINCTL=$B/sysadminctl DSCL=$B/dscl DSEDITGROUP=$B/dseditgroup PKILL=$B/pkill SUDO=$B/sudo
 fi
@@ -99,7 +108,7 @@ root_parent() {
   p=${1%/*}
   [ -d "$p" ] && [ ! -L "$p" ] && [ "$(/usr/bin/stat -f %u "$p")" = "$OWNER" ] && [ $((0$(/usr/bin/stat -f %Lp "$p") & 002)) -eq 0 ]
 }
-DIR="$R/Library/Application Support/Taskbox"
+DIR="$R/Library/Application Support/Workshop"
 REPORT="$DIR/moved-from-v3.txt"
 STATE="$R/opt/taskbox-state"
 # v3's own files in an account's ~/Library/Application Support/taskbox (src/controller/home.ts). v4's names differ.
@@ -124,15 +133,47 @@ owned() {
 }
 as_owner() { "$SUDO" -n -u "#$owner" -- "$@"; }
 
-# Before Installer places anything: taskbox's folder is root's alone, so nothing in it can be a link that sends
+# --- TEMPORARY, the rename release only: the move from taskbox v4, Workshop's old name. Delete in the release after.
+# Its background process stops and its app quits; its root folder (the account record) becomes Workshop's; its apps
+# and its command go. Its settings and folders in each account are the engine's to carry (src/shell/old-name.ts).
+OLD_DIR="$R/Library/Application Support/Taskbox"
+old_found=""
+for f in "$OLD_DIR" "$R/Applications/Taskbox.app" "$R"/Users/*/Applications/Taskbox.app "$R/usr/local/bin/taskbox"; do
+  if [ -e "$f" ] || [ -L "$f" ]; then old_found=1; break; fi
+done
+if [ -n "$old_found" ]; then
+  say "$(c_old_name)"
+  for u in $("$DSCL" . -list /Users UniqueID 2> /dev/null | /usr/bin/awk '$2 >= 500 { print $2 }'); do
+    "$LAUNCHCTL" bootout "gui/$u/is.seams.taskbox.agent" > /dev/null 2>&1
+  done
+  "$PKILL" -x Taskbox > /dev/null 2>&1
+  if [ ! -e "$DIR" ] && [ ! -L "$DIR" ] && (enter "$OLD_DIR") && root_parent "$OLD_DIR"; then
+    /bin/mv "$OLD_DIR" "$DIR" && say "$(c_old_moved "$OLD_DIR" "$DIR")" || say "$(c_old_stuck "$OLD_DIR")"
+  elif [ -d "$OLD_DIR" ] && [ ! -L "$OLD_DIR" ] && root_parent "$OLD_DIR"; then
+    /bin/rm -rf "$OLD_DIR" && say "$(c_old_removed "$OLD_DIR")" || say "$(c_old_stuck "$OLD_DIR")"
+  fi
+  f="$R/Applications/Taskbox.app"
+  if { [ -e "$f" ] || [ -L "$f" ]; } && root_parent "$f"; then /bin/rm -rf "$f" && say "$(c_old_removed "$f")" || say "$(c_old_stuck "$f")"; fi
+  for f in "$R"/Users/*/Applications/Taskbox.app; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    home=${f%/Applications/Taskbox.app}
+    if owned "$home" Applications; then as_owner /bin/rm -rf "$f" && say "$(c_old_removed "$f")" || say "$(c_old_stuck "$f")"
+    else say "$(c_old_stuck "$f")"; fi
+  done
+  f="$R/usr/local/bin/taskbox"
+  if [ -L "$f" ] && root_parent "$f"; then /bin/rm -f "$f" && say "$(c_old_removed "$f")" || say "$(c_old_stuck "$f")"; fi
+fi
+# --- end of the move from taskbox v4
+
+# Before Installer places anything: Workshop's folder is root's alone, so nothing in it can be a link that sends
 # the payload, or the postinstall's writes, somewhere else; and the app's place isn't a link either.
 [ -e "$DIR" ] || [ -L "$DIR" ] || { /bin/mkdir -p "${DIR%/*}" && /bin/mkdir -m 755 "$DIR"; }
 if ! (enter "$DIR"); then
   say "$(c_folder_not_roots "$DIR")"
   exit 1
 fi
-if [ -L "$R/Applications/Taskbox.app" ]; then
-  say "$(c_app_symlink "$R/Applications/Taskbox.app")"
+if [ -L "$R/Applications/Workshop.app" ]; then
+  say "$(c_app_symlink "$R/Applications/Workshop.app")"
   exit 1
 fi
 
@@ -234,11 +275,7 @@ for f in "$R"/opt/taskbox* "$R/etc/paths.d/taskbox" "$R"/etc/sudoers.d/taskbox* 
   root_parent "$f" || { add missed "$(c_folder_shared "$f")"; continue; }
   /bin/rm -rf "$f" && add removed "$f" || add missed "$(c_not_deleted "$f")"
 done
-link="$R/usr/local/bin/taskbox"
-# taskbox v4's link names the app in /Applications or in an account's ~/Applications; any other is v3's.
-if [ -L "$link" ] && root_parent "$link"; then
-  case "$(/usr/bin/readlink "$link")" in */Taskbox.app/Contents/Helpers/taskbox) ;; *) /bin/rm -f "$link" ;; esac
-fi
+# /usr/local/bin/taskbox, v3's or v4's, went with the move from taskbox v4 above.
 
 # 5. v3's files in each account's Library (the controller's install). v4's files there have other names.
 for d in "$R"/Users/*/"Library/Application Support/taskbox"; do
@@ -255,7 +292,7 @@ for p in "$R"/Users/*/.zprofile; do
 done
 
 add kept "$(c_settings)"
-# The report: a new file made by root in taskbox's folder (checked again: it is root's alone), renamed into place.
+# The report: a new file made by root in Workshop's folder (checked again: it is root's alone), renamed into place.
 (
   enter "$DIR" && tmp=$(/usr/bin/mktemp ./moved-from-v3.XXXXXX) || exit 1
   {

@@ -72,7 +72,7 @@ describe("setup's Tailscale step", () => {
     expect(await x.go("setup", "--offer", "none", "--yes")).toBe(0);
     expect(x.a.agent.model.install.state).toBe("setting-up");
     expect(x.a.agent.model.install.setup.tailscale).toEqual({ state: "waiting-on-you", detail: "Tailscale's installer is open: install it, then open Tailscale and sign in." });
-    expect(x.out.at(-1)).toMatch(/ticks it off by itself.*taskbox setup --later/);
+    expect(x.out.at(-1)).toMatch(/ticks it off by itself.*workshop setup --later/);
     // Each turn re-judges it, without opening the installer again.
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
@@ -98,7 +98,7 @@ describe("setup's Tailscale step", () => {
     expect(await x.go("setup")).toBe(0);
     expect(x.h.opened).toBe(2);
     expect(x.a.agent.model.install.state).toBe("installed");
-    expect(x.out.at(-1)).toBe("taskbox is set up on this Mac.");
+    expect(x.out.at(-1)).toBe("Workshop is set up on this Mac.");
   });
 
   test("Tailscale already up: done at once, nothing opened", async () => {

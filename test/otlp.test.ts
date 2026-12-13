@@ -42,10 +42,10 @@ describe("encoders", () => {
     expect(metricsBody(SNAP, R)).toEqual({
       resourceMetrics: [
         {
-          resource: RES("taskbox", "4242"),
+          resource: RES("workshop", "4242"),
           scopeMetrics: [
             {
-              scope: { name: "taskbox" },
+              scope: { name: "workshop" },
               metrics: [
                 { name: "process.memory.usage", unit: "By", gauge: { dataPoints: [{ timeUnixNano: ns(T0), asInt: "52428800" }] } },
                 {
@@ -107,10 +107,10 @@ describe("encoders", () => {
           ],
         },
         {
-          resource: RES("taskbox-app", "777"),
+          resource: RES("workshop-app", "777"),
           scopeMetrics: [
             {
-              scope: { name: "taskbox" },
+              scope: { name: "workshop" },
               metrics: [
                 { name: "process.memory.usage", unit: "By", gauge: { dataPoints: [{ timeUnixNano: ns(T0 - 20_000), asInt: "104857600" }] } },
                 { name: "process.uptime", unit: "s", gauge: { dataPoints: [{ timeUnixNano: ns(T0 - 20_000), asInt: "7200" }] } },
@@ -132,8 +132,8 @@ describe("encoders", () => {
   });
 
   test("log lines in either form: today's text lines, and JSON lines; a line with no time goes with the one before", () => {
-    expect(parseLogLine("2026-12-04T09:00:00.000Z taskbox started")).toEqual({ time: T0, level: "info", msg: "taskbox started", attrs: {} });
-    expect(parseLogLine('{"time":"2026-12-04T09:00:00.000Z","level":"warn","msg":"disk low","free":3,"vm":"tb-1"}')).toEqual({ time: T0, level: "warn", msg: "disk low", attrs: { free: 3, vm: "tb-1" } });
+    expect(parseLogLine("2026-12-04T09:00:00.000Z Workshop started")).toEqual({ time: T0, level: "info", msg: "Workshop started", attrs: {} });
+    expect(parseLogLine('{"time":"2026-12-04T09:00:00.000Z","level":"warn","msg":"disk low","free":3,"vm":"wk-1"}')).toEqual({ time: T0, level: "warn", msg: "disk low", attrs: { free: 3, vm: "wk-1" } });
     expect(parseLogLine('{"time":"2026-12-04T09:00:00.000Z","level":"loud","msg":"x"}')!.level).toBe("info");
     expect(parseLogLine("  at foo (bar.ts:1)")).toBeUndefined();
     expect(parseLogLine("{not json")).toBeUndefined();
@@ -146,10 +146,10 @@ describe("encoders", () => {
     expect(logsBody(lines, R, 4242)).toEqual({
       resourceLogs: [
         {
-          resource: RES("taskbox", "4242"),
+          resource: RES("workshop", "4242"),
           scopeLogs: [
             {
-              scope: { name: "taskbox" },
+              scope: { name: "workshop" },
               logRecords: [
                 {
                   timeUnixNano: ns(T0),
@@ -278,11 +278,11 @@ describe("the sender", () => {
     const e = exporter({ endpoint: c.url, known: [live] });
     const stop = e.x.start();
     // Written after this process started, before the first tick: sent with it. Lines from before aren't.
-    appendFileSync(e.log, "2026-12-04T09:00:10.000Z taskbox started\n");
+    appendFileSync(e.log, "2026-12-04T09:00:10.000Z Workshop started\n");
     await e.clock.advance(60_000);
     await until(() => c.got.length === 2);
     expect(c.got.map((g) => [g.path, g.type])).toEqual([["/v1/metrics", "application/json"], ["/v1/logs", "application/json"]]);
-    expect(JSON.stringify(c.got[1]!.body)).toContain("taskbox started");
+    expect(JSON.stringify(c.got[1]!.body)).toContain("Workshop started");
     expect(e.x.status).toMatchObject({ endpoint: c.url, ok: T0 + 60_000, failures: 0, dropped: 0 });
     // New lines each minute, text and JSON alike.
     appendFileSync(e.log, `2026-12-04T09:01:30.000Z cloned with ${live}\n{"time":"2026-12-04T09:01:31.000Z","level":"warn","msg":"disk low","token":"${live}"}\n`);

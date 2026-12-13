@@ -1,4 +1,4 @@
-// Tart, the pinned version taskbox already uses, called by its full path and never bundled. Each method is one
+// Tart, the pinned version Workshop already uses, called by its full path and never bundled. Each method is one
 // of Tart 2.41.1's own commands. Networking is Softnet: a VM reaches the internet, never the box or the LAN.
 import { dirname } from "node:path";
 import { networkInterfaces } from "node:os";

@@ -1,6 +1,6 @@
-// taskbox's own health (src/shell/telemetry.ts, procstats.ts): its memory and CPU read in process, the jobs that
+// Workshop's own health (src/shell/telemetry.ts, procstats.ts): its memory and CPU read in process, the jobs that
 // ended counted once each by how they ended, the work and paired Macs read from the model, the menu app's memory
-// read by the pid of its watch, taskbox about's rows, and the warnings (taskbox-memory, app-memory, job-stuck).
+// read by the pid of its watch, workshop about's rows, and the warnings (workshop-memory, app-memory, job-stuck).
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -60,7 +60,7 @@ describe("this process's own figures", () => {
 });
 
 describe("the recorder", () => {
-  test("how an item ended, in OTel's words, with taskbox's reason as error.type", () => {
+  test("how an item ended, in OTel's words, with Workshop's reason as error.type", () => {
     expect(resultOf({ state: "done", reason: "exit 0" })).toEqual({ result: "success" });
     expect(resultOf({ state: "done", reason: "ended by mac-b" })).toEqual({ result: "success" });
     expect(resultOf({ state: "done", reason: "exit 2" })).toEqual({ result: "failure", error: "exit 2" });
@@ -132,22 +132,22 @@ describe("the recorder", () => {
   });
 });
 
-describe("taskbox about", () => {
-  test("says taskbox's memory and CPU, the app's, the work here and the paired Macs answering", async () => {
+describe("workshop about", () => {
+  test("says Workshop's memory and CPU, the app's, the work here and the paired Macs answering", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock, appStats: (pid) => (pid === 4242 ? { footprint: 150e6, uptime: 3 * 3600 + 60 } : undefined) });
     await a.agent.start({ loop: false });
     installed(a.agent);
     const rows = async () => aboutLines(await a.agent.about()).filter((l) => /^ {2}(using|jobs|paired) /.test(l));
     expect(await rows()).toEqual([
-      "  using      taskbox 50 MB of memory, 2 s of CPU in 10 min; Taskbox.app isn't open",
-      "  jobs       0 running, 0 queued; since taskbox started, 0 ended, 0 of them failed",
+      "  using      Workshop 50 MB of memory, 2 s of CPU in 10 min; Workshop.app isn't open",
+      "  jobs       0 running, 0 queued; since Workshop started, 0 ended, 0 of them failed",
     ]);
-    // Taskbox.app's watch, as the socket hands it over: its pid, and the caller check's word that it is the app.
+    // Workshop.app's watch, as the socket hands it over: its pid, and the caller check's word that it is the app.
     const handle = localHandler(a.agent, {} as never, fileBinding(join(a.dir, "b.json"), join(a.dir, "none")), "4.0.0");
     const watch = (pid: number, app: boolean) => handle({ op: "watch", app: true }, () => {}, () => {}, () => {}, { pid, app: () => app });
     const close = await watch(4242, true);
-    expect((await rows())[0]).toBe("  using      taskbox 50 MB of memory, 2 s of CPU in 10 min; Taskbox.app 150 MB, open 3 h");
+    expect((await rows())[0]).toBe("  using      Workshop 50 MB of memory, 2 s of CPU in 10 min; Workshop.app 150 MB, open 3 h");
     expect((await a.agent.about()).telemetry!.app).toEqual({ at: clock.t, pid: 4242, uptime: 3 * 3600 + 60, memory: 150e6 });
     // A watch that only says it is the app isn't read.
     const other = await watch(999, false);
@@ -161,10 +161,10 @@ describe("taskbox about", () => {
     expect(aboutLines(old).some((l) => l.startsWith("  using"))).toBe(false);
   });
 
-  test("the app's pid comes from its connection, once the caller check says it is Taskbox.app", async () => {
+  test("the app's pid comes from its connection, once the caller check says it is Workshop.app", async () => {
     const a = mac("box", { clock: new FakeClock(), appStats: (pid) => ({ footprint: 1e6, uptime: pid }) });
     await a.agent.start({ loop: false });
-    const short = mkdtempSync("/tmp/tb-tel-"); // short: the socket's path has a length limit
+    const short = mkdtempSync("/tmp/wk-tel-"); // short: the socket's path has a length limit
     const sock = join(short, "a.sock");
     const srv = listen(sock, process.getuid!(), localHandler(a.agent, {} as never, {} as never, "x"), () => {}, { needs: fromAppOnly, check: () => undefined });
     try {
@@ -182,7 +182,7 @@ describe("taskbox about", () => {
 });
 
 describe("the warnings", () => {
-  test("taskbox-memory over 250 MB and app-memory over 200 MB, each naming its process, raised and cleared each turn", async () => {
+  test("workshop-memory over 250 MB and app-memory over 200 MB, each naming its process, raised and cleared each turn", async () => {
     const clock = new FakeClock();
     let mem = 80e6;
     let appMem: number | undefined;
@@ -190,16 +190,16 @@ describe("the warnings", () => {
     await a.agent.start({ loop: false });
     installed(a.agent);
     await a.agent.turn();
-    expect(a.agent.model.facts.failing).not.toContain("taskbox-memory");
+    expect(a.agent.model.facts.failing).not.toContain("workshop-memory");
     mem = ENGINE_WARN_BYTES + 1;
     await a.agent.turn();
-    expect(a.agent.model.facts.failing).toContain("taskbox-memory");
-    expect(a.agent.view().self).toMatchObject({ word: "Needs you", detail: say("check.taskbox-memory", { issues: "https://github.com/seams-is/taskbox/issues" }) });
+    expect(a.agent.model.facts.failing).toContain("workshop-memory");
+    expect(a.agent.view().self).toMatchObject({ word: "Needs you", detail: say("check.workshop-memory", { issues: "https://github.com/seams-is/workshop/issues" }) });
     expect(a.agent.view().self.detail).toContain("background process is using more than 250 MB");
     expect(a.agent.view().self).not.toHaveProperty("action");
     mem = 80e6;
     await a.agent.turn();
-    expect(a.agent.model.facts.failing).not.toContain("taskbox-memory");
+    expect(a.agent.model.facts.failing).not.toContain("workshop-memory");
     expect(a.agent.view().self.word).toBe("Ready");
     // The menu app's, while it is open.
     const closeApp = a.agent.appWatch(7);

@@ -1,7 +1,7 @@
 // Images, downloaded once per Mac however many jobs and warm VMs wait for one, and judged by progress, never
 // by a clock: a slow link finishes, a stuck one fails. Tart 2.41 resumes within one pull (its own retries reuse
 // the same temporary folder and keep the layers already written), but any other Tart command deletes a partial
-// download nothing holds, and taskbox runs one every turn. So a pull that moves is never ended.
+// download nothing holds, and Workshop runs one every turn. So a pull that moves is never ended.
 import type { Child } from "./proc.ts";
 import { exitText } from "./proc.ts";
 import type { Tart } from "./tart.ts";
@@ -91,7 +91,7 @@ export class Pulls {
     }
   }
 
-  // An image already here is used as it is. For taskbox's own images that is exact: they are named by digest
+  // An image already here is used as it is. For Workshop's own images that is exact: they are named by digest
   // (order.ts), so a new digest is a new name and comes down fresh. A tag a person gave is used as first pulled.
   // When Tart names the download's size, before the disk's bytes come: the image unpacked must leave
   // DISK_FLOOR_GB free, besides the other downloads going on. Otherwise why not, and the pull ends.

@@ -97,8 +97,8 @@ function itemRow(m: Model, i: Item, now: number, reasons: boolean): StatusAnswer
   return { id: i.id, state: i.state, from: i.from, kind: i.kind, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
 }
 
-// The items op: every item this Mac holds, open and finished, newest first, a page at a time (taskbox job list
-// --all), or the one asked for by id (taskbox job show, once it has left status). next: where the next page starts.
+// The items op: every item this Mac holds, open and finished, newest first, a page at a time (workshop job list
+// --all), or the one asked for by id (workshop job show, once it has left status). next: where the next page starts.
 export const PAGE_MAX = 200;
 export type HistoryRow = StatusAnswer["items"][number] & { since: number };
 export interface HistoryQuery {
@@ -156,7 +156,7 @@ export function peerOffers(s: StatusAnswer | undefined): string | undefined {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-// What holds a box's room, in words: its work, services, VMs standing by for GitHub, and VMs outside taskbox.
+// What holds a box's room, in words: its work, services, VMs standing by for GitHub, and VMs outside workshop.
 function running(s: StatusAnswer): string[] {
   const active = s.items.filter((i) => isActive(i.state));
   const jobs = active.filter((i) => i.kind !== "host").length;
@@ -184,7 +184,7 @@ function running(s: StatusAnswer): string[] {
 // (release/bridge.ts), so the pkg an rc.5 Mac waits on is always that one.
 const BRIDGE_VERSION = "4.0.0-rc.6";
 // rc.5's admin check, said with the one command that installs its staged pkg: ~ACCOUNT is the home of the account
-// taskbox runs as there, whoever the admin is. An account name a shell would read as more never goes in it.
+// Workshop runs as there, whoever the admin is. An account name a shell would read as more never goes in it.
 function adminOld(s: StatusAnswer): string {
   const account = ACCOUNT_NAME.test(s.account ?? "") ? s.account : "ACCOUNT";
   const at = { version: BRIDGE_VERSION, account };
@@ -230,7 +230,7 @@ function newer(a: string, b: string): boolean | undefined {
   return i >= 0 && p[i]! > q[i]!;
 }
 
-// Another version of taskbox on a paired Mac, said plainly even while the two still talk (the same PROTOCOL), and
+// Another version of Workshop on a paired Mac, said plainly even while the two still talk (the same PROTOCOL), and
 // which of the two an update would bring up: undefined while they run the same one, or before it has answered.
 export function versionSkew(p: Peer, mine: string): string | undefined {
   const theirs = p.pairing === "paired" ? p.read?.status.version : undefined;
@@ -336,7 +336,7 @@ export function view(m: Model, now: number): View {
 }
 
 // What pairing with peer lets it do here, from this Mac's offers and Ask first: shown wherever a pairing is
-// confirmed (Taskbox's Add a Mac and menu, taskbox pair). The other Mac shows what it lets this one do.
+// confirmed (Workshop's Add a Mac and menu, workshop pair). The other Mac shows what it lets this one do.
 export function pairingGrant(o: Pick<Offers, "vm" | "host" | "ask">, peer: string): string {
   const [vm, host] = [say("setting.vm"), say("setting.host")];
   const work = o.vm && o.host ? say("words.and", { all: vm, last: host }) : o.vm ? vm : o.host ? host : "";
@@ -344,13 +344,13 @@ export function pairingGrant(o: Pick<Offers, "vm" | "host" | "ask">, peer: strin
   return o.host && o.ask ? say("pair.grant-ask", { mac: peer, can }) : say("pair.grant", { mac: peer, can });
 }
 
-// A pairing's six digits as "123 456": the same in Taskbox (spacedCode), taskbox pair and the notice.
+// A pairing's six digits as "123 456": the same in Workshop (spacedCode), workshop pair and the notice.
 export const spaced = (code: string): string => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);
 
-// What unpairing ends (P4): the same words in Taskbox's Unpair confirmation (MenuContent.swift) and taskbox unpair.
+// What unpairing ends (P4): the same words in Workshop's Unpair confirmation (MenuContent.swift) and workshop unpair.
 export const unpairEnds = (peer: string) => say("pair.unpair-ends", { mac: peer });
 
-// Quit: what stopping taskbox on this Mac ends or holds up, one line each, for the confirmation the app and
+// Quit: what stopping Workshop on this Mac ends or holds up, one line each, for the confirmation the app and
 // the CLI show. Empty: nothing is running, and Quit just quits. Running work is cancelled at once, not waited
 // for: a job can run for hours, and Quit should do what it says now.
 export const QUIT_SAYS = say("quit.says");

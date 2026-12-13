@@ -1,6 +1,6 @@
 // For working on the app without an install: two background processes (startShell) on temp folders, with a
 // fake Tart and a fake Mac, paired over loopback, one job running and one approval waiting. Prints the
-// TASKBOX_SOCKET the app should use, and deletes its folders on Ctrl-C. Usage: bun app/dev.ts
+// WORKSHOP_SOCKET the app should use, and deletes its folders on Ctrl-C. Usage: bun app/dev.ts
 // mac-a's approval key is the app's stand-in (PersonKey.swift StandInStore, a software key in the temp folder): its
 // person confirms the pairing in the app's menu, and nothing asks for Touch ID or touches the keychain. The box's is a test key.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -23,11 +23,11 @@ const dirs: string[] = [];
 const stops: (() => void)[] = [];
 
 // mac-a's person key, as the dev app prints it for its temp folders: the stand-in's (PersonKey.swift StandInStore).
-const devApp = join(import.meta.dir, "build.noindex", "Taskbox.app", "Contents", "MacOS", "Taskbox");
+const devApp = join(import.meta.dir, "build.noindex", "Workshop.app", "Contents", "MacOS", "Workshop");
 let appKey: string | undefined;
 function readAppKey(socket: string): string | undefined {
   if (appKey) return appKey;
-  const r = Bun.spawnSync([devApp, PERSON_ARG], { env: { ...process.env, TASKBOX_SOCKET: socket } });
+  const r = Bun.spawnSync([devApp, PERSON_ARG], { env: { ...process.env, WORKSHOP_SOCKET: socket } });
   const k = r.exitCode === 0 ? r.stdout.toString().trim() : "";
   return skKeyProblem(k) ? undefined : (appKey = k);
 }
@@ -36,7 +36,7 @@ async function macAt(name: string, offers: string, app: boolean) {
   const fm = new FakeMac();
   fm.t = Date.now();
   fm.commands.set("long", (_a, c) => c.line(STARTED));
-  const dir = mkdtempSync(`/tmp/tb-app-${name}-`); // short: the socket's path has a length limit
+  const dir = mkdtempSync(`/tmp/wk-app-${name}-`); // short: the socket's path has a length limit
   dirs.push(dir);
   const paths = pathsFor(dir, join(dir, "state"));
   mkdirSync(paths.dir, { recursive: true });
@@ -74,7 +74,7 @@ async function macAt(name: string, offers: string, app: boolean) {
 
 const here = await macAt("mac-a", "none", true);
 const box = await macAt("box", "vm,host,ask", false); // box asks first, so render-1 waits for a yes
-console.log(`\nOpen the app now, so it makes mac-a's approval key:\n  TASKBOX_SOCKET="${here.paths.socket}" app/build.noindex/Taskbox.app/Contents/MacOS/Taskbox\n`);
+console.log(`\nOpen the app now, so it makes mac-a's approval key:\n  WORKSHOP_SOCKET="${here.paths.socket}" app/build.noindex/Workshop.app/Contents/MacOS/Workshop\n`);
 while (!readAppKey(here.paths.socket)) await Bun.sleep(500);
 await here.cli(["pair", `127.0.0.1:${box.port}`]);
 const mine = ((await ask(here.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === "box")!.code;

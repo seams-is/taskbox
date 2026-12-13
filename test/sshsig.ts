@@ -5,7 +5,7 @@
 import { createHash, generateKeyPairSync, type KeyObject, sign as ecSign } from "node:crypto";
 import { NAMESPACE as RELEASE_NAMESPACE } from "../src/release.ts";
 // The approver key's namespace, the default; a release test names the release's.
-const NAMESPACE = "taskbox-workspace";
+const NAMESPACE = "workshop-workspace";
 
 const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
 const APP = "ssh:";

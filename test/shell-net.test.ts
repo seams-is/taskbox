@@ -50,8 +50,8 @@ describe("pairing", () => {
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     const spacedCode = `${r.code.slice(0, 3)} ${r.code.slice(3)}`;
-    expect(b.notices).toContain(`mac-a wants to pair with mac-b. Code ${spacedCode}: if mac-a shows the same, approve in Taskbox on both Macs.`);
-    expect(a.notices).toContain(`Pairing with mac-b. Code ${spacedCode}: if mac-b shows the same, approve in Taskbox on both Macs.`);
+    expect(b.notices).toContain(`mac-a wants to pair with mac-b. Code ${spacedCode}: if mac-a shows the same, approve in Workshop on both Macs.`);
+    expect(a.notices).toContain(`Pairing with mac-b. Code ${spacedCode}: if mac-b shows the same, approve in Workshop on both Macs.`);
     expect(b.agent.pairing()[0]!.grants).toMatch(/^Once paired, mac-a can .*Unpair any time\.$/);
   });
 
@@ -100,7 +100,7 @@ describe("pairing", () => {
     expect(a.agent.confirm("mac-b", code, { person: true } as never).ok).toBe(false);
     const at = clock.now();
     expect(a.agent.confirm("mac-b", code, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "approve", id: "mac-b", at })).ok).toBe(false);
-    expect(a.agent.confirm("mac-b", code, await proof(testKey(1, "taskbox-person"), { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "mac-b", at })).ok).toBe(false);
+    expect(a.agent.confirm("mac-b", code, await proof(testKey(1, "workshop-person"), { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "mac-b", at })).ok).toBe(false);
     expect(a.agent.model.peers["mac-b"]!.pairing).toBe("pairing");
     expect(a.agent.confirm("mac-b", code, await proof(a.person!, { mac: "mac-a", on: "mac-a", action: "confirm-code", id: "mac-b", at })).ok).toBe(true);
     // mac-b's own socket stands for nobody either: it needs its own person's yes. It pins mac-a's person key.
@@ -195,7 +195,7 @@ describe("signed changes", () => {
     expect(await recv(env)).toBeUndefined();
     expect(await recv(env)).toMatch(/already used/);
     const other = await seal(a.key, { kind: "status", from: "mac-a", to: "mac-c", at: clock.now(), body: {} });
-    expect(await recv(other)).toMatch(/not a taskbox message for this Mac/);
+    expect(await recv(other)).toMatch(/not a Workshop message for this Mac/);
     const old = await seal(a.key, { kind: "status", from: "mac-a", to: "mac-b", at: clock.now() - 6 * 60_000, body: {} });
     expect(await recv(old)).toMatch(/5 min/);
     expect(net.sent.length).toBeGreaterThan(0);
@@ -257,7 +257,7 @@ describe("placing work", () => {
     await clock.advance(2 * 60_000 + 5_000);
     const r = await p;
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.why).toMatch(/Not sure mac-b got j2: taskbox job show j2 mac-b/);
+    if (!r.ok) expect(r.why).toMatch(/Not sure mac-b got j2: workshop job show j2 mac-b/);
   });
 
   test("host jobs from a peer starts with no person; a box that asks first asks its person", async () => {

@@ -1,4 +1,4 @@
-// OTLP export (telemetry.md §7): taskbox's health and log, sent as OTLP/HTTP JSON to a collector the person set
+// OTLP export (telemetry.md §7): Workshop's health and log, sent as OTLP/HTTP JSON to a collector the person set
 // (settings.export, off by default), never anywhere else. No OTel dependency (§1): the encoders below are plain
 // functions of a snapshot and the log's lines, and the sender is fetch on the agent's clock.
 // The wire, from the spec (https://opentelemetry.io/docs/specs/otlp/#otlphttp): POST {endpoint}/v1/metrics and
@@ -27,11 +27,11 @@ type KeyValue = { key: string; value: AnyValue };
 const nanos = (ms: number) => (BigInt(Math.round(ms)) * 1_000_000n).toString();
 const str = (key: string, v: string): KeyValue => ({ key, value: { stringValue: v } });
 const attrs = (r: Record<string, string>): KeyValue[] => Object.entries(r).map(([k, v]) => str(k, v));
-const SCOPE = { name: "taskbox" };
+const SCOPE = { name: "workshop" };
 // OTLP's AggregationTemporality: CUMULATIVE. Every counter here runs from the process's start.
 const CUMULATIVE = 2;
 
-const resource = (r: ResourceInfo, name: "taskbox" | "taskbox-app", pid: number) => ({
+const resource = (r: ResourceInfo, name: "workshop" | "workshop-app", pid: number) => ({
   attributes: [str("service.name", name), str("service.version", r.version), str("service.instance.id", r.instance), str("host.name", r.host), str("os.type", r.os), { key: "process.pid", value: { intValue: String(pid) } }],
 });
 
@@ -77,8 +77,8 @@ export function metricsBody(s: Snapshot, r: ResourceInfo): object {
   const app = s.app && [gauge("process.memory.usage", "By", [point(s.app.at, Math.round(s.app.memory))]), gauge("process.uptime", "s", [point(s.app.at, s.app.uptime)])];
   return {
     resourceMetrics: [
-      { resource: resource(r, "taskbox", p.pid), scopeMetrics: [{ scope: SCOPE, metrics: engine }] },
-      ...(app ? [{ resource: resource(r, "taskbox-app", s.app!.pid), scopeMetrics: [{ scope: SCOPE, metrics: app }] }] : []),
+      { resource: resource(r, "workshop", p.pid), scopeMetrics: [{ scope: SCOPE, metrics: engine }] },
+      ...(app ? [{ resource: resource(r, "workshop-app", s.app!.pid), scopeMetrics: [{ scope: SCOPE, metrics: app }] }] : []),
     ],
   };
 }
@@ -120,7 +120,7 @@ export function logLines(text: string): LogLine[] {
   return out;
 }
 
-// OTel's SeverityNumber: INFO 9, WARN 13, ERROR 17. A bug in taskbox is an error, named as its own.
+// OTel's SeverityNumber: INFO 9, WARN 13, ERROR 17. A bug in Workshop is an error, named as its own.
 const SEVERITY: Record<Level, [number, string]> = { info: [9, "INFO"], warn: [13, "WARN"], error: [17, "ERROR"], bug: [17, "BUG"] };
 
 const anyValue = (v: unknown, clean: (t: string) => string): AnyValue =>
@@ -134,7 +134,7 @@ export function logsBody(lines: LogLine[], r: ResourceInfo, pid: number, known: 
   return {
     resourceLogs: [
       {
-        resource: resource(r, "taskbox", pid),
+        resource: resource(r, "workshop", pid),
         scopeLogs: [
           {
             scope: SCOPE,
@@ -152,7 +152,7 @@ export function logsBody(lines: LogLine[], r: ResourceInfo, pid: number, known: 
   };
 }
 
-// The sender's last result, for taskbox about and the telemetry snapshot. ok: when a batch last went;
+// The sender's last result, for workshop about and the telemetry snapshot. ok: when a batch last went;
 // failed: the last that didn't, and why; failures: batches not taken since export started (refused, or retried
 // out of time); dropped: batches let go, oldest first, while the buffer was full.
 export interface ExportStatus {

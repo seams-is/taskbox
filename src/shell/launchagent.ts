@@ -1,5 +1,5 @@
-// The background process is registered one way only: by Taskbox.app, with SMAppService.agent, from the plist
-// inside the app (Contents/Library/LaunchAgents/is.seams.taskbox.agent.plist). It runs as the logged-in user,
+// The background process is registered one way only: by Workshop.app, with SMAppService.agent, from the plist
+// inside the app (Contents/Library/LaunchAgents/is.seams.workshop.agent.plist). It runs as the logged-in user,
 // in their GUI session, needs no admin, and updates with the app. Nothing here writes a plist of its own: the
 // CLI starts the agent by opening the app, and Remove unregisters it through the app.
 import type { Log } from "./diagnose.ts";
@@ -9,8 +9,8 @@ import { DEV } from "./dev.ts";
 import { APP } from "./update/app.ts";
 import { say } from "../copy/copy.ts";
 
-export const LABEL = DEV ? "is.seams.taskbox.dev.agent" : "is.seams.taskbox.agent";
-export const CLI_LINK = "/usr/local/bin/taskbox"; // placed by the pkg
+export const LABEL = DEV ? "is.seams.workshop.dev.agent" : "is.seams.workshop.agent";
+export const CLI_LINK = "/usr/local/bin/workshop"; // placed by the pkg
 const OPEN = "/usr/bin/open";
 
 export interface AppRoute {
@@ -18,7 +18,7 @@ export interface AppRoute {
   app?: string;
 }
 
-// Opens Taskbox.app in the background. On launch it registers the agent if it isn't, and macOS starts it.
+// Opens Workshop.app in the background. On launch it registers the agent if it isn't, and macOS starts it.
 export async function startViaApp(p: AppRoute): Promise<{ ok: true } | { ok: false; why: string }> {
   const app = p.app ?? APP;
   if (!existsSync(app)) return { ok: false, why: say("launch.no-app", { app }) };

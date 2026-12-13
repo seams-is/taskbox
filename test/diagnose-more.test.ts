@@ -1,4 +1,4 @@
-// Diagnosing, part two, end to end over the real socket and HTTP: taskbox report, restart, log --since and
+// Diagnosing, part two, end to end over the real socket and HTTP: workshop report, restart, log --since and
 // --follow, and check MAC read fresh; each here and from a paired Mac, and each saying plainly when that Mac's
 // version can't do it.
 import { describe, expect, spyOn, test } from "bun:test";
@@ -13,9 +13,9 @@ import { tmp } from "./tmpclean.ts";
 const GH = `ghs_${"A1b2".repeat(9)}`;
 const write = (path: string, text: string) => (mkdirSync(dirname(path), { recursive: true }), appendFileSync(path, text));
 const at = (t: number, text: string) => `${new Date(t).toISOString()} ${text}\n`;
-const older = (peer: string, what: string) => new RegExp(`^${peer} runs taskbox .*, which can't ${what}\\. Update it: taskbox update, on ${peer}`);
+const older = (peer: string, what: string) => new RegExp(`^${peer} runs workshop .*, which can't ${what}\\. Update it: workshop update, on ${peer}`);
 
-describe("taskbox report", () => {
+describe("workshop report", () => {
   e2e("for a paired Mac: one file here with its about, check, VMs, log and the versions; no token; audited there", async (fm) => {
     const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     write(box.agent.d.paths.log, `box's own line\ngithub said ${GH}\n`);
@@ -24,7 +24,7 @@ describe("taskbox report", () => {
     expect(dirname(path)).toBe(join(dirname(here.agent.d.paths.log), "reports"));
     expect(here.out[1]).toMatch(/cut out of it, and it went nowhere/);
     const text = readFileSync(path, "utf8");
-    for (const s of ["taskbox report for box, made on mac-a", "== versions", `mac-a (made here): taskbox ${here.agent.d.version}, asked by the CLI`, `box: taskbox ${box.agent.d.version}, read `, "== taskbox about box", `box: taskbox ${box.agent.d.version}, installed`, "== taskbox check box", "box: every check passes.", "== taskbox vm list box", "No taskbox VMs on box.", "== taskbox log box", "box's own line"])
+    for (const s of ["workshop report for box, made on mac-a", "== versions", `mac-a (made here): workshop ${here.agent.d.version}, asked by the CLI`, `box: workshop ${box.agent.d.version}, read `, "== workshop about box", `box: workshop ${box.agent.d.version}, installed`, "== workshop check box", "box: every check passes.", "== workshop vm list box", "No Workshop VMs on box.", "== workshop log box", "box's own line"])
       expect(text).toContain(s);
     expect(text).not.toContain(GH);
     expect(box.logs).toContain("mac-a read about this Mac");
@@ -35,7 +35,7 @@ describe("taskbox report", () => {
     expect(await cli(fm, here, ["report", "--json"])).toBe(0);
     const j = JSON.parse(here.out.at(-1)!);
     expect(readFileSync(j.path, "utf8")).toBe(`${j.text}\n`);
-    expect(j.text).toStartWith("taskbox report for mac-a, made on mac-a");
+    expect(j.text).toStartWith("workshop report for mac-a, made on mac-a");
   }, 30_000);
 
   e2e("a part that can't be read says why, and the rest is still there", async (fm) => {
@@ -43,37 +43,37 @@ describe("taskbox report", () => {
     here.agent.peers.ops.set("box", ["vm-list"]);
     expect(await cli(fm, here, ["report", "box"])).toBe(0);
     const text = readFileSync(/^Saved box's report: (.+)$/.exec(here.out[0]!)![1]!, "utf8");
-    expect(text).toMatch(/== taskbox about box\ncouldn't read it: box runs taskbox .*, which can't answer taskbox about\./);
-    expect(text).toContain("== taskbox log box (its last lines)\n(empty)"); // a log's last lines come from any version
-    expect(text).toContain("No taskbox VMs on box.");
+    expect(text).toMatch(/== workshop about box\ncouldn't read it: box runs workshop .*, which can't answer workshop about\./);
+    expect(text).toContain("== workshop log box (its last lines)\n(empty)"); // a log's last lines come from any version
+    expect(text).toContain("No Workshop VMs on box.");
 
     box.stop();
     here.out.length = 0;
     expect(await cli(fm, here, ["report", "box"])).toBe(0);
     const gone = readFileSync(/^Saved box's report: (.+)$/.exec(here.out[0]!)![1]!, "utf8");
-    expect(gone).toMatch(/== taskbox check box\ncouldn't read it: taskbox couldn't read box just now\. box is on the network, but taskbox there didn't answer/);
+    expect(gone).toMatch(/== workshop check box\ncouldn't read it: Workshop couldn't read box just now\. box is on the network, but Workshop there didn't answer/);
   }, 30_000);
 
   test(`only the newest ${REPORTS_KEPT} reports are kept`, () => {
-    const dir = tmp("tb-reports-");
+    const dir = tmp("wk-reports-");
     try {
       for (let i = 0; i < REPORTS_KEPT + 3; i++) saveReport(dir, "box", Date.UTC(2026, 11, 8, 10, 0, i), `report ${i}`);
       const kept = readdirSync(dir).sort();
       expect(kept.length).toBe(REPORTS_KEPT);
-      expect(kept[0]).toBe("taskbox-report-box-20261208-100003.txt");
+      expect(kept[0]).toBe("workshop-report-box-20261208-100003.txt");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 });
 
-describe("taskbox restart", () => {
+describe("workshop restart", () => {
   e2e("with no work running it restarts at once, here or from a paired Mac, and says so there", async (fm) => {
     const { here, box } = await twoMacs(fm);
     expect(await cli(fm, here, ["restart", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: restarting taskbox now.");
+    expect(here.out.at(-1)).toBe("box: restarting Workshop now.");
     await until(fm, "box to restart", () => box.restarts.length === 1);
-    expect(box.agent.notices.map((n) => n.text)).toContain("mac-a restarted taskbox");
+    expect(box.agent.notices.map((n) => n.text)).toContain("mac-a restarted workshop");
     expect(await cli(fm, here, ["restart"])).toBe(0);
     await until(fm, "this Mac to restart", () => here.restarts.length === 1);
   }, 30_000);
@@ -85,7 +85,7 @@ describe("taskbox restart", () => {
     await until(fm, "the job to run", () => box.agent.model.items.held?.state === "running");
     here.out.length = 0;
     expect(await cli(fm, here, ["restart", "box"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: taskbox restarts once job held ends. taskbox restart --now restarts it at once and ends it.");
+    expect(here.out.at(-1)).toBe("box: Workshop restarts once job held ends. workshop restart --now restarts it at once and ends it.");
     await fm.advance(30_000);
     expect(box.restarts).toEqual([]);
     expect(await cli(fm, here, ["job", "cancel", "held", "box"])).toBe(0);
@@ -96,7 +96,7 @@ describe("taskbox restart", () => {
     await until(fm, "the second job to run", () => box.agent.model.items.held2?.state === "running");
     here.out.length = 0;
     expect(await cli(fm, here, ["restart", "box", "--now"])).toBe(0);
-    expect(here.out.at(-1)).toBe("box: restarting taskbox now; job held2 ends as interrupted.");
+    expect(here.out.at(-1)).toBe("box: restarting Workshop now; job held2 ends as interrupted.");
     await until(fm, "box to restart at once", () => box.restarts.length === 2);
   }, 30_000);
 
@@ -104,14 +104,14 @@ describe("taskbox restart", () => {
     const { here, box } = await twoMacs(fm);
     (box.agent.d as { restart?: () => void }).restart = undefined;
     expect(await cli(fm, here, ["restart", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe("taskbox on box was started by hand, so it can't restart itself: quit it there, then open Taskbox to start it again");
+    expect(here.out.at(-1)).toBe("Workshop on box was started by hand, so it can't restart itself: quit it there, then open Workshop to start it again");
     here.agent.peers.ops.set("box", ["about"]);
     expect(await cli(fm, here, ["restart", "box"])).toBe(1);
-    expect(here.out.at(-1)).toMatch(older("box", "restart taskbox from another Mac"));
+    expect(here.out.at(-1)).toMatch(older("box", "restart Workshop from another Mac"));
   }, 30_000);
 });
 
-describe("taskbox log --since and --follow", () => {
+describe("workshop log --since and --follow", () => {
   e2e("--since keeps the lines in the window, a line without a time with the one before; here and from a paired Mac", async (fm) => {
     const { here, box } = await twoMacs(fm, "vm,host,diagnostics");
     const t = fm.now();
@@ -125,7 +125,7 @@ describe("taskbox log --since and --follow", () => {
     expect(box.out.join("\n")).not.toContain("half an hour");
     here.out.length = 0;
     expect(await cli(fm, here, ["log", "box", "--since", "10s"])).toBe(0);
-    expect(here.out).toEqual(["Nothing in taskbox's log on box in the last 10s."]);
+    expect(here.out).toEqual(["Nothing in Workshop's log on box in the last 10s."]);
     expect(await cli(fm, here, ["log", "--since", "yesterday"])).toBe(1);
     expect(here.out.at(-1)).toBe("--since yesterday isn't a time: use 90s, 30m or 2h");
   }, 30_000);
@@ -145,7 +145,7 @@ describe("taskbox log --since and --follow", () => {
     await until(fm, "the follow to end", () => code !== undefined, 3_000);
     await p;
     expect(code).toBe(1);
-    expect(here.out.at(-1)).toMatch(/^box is on the network, but taskbox there didn't answer: .*open Taskbox there, then try again$/);
+    expect(here.out.at(-1)).toMatch(/^box is on the network, but Workshop there didn't answer: .*open Workshop there, then try again$/);
   }, 30_000);
 
   // The race the test above meets only by chance under load: that Mac quits while a read is open, before it
@@ -174,7 +174,7 @@ describe("taskbox log --since and --follow", () => {
       await until(fm, "the follow to end", () => code !== undefined, 3_000);
       await p;
       expect(code).toBe(1);
-      expect(here.out.at(-1)).toMatch(/^box is on the network, but taskbox there didn't answer: /);
+      expect(here.out.at(-1)).toMatch(/^box is on the network, but Workshop there didn't answer: /);
     }, 30_000);
 
   e2e("a Mac whose version reads only its last lines says so", async (fm) => {
@@ -186,7 +186,7 @@ describe("taskbox log --since and --follow", () => {
   }, 30_000);
 
   test("readLog: whole lines only, at most 64 KB, and a follow starts again when the log is replaced", () => {
-    const dir = tmp("tb-log-");
+    const dir = tmp("wk-log-");
     const f = join(dir, "agent.log");
     try {
       const t = Date.UTC(2026, 11, 8, 12);
@@ -216,7 +216,7 @@ describe("taskbox log --since and --follow", () => {
   });
 });
 
-describe("taskbox check MAC", () => {
+describe("workshop check MAC", () => {
   e2e("asks that Mac now rather than showing the last read, and says when it doesn't answer", async (fm) => {
     const { here, box } = await twoMacs(fm);
     const read = spyOn(here.agent, "readPeer");
@@ -225,7 +225,7 @@ describe("taskbox check MAC", () => {
     expect(here.out.at(-1)).toBe("box: every check passes.");
     box.stop();
     expect(await cli(fm, here, ["check", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe("taskbox couldn't read box just now. box is on the network, but taskbox there didn't answer: its account may not be logged in, or Taskbox was quit there. Log in on box (Screen Sharing works) or open Taskbox there, then try again");
+    expect(here.out.at(-1)).toBe("Workshop couldn't read box just now. box is on the network, but Workshop there didn't answer: its account may not be logged in, or Workshop was quit there. Log in on box (Screen Sharing works) or open Workshop there, then try again");
     expect(existsSync(box.agent.d.paths.state)).toBe(true);
   }, 30_000);
 });

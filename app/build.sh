@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds Taskbox.app in BUILD (default app/build.noindex, which Spotlight doesn't index): the Swift menu-bar app, the bun-compiled engine (the CLI and the background
+# Builds Workshop.app in BUILD (default app/build.noindex, which Spotlight doesn't index): the Swift menu-bar app, the bun-compiled engine (the CLI and the background
 # process) in Contents/Helpers, Sparkle (pinned in versions.json) in Contents/Frameworks, and the LaunchAgent that SMAppService
 # registers. With IDENTITY (a Developer ID Application identity in the keychain) it signs with the hardened runtime and a
 # secure timestamp, else ad hoc. A dev build without IDENTITY is signed with an Apple Development certificate if the
 # keychain has one, else ad hoc (see below). Notarizing is release/build.sh's.
-# KIND=release builds the app as it ships (is.seams.taskbox, updated by Sparkle); KIND=dev, the default without IDENTITY,
-# builds a separate app (is.seams.taskbox.dev, its own agent and folders: src/shell/dev.ts) with no update feed, so a dev
+# KIND=release builds the app as it ships (is.seams.workshop, updated by Sparkle); KIND=dev, the default without IDENTITY,
+# builds a separate app (is.seams.workshop.dev, its own agent and folders: src/shell/dev.ts) with no update feed, so a dev
 # build never registers over the installed app, is found in its place, or updates itself to a release.
 # A signed release also needs PROFILE, its Developer ID provisioning profile (below).
 # Usage: [IDENTITY=SHA1 [PROFILE=file]] [KIND=release|dev] [BUN=path] [BUILD=dir] [ENGINE=file] app/build.sh
@@ -13,7 +13,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
 out="${BUILD:-$here/build.noindex}"
-app="$out/Taskbox.app"
+app="$out/Workshop.app"
 bun=${BUN:-bun}
 version=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' "$repo/src/shell/service.ts")
 pin=$(/usr/bin/plutil -extract bun.version raw -o - "$repo/versions.json")
@@ -28,8 +28,8 @@ sparkle=$("$repo/scripts/fetch.sh" sparkle) # Sparkle.framework and bin/, checke
 
 if [ -n "${IDENTITY:-}" ]; then kind=${KIND:-release}; else kind=${KIND:-dev}; fi
 case "$kind" in
-  release) id=is.seams.taskbox name=Taskbox define=() ;;
-  dev) id=is.seams.taskbox.dev name="Taskbox Dev" define=(--define TASKBOX_DEV=true) ;;
+  release) id=is.seams.workshop name=Workshop define=() ;;
+  dev) id=is.seams.workshop.dev name="Workshop Dev" define=(--define WORKSHOP_DEV=true) ;;
   *) echo "KIND is release or dev, not $kind" >&2; exit 2 ;;
 esac
 # Before anything is built: a signed release needs its provisioning profile (below).
@@ -41,9 +41,9 @@ fi
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents" "$app/Contents/Frameworks"
 # ENGINE: one already compiled from this tree for a release (release/build.sh's), used as it is.
-if [ -n "${ENGINE:-}" ] && [ "$kind" = release ]; then cp "$ENGINE" "$app/Contents/Helpers/taskbox"
-else (cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null); fi
-# Sparkle without its XPC services: taskbox isn't sandboxed, and they are only for sandboxed apps.
+if [ -n "${ENGINE:-}" ] && [ "$kind" = release ]; then cp "$ENGINE" "$app/Contents/Helpers/workshop"
+else (cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/workshop" >/dev/null); fi
+# Sparkle without its XPC services: Workshop isn't sandboxed, and they are only for sandboxed apps.
 /usr/bin/ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
 # Copy.swift, the copy table's words for the app, isn't committed: it is made from src/copy here (scripts/copy.ts).
@@ -54,27 +54,27 @@ rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app
 swift_flags=(-O -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 compile() { /usr/bin/xcrun swiftc "${swift_flags[@]}" -o "$1" "$here"/Sources/*.swift; }
 if [ -n "${IDENTITY:-}" ]; then
-  compile "$app/Contents/MacOS/Taskbox"
+  compile "$app/Contents/MacOS/Workshop"
 else
-  builds="${XDG_CACHE_HOME:-$HOME/Library/Caches}/taskbox-build"
+  builds="${XDG_CACHE_HOME:-$HOME/Library/Caches}/workshop-build"
   key=$({ /usr/bin/xcrun swiftc --version 2>&1; /usr/bin/xcrun --show-sdk-version; printf '%s\n' "${swift_flags[@]}"
     for f in "$here"/Sources/*.swift; do echo "${f##*/} $(/usr/bin/shasum -a 256 < "$f")"; done; } | /usr/bin/shasum -a 256 | cut -c1-64)
   kept="$builds/app-$key"
-  if [ ! -x "$kept/Taskbox" ]; then
+  if [ ! -x "$kept/Workshop" ]; then
     rm -rf "$kept.part.$$" && mkdir -p "$kept.part.$$"
-    compile "$kept.part.$$/Taskbox"
+    compile "$kept.part.$$/Workshop"
     rm -rf "$kept" && mv "$kept.part.$$" "$kept"
   fi
   touch "$kept"
   find "$builds" -maxdepth 1 -name 'app-*' -mtime +7 -exec rm -rf {} +
-  cp "$kept/Taskbox" "$app/Contents/MacOS/Taskbox"
+  cp "$kept/Workshop" "$app/Contents/MacOS/Workshop"
 fi
-sed -e "s/<string>VERSION</<string>$version</" -e "/CFBundleVersion/s/<string>$version</<string>$bundle_version</" -e "s/<string>is\.seams\.taskbox</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Taskbox</<string>$name</" \
+sed -e "s/<string>VERSION</<string>$version</" -e "/CFBundleVersion/s/<string>$version</<string>$bundle_version</" -e "s/<string>is\.seams\.workshop</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Workshop</<string>$name</" \
   "$here/Info.plist" > "$app/Contents/Info.plist"
 # A dev build has no feed: Updates.swift starts Sparkle only in an app that names one.
 [ "$kind" = release ] || /usr/bin/plutil -remove SUFeedURL "$app/Contents/Info.plist"
-sed -e "s/is\.seams\.taskbox\.agent/$id.agent/" -e "s/<string>is\.seams\.taskbox</<string>$id</" \
-  "$here/is.seams.taskbox.agent.plist" > "$app/Contents/Library/LaunchAgents/$id.agent.plist"
+sed -e "s/is\.seams\.workshop\.agent/$id.agent/" -e "s/<string>is\.seams\.workshop</<string>$id</" \
+  "$here/is.seams.workshop.agent.plist" > "$app/Contents/Library/LaunchAgents/$id.agent.plist"
 # The release keys the engine pins, and a change of them signed by the keys before, for the updater to check.
 mkdir -p "$app/Contents/Resources/signers"
 for f in allowed_signers transition.json transition.json.sig; do
@@ -87,7 +87,7 @@ done
 # with a Team ID: an ad hoc dev build's agent is killed at each start after a rebuild changes its code.
 if [ -z "${IDENTITY:-}" ] && [ "$kind" = dev ]; then
   dev_identity=$(/usr/bin/security find-identity -v -p codesigning | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Apple Development: .*/\1/p' | head -1)
-  [ -n "$dev_identity" ] || echo "note: no Apple Development certificate in the keychain, so this dev build is signed ad hoc; after a rebuild macOS may stop its background process until Taskbox Dev registers it again" >&2
+  [ -n "$dev_identity" ] || echo "note: no Apple Development certificate in the keychain, so this dev build is signed ad hoc; after a rebuild macOS may stop its background process until Workshop Dev registers it again" >&2
 fi
 
 # A signed release claims its own keychain access group, for the person key (PersonKey.swift), which only its
@@ -100,10 +100,15 @@ if [ -n "${IDENTITY:-}" ] && [ "$kind" = release ]; then
   /usr/bin/security cms -D -i "$PROFILE" > "$out/profile.plist" || { echo "failed: PROFILE isn't a provisioning profile macOS can read" >&2; exit 1; }
   got=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.application-identifier" "$out/profile.plist")
   [ "$got" = "$team.$id" ] || [ "$got" = "$team.*" ] || { echo "failed: the profile in PROFILE is for $got, not $team.$id: make a Developer ID profile for $id under team $team" >&2; exit 1; }
+  # TEMPORARY, the rename release only: taskbox's keychain group too, if the profile allows it (OldName.swift).
+  old_group="$team.is.seams.taskbox"
+  allowed=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:keychain-access-groups" "$out/profile.plist" 2> /dev/null || true)
+  if grep -q -x -E "[[:space:]]*($team\.\*|$team\.is\.seams\.taskbox)" <<< "$allowed"; then old_sed="s/OLDGROUP/$old_group/"
+  else old_sed="s|<string>OLDGROUP</string>||"; echo "note: the profile doesn't allow $old_group, so the old person key and pin stay behind (harmless)" >&2; fi
   rm -f "$out/profile.plist"
   cp "$PROFILE" "$app/Contents/embedded.provisionprofile"
-  sed -e "s/TEAMID/$team/g" -e "s/BUNDLEID/$id/g" "$here/Taskbox.entitlements" > "$out/Taskbox.entitlements"
-  app_ents=(--entitlements "$out/Taskbox.entitlements")
+  sed -e "s/TEAMID/$team/g" -e "s/BUNDLEID/$id/g" -e "$old_sed" "$here/Workshop.entitlements" > "$out/Workshop.entitlements"
+  app_ents=(--entitlements "$out/Workshop.entitlements")
 fi
 
 # Inside out, never --deep: Sparkle's helpers and the framework, the engine with its one entitlement, then the app
@@ -116,7 +121,7 @@ fw="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
 for f in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.framework"; do
   /usr/bin/codesign --force --options runtime "${sign[@]}" "$f"
 done
-/usr/bin/codesign --force --options runtime "${sign[@]}" --entitlements "$here/engine.entitlements" "$app/Contents/Helpers/taskbox"
+/usr/bin/codesign --force --options runtime "${sign[@]}" --entitlements "$here/engine.entitlements" "$app/Contents/Helpers/workshop"
 if [ "${sign[*]}" = "--sign -" ]; then /usr/bin/codesign --force "${sign[@]}" "$app"
 else /usr/bin/codesign --force --options runtime "${sign[@]}" ${app_ents[@]+"${app_ents[@]}"} "$app"; fi
 /usr/bin/codesign --verify --deep --strict "$app"

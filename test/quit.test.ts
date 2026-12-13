@@ -1,4 +1,4 @@
-// Quit stops taskbox on this Mac: the app's Quit and taskbox quit are one action. With work running it asks
+// Quit stops Workshop on this Mac: the app's Quit and workshop quit are one action. With work running it asks
 // first, naming what ends; then the work ends, paired Macs show this Mac Stopped, and the CLI says so plainly.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -56,19 +56,19 @@ async function twoMacs() {
 }
 
 describe("Quit", () => {
-  test("with nothing running it just quits; then every command says taskbox isn't running, and status shows Stopped", async () => {
+  test("with nothing running it just quits; then every command says Workshop isn't running, and status shows Stopped", async () => {
     const clock = new Clock();
     const box = mac("box", { clock });
     await box.agent.start({ loop: false });
     installed(box.agent);
     const c = cli(box, clock, { tty: false });
     expect(await c.go("quit", "mac-b")).toBe(1);
-    expect(c.out.at(-1)).toBe("taskbox quit acts on this Mac only: run it on mac-b, or use Taskbox's menu there.");
+    expect(c.out.at(-1)).toBe("workshop quit acts on this Mac only: run it on mac-b, or use Workshop's menu there.");
     expect(await c.go("start")).toBe(0);
-    expect(c.out.at(-1)).toBe("taskbox is already running on this Mac.");
+    expect(c.out.at(-1)).toBe("Workshop is already running on this Mac.");
     expect(await c.go("quit")).toBe(0);
     expect(c.gone()).toBe(true);
-    expect(c.out.at(-1)).toBe("taskbox has quit on this Mac. Open Taskbox or run taskbox start to start it again.");
+    expect(c.out.at(-1)).toBe("Workshop has quit on this Mac. Open Workshop or run workshop start to start it again.");
     expect(await c.go("pause")).toBe(1);
     expect(c.out.at(-1)).toBe(NOT_RUNNING);
     expect(await c.go("status")).toBe(0);
@@ -91,23 +91,23 @@ describe("Quit", () => {
 
     // Work this Mac sent elsewhere counts too: it goes on there, out of this Mac's sight.
     await b.agent.readPeers();
-    expect(quitEnds(b.agent.model)).toEqual(["leaves j1 running on box: its log and outputs reach this Mac again when taskbox starts"]);
+    expect(quitEnds(b.agent.model)).toEqual(["leaves j1 running on box: its log and outputs reach this Mac again when Workshop starts"]);
 
     const script = cli(box, clock, { tty: false });
     expect(await script.go("quit")).toBe(1);
-    expect(script.out).toEqual([QUIT_SAYS, "  - cancels job j1 from mac-b", "Nothing was stopped. To quit anyway: taskbox quit --yes"]);
+    expect(script.out).toEqual([QUIT_SAYS, "  - cancels job j1 from mac-b", "Nothing was stopped. To quit anyway: workshop quit --yes"]);
     expect(box.agent.model.items.j1!.state).toBe("running");
 
     const person = cli(box, clock, { answers: ["no"] });
     expect(await person.go("quit")).toBe(1);
-    expect(person.out.at(-1)).toBe("taskbox is still running; nothing was stopped.");
+    expect(person.out.at(-1)).toBe("Workshop is still running; nothing was stopped.");
 
     expect(await script.go("quit", "--yes")).toBe(0);
     expect(script.gone()).toBe(true);
     expect(box.agent.model.items.j1!.state).toBe("cancelled");
-    expect(box.agent.model.items.j1!.reason).toBe("taskbox was quit on box");
+    expect(box.agent.model.items.j1!.reason).toBe("Workshop was quit on box");
     const seen = view(b.agent.model, b.agent.now).peers.find((p) => p.name === "box")!.headline;
-    expect(seen).toMatchObject({ word: "Stopped", detail: "taskbox was quit on box: open Taskbox there to start it" });
+    expect(seen).toMatchObject({ word: "Stopped", detail: "Workshop was quit on box: open Workshop there to start it" });
     // Facts aren't stored: the next start takes work again.
     await box.agent.start({ loop: false });
     expect(box.agent.model.facts.quitting).toBeUndefined();

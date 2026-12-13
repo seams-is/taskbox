@@ -1,7 +1,7 @@
 // The local socket under the user's home: the CLI (and later the app) talks to the background process here.
 // Only the same user gets in: the socket sits in a 0700 folder, and each connection's peer credentials
-// (getpeereid) must show this process's own uid, or it is closed unanswered. A request only Taskbox.app sends
-// (Gate) is taken only from Taskbox.app, by the code signature of the process that connected (its audit
+// (getpeereid) must show this process's own uid, or it is closed unanswered. A request only Workshop.app sends
+// (Gate) is taken only from Workshop.app, by the code signature of the process that connected (its audit
 // token, read as it connects: security.ts). One JSON line in, JSON lines out; an upload's bytes follow its line (take).
 import type { Log } from "./diagnose.ts";
 import { dlopen, FFIType, ptr } from "bun:ffi";
@@ -13,7 +13,7 @@ import { say } from "../copy/copy.ts";
 export const LINE_MAX = 512 * 1024;
 // Answers waiting for the socket to take them. A watcher that stops reading past this is dropped.
 export const OUTBOX_MAX = 64 * 1024 ** 2;
-// The connection closed before a whole answer line came: taskbox answered, but not all of it.
+// The connection closed before a whole answer line came: Workshop answered, but not all of it.
 export const CUT_OFF = say("socket.cut-off");
 
 // Bun's write() takes only what the socket's buffer holds (8 KiB for a local socket on macOS) and returns
@@ -52,7 +52,7 @@ function finish(s: Sock, o: Out): void {
   flush(s, o);
 }
 
-// Nothing listens on the socket: taskbox isn't running here. Anything else (an answer cut off) is a bug.
+// Nothing listens on the socket: Workshop isn't running here. Anything else (an answer cut off) is a bug.
 export function notAnswering(e: unknown): boolean {
   const code = (e as { code?: unknown } | undefined)?.code;
   return code === "ENOENT" || code === "ECONNREFUSED";
@@ -96,8 +96,8 @@ export function peerPid(fd: number | undefined): number | undefined {
   return sys().symbols.getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, ptr(pid), ptr(len)) === 0 && len[0] === 4 && pid[0]! > 0 ? pid[0] : undefined;
 }
 
-// The requests only Taskbox.app sends (needs), and who may send them: check says why the process that connected,
-// by its audit token, isn't Taskbox.app, or undefined when it is (security.ts callerCheck).
+// The requests only Workshop.app sends (needs), and who may send them: check says why the process that connected,
+// by its audit token, isn't Workshop.app, or undefined when it is (security.ts callerCheck).
 export interface Gate {
   needs(req: Record<string, unknown>): boolean;
   check(token: Uint8Array | undefined): string | undefined;
@@ -106,7 +106,7 @@ export interface Gate {
 export type Write = (v: unknown) => void;
 // Answers a request; returns a function to call when the connection closes, for a stream (watch). take, called
 // before the handler's first await, gets every byte after the request's line, as it comes: an upload.
-// peer: the process that connected: its pid, and whether it is Taskbox.app (the Gate's check, run once a
+// peer: the process that connected: its pid, and whether it is Workshop.app (the Gate's check, run once a
 // connection). None where nothing listens with a Gate (tests calling a handler directly).
 export interface Peer {
   pid?: number;
@@ -117,7 +117,7 @@ export type Handler = (req: Record<string, unknown>, write: Write, end: () => vo
 interface Conn extends Out {
   token?: Uint8Array;
   pid?: number;
-  caller?: string | null; // why the caller isn't Taskbox.app, once checked; null: it is
+  caller?: string | null; // why the caller isn't Workshop.app, once checked; null: it is
   buf?: Buffer;
   sink?: (b: Uint8Array) => void;
   done?: () => void;
@@ -182,8 +182,8 @@ export function listen(path: string, uid: number, handle: Handler, log: Log, gat
         if (gate?.needs(req)) {
           const why = caller();
           if (why !== null) {
-            log(say("socket.not-taskbox-log", { op: String(req.op), why }), "warn");
-            write({ ok: false, why: say("socket.not-taskbox", { why }) });
+            log(say("socket.not-workshop-log", { op: String(req.op), why }), "warn");
+            write({ ok: false, why: say("socket.not-workshop", { why }) });
             return end();
           }
         }

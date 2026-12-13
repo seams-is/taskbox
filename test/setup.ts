@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { forceRemove, removeNew, sweepRuns } from "./tmpclean.ts";
 
-process.env.TASKBOX_TEST = "1";
+process.env.WORKSHOP_TEST = "1";
 // Each run's temp folders go in one folder of its own, under node_modules/.cache in the repo. Left
 // in the system temp folder, about 1,500 a run piled up, and bun reads every folder above a script
 // when it starts it, so each real bun the tests start got slower: about 800 ms each with 870,000
@@ -14,10 +14,10 @@ process.env.TASKBOX_TEST = "1";
 // depends on what else is in the machine's temp folder. A run removes the folders of earlier runs
 // whose process has ended, here, before any test and outside any time limit, so at most one run's
 // folders are left.
-const base = join(import.meta.dir, "..", "node_modules", ".cache", "taskbox-test");
+const base = join(import.meta.dir, "..", "node_modules", ".cache", "workshop-test");
 mkdirSync(base, { recursive: true });
 sweepRuns(base, alive);
-const run = mkdtempSync(join(base, `taskbox-test-run-${process.pid}-`));
+const run = mkdtempSync(join(base, `workshop-test-run-${process.pid}-`));
 process.env.TMPDIR = run;
 
 function alive(pid: number): boolean {
@@ -28,9 +28,9 @@ function alive(pid: number): boolean {
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
-process.env.HOME = mkdtempSync(join(tmpdir(), "taskbox-home-"));
+process.env.HOME = mkdtempSync(join(tmpdir(), "workshop-home-"));
 process.env.PATH = "/usr/bin:/bin";
-if (!process.env.HOME.includes("taskbox-home-") || process.env.PATH !== "/usr/bin:/bin") {
+if (!process.env.HOME.includes("workshop-home-") || process.env.PATH !== "/usr/bin:/bin") {
   throw new Error("test environment not restricted");
 }
 

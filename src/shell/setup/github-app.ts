@@ -3,6 +3,7 @@
 import { createPrivateKey, createSign } from "node:crypto";
 import { say } from "../../copy/copy.ts";
 import type { Clock } from "../clock.ts";
+import { OLD_GROUP_NAME } from "../old-name.ts";
 
 export const API = "https://api.github.com";
 export const CALL_LIMIT_MS = 30_000;
@@ -21,7 +22,7 @@ export type GithubSys = Pick<Clock, "now" | "sleep" | "timeout"> & { fetch(url: 
 // The App's rights, and nothing else: runners for the org, and the metadata read that comes with every App. It reads
 // no repository's contents.
 export const PERMISSIONS = { organization_self_hosted_runners: "write", metadata: "read" } as const;
-// What an App made before v4.0.0-rc.6 has: Contents read too, which taskbox never used. It is refused, with a new
+// What an App made before v4.0.0-rc.6 has: Contents read too, which Workshop never used. It is refused, with a new
 // App made in its place.
 const OLD_PERMISSIONS = { ...PERMISSIONS, contents: "read" } as const;
 
@@ -184,7 +185,7 @@ export function installationsOf(raw: unknown): Installation[] | undefined {
 }
 
 // grew: the App reaches more than it should, so its key is never used. waiting: not installed yet, or waiting for the admin's click.
-// remake: only a new App will do (one made by an earlier taskbox, with more rights than taskbox needs).
+// remake: only a new App will do (one made by an earlier workshop, with more rights than Workshop needs).
 export type InstallFail = { why: string; grew: boolean; waiting?: true; where?: "install" | "permissions" | "configure"; remake?: true };
 
 export function installationProblem(list: Installation[], o: { org: string; slug: string }): InstallFail | Installation {
@@ -210,10 +211,10 @@ export function installationProblem(list: Installation[], o: { org: string; slug
 // The App's own settings page whose Delete GitHub App button removes it (Remove names it too).
 export const appDeletePage = (org: string, slug: string) => `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/${encodeURIComponent(slug)}/advanced`;
 
-// The org's runner group taskbox's runners join: its own, "taskbox", made with public repositories turned off. An
+// The org's runner group Workshop's runners join: its own, "workshop", made with public repositories turned off. An
 // org whose plan has only the Default group uses that one. Either way, a group that lets public repositories use
 // its runners is refused: a stranger's fork could then send its jobs here.
-export const GROUP_NAME = "taskbox";
+export const GROUP_NAME = "workshop";
 export type RunnerGroup = { id: number; name: string; isDefault: boolean; allowsPublic: boolean };
 export function groupsOf(raw: unknown): RunnerGroup[] | undefined {
   const list = raw && typeof raw === "object" ? (raw as { runner_groups?: unknown }).runner_groups : undefined;
@@ -238,6 +239,9 @@ export async function runnerGroup(sys: Pick<GithubSys, "fetch" | "timeout">, tok
   const list = r.ok ? groupsOf(await bodyOf(r)) : undefined;
   if (!list) return { status: r.status };
   let g = list.find((x) => x.name === GROUP_NAME && !x.isDefault);
+  // TEMPORARY, the rename release only (old-name.ts): the old name's group is renamed, keeping its settings.
+  const old = g ? undefined : list.find((x) => x.name === OLD_GROUP_NAME && !x.isDefault);
+  if (old && (await apiCall(sys, "PATCH", `${path}/${old.id}`, token, { name: GROUP_NAME })).ok) g = { ...old, name: GROUP_NAME };
   if (!g) {
     const made = await apiCall(sys, "POST", path, token, { name: GROUP_NAME, visibility: "all", allows_public_repositories: false });
     const one = made.status === 201 ? groupsOf({ runner_groups: [await bodyOf(made)] })?.[0] : undefined;
@@ -277,7 +281,7 @@ export async function apiCall(sys: Pick<GithubSys, "fetch" | "timeout">, method:
     headers: {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "taskbox",
+      "User-Agent": "workshop",
       ...(auth ? { Authorization: `Bearer ${auth}` } : {}), // not copy: a header
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },

@@ -1,5 +1,5 @@
 // This Mac's Tailscale, read through the Tailscale app's own CLI by its fixed path: whether it is up, this
-// Mac's tailnet address, and its peers. Reads only; taskbox never changes Tailscale.
+// Mac's tailnet address, and its peers. Reads only; Workshop never changes Tailscale.
 import { existsSync } from "node:fs";
 import type { Runner } from "./run.ts";
 import { say } from "../copy/copy.ts";

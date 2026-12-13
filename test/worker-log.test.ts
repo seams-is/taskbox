@@ -11,7 +11,7 @@ import { checklist } from "../src/shell/main.ts";
 import { FakeMac } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
 
-// The runners taskbox pins, and the logs recorded from the macOS one.
+// The runners Workshop pins, and the logs recorded from the macOS one.
 const PINS = JSON.parse(readFileSync(join(import.meta.dir, "..", "versions.json"), "utf8")) as Record<"runner" | "runnerLinux", { version: string }>;
 const fixtureFile = (v: string, name: string) => join(import.meta.dir, "fixtures", "github", `worker-${v}-${name}.log`);
 const fixture = (name: string) => readFileSync(fixtureFile(PINS.runner.version, name), "utf8");
@@ -30,13 +30,13 @@ function reader() {
 }
 
 describe("a GitHub job's steps from its Worker log", () => {
-  test("every runner taskbox pins has its Worker logs recorded", () => {
+  test("every runner Workshop pins has its Worker logs recorded", () => {
     for (const v of new Set([PINS.runner.version, PINS.runnerLinux.version])) {
       const missing = ["steps", "cancelled"].filter((n) => !existsSync(fixtureFile(v, n)));
       if (missing.length)
         throw new Error(
           `versions.json pins actions runner ${v}, but test/fixtures/github has no Worker log from it (worker-${v}-${missing.join(".log, -")}.log), so nothing shows that worker-log.ts still reads its step lines. ` +
-            `Record both again with runner ${v}, as seams-is/taskbox#138 did: a private throwaway repo, an ephemeral runner, a run to its failing last step and one cancelled mid-step; replace names, ids, paths and hashes (grep them for names, hosts, IPs and tokens) before committing them. This file's tests then read them.`,
+            `Record both again with runner ${v}, as seams-is/workshop#138 did: a private throwaway repo, an ephemeral runner, a run to its failing last step and one cancelled mid-step; replace names, ids, paths and hashes (grep them for names, hosts, IPs and tokens) before committing them. This file's tests then read them.`,
         );
     }
   });
@@ -45,7 +45,7 @@ describe("a GitHub job's steps from its Worker log", () => {
     const r = reader();
     r.w.read(stepLines(fixture("steps")).join("\n"), true);
     expect(r.shown()).toEqual(["Passing step: done", "Grouped output: done", "Slow step: done", "Skipped step: skipped", "Allowed to fail: failed", "Failing last step: failed"]);
-    expect(r.notes).toContain("taskbox: step 5 (Allowed to fail) failed");
+    expect(r.notes).toContain("workshop: step 5 (Allowed to fail) failed");
   });
 
   test("a job cancelled in its third step: that step stopped, the rest skipped", () => {
@@ -74,7 +74,7 @@ describe("a GitHub job's steps from its Worker log", () => {
     r.w.read(fixture("steps"), true); // the whole log, not only the step lines
     expect(r.shown()).toEqual(["Passing step: done", "Grouped output: done", "Slow step: done", "Skipped step: skipped", "Allowed to fail: failed", "Failing last step: failed"]);
     const q = reader();
-    q.w.read(["hello ::taskbox-step::x", "  Processing step: DisplayName='not at the start'", "[2026-12-09 11:19:56Z INFO StepsRunner] Step result: Something new", "[2026-12-09 11:19:56Z INFO StepsRunner] Processing step: DisplayName=''"].join("\n"), true);
+    q.w.read(["hello ::workshop-step::x", "  Processing step: DisplayName='not at the start'", "[2026-12-09 11:19:56Z INFO StepsRunner] Step result: Something new", "[2026-12-09 11:19:56Z INFO StepsRunner] Processing step: DisplayName=''"].join("\n"), true);
     expect(q.sent).toEqual([]);
   });
 

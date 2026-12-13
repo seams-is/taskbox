@@ -1,6 +1,6 @@
-// taskbox's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
+// Workshop's CLI on the new engine: a thin client. Each command sends one request to this Mac's background
 // process over the local socket and prints what the engine shows (view and status). It keeps no state and
-// never uses sudo. A command names another Mac as its last word: taskbox pause mac-b.
+// never uses sudo. A command names another Mac as its last word: workshop pause mac-b.
 //
 // One table (COMMANDS, below) holds every command: its name, arguments, flags, help line and handler. Help is
 // generated from it, and a flag or an argument the command doesn't take is refused, naming it. The words are
@@ -20,12 +20,13 @@ import { plain } from "./plain.ts";
 import { type About, exportText, type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines, type Where } from "./diagnose.ts";
 import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
+import type { Leftover } from "./old-name.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
   stream(req: Record<string, unknown>, onLine: (v: Record<string, unknown>) => boolean | void): Promise<void>;
   out(line: string): void;
-  err?(line: string): void; // stderr: taskbox exec's command's own, and taskbox's words around it (else out)
+  err?(line: string): void; // stderr: workshop exec's command's own, and Workshop's words around it (else out)
   tty: boolean; // a person at a terminal, who can answer prompts. It proves nothing: a person's yes is made in the app
   prompt(q: string): Promise<string>;
   sleep(ms: number): Promise<void>;
@@ -34,7 +35,7 @@ export interface Io {
   env?(name: string): string | undefined;
   // false: no one at this Mac's screen sees what the CLI opens (over ssh, or another account is logged in there).
   screen?(): boolean;
-  // taskbox start: opens Taskbox, which starts the background process, and waits for it to answer.
+  // workshop start: opens Workshop, which starts the background process, and waits for it to answer.
   start?(): Promise<{ ok: true } | { ok: false; why: string }>;
   version?: string;
   // A job's code: the folder named, or the repo the CLI runs in at HEAD (undefined: in no repo). source.ts.
@@ -43,6 +44,8 @@ export interface Io {
   upload?(req: Record<string, unknown>, file: string): Promise<Record<string, unknown>>;
   // Outputs (an archive of out/) into a folder here; or why not.
   unpack?(archive: string, dir: string, force?: boolean): Promise<string | undefined>;
+  // TEMPORARY, the rename release only (old-name.ts): what the old name left on this Mac, for workshop tidy.
+  leftovers?(): Promise<Leftover[]>;
 }
 
 
@@ -52,7 +55,7 @@ export const whereOf = (io: Io): Where => (io.version && io.screen?.() === false
 // What every command that needs the background process says while it's stopped (quit, or not started yet).
 export const NOT_RUNNING = say("cli.not-running");
 
-// The Ask first setting's words, the same in Taskbox's setup and menu (SetupView.swift, MenuContent.swift).
+// The Ask first setting's words, the same in Workshop's setup and menu (SetupView.swift, MenuContent.swift).
 export const ASK_HELP = say("cli.ask-help");
 
 type Flags = Record<string, string | true>;
@@ -105,11 +108,11 @@ const indent = (line: string) => `  ${line}`;
 
 const flagText = (f: Flag) => `--${f.name}${f.arg ? ` ${f.arg}` : ""}`;
 
-// A command's usage, as the help and a refusal show it: taskbox log [MAC] [--since 1h] [--follow] [--json].
+// A command's usage, as the help and a refusal show it: workshop log [MAC] [--since 1h] [--follow] [--json].
 export function usageOf(c: Command): string {
   const flags = (c.flags ?? []).filter((f) => !f.hidden);
   return [
-    "taskbox",
+    "workshop",
     c.name,
     ...flags.filter((f) => f.required).map(flagText),
     c.args,
@@ -170,7 +173,7 @@ export function parse(argv: string[]): Args {
   return { words, flags };
 }
 
-// The words a LIST takes, in the order taskbox offer says them back.
+// The words a LIST takes, in the order workshop offer says them back.
 const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", ask: "ask", private: "private", diagnostics: "diagnostics" } as const;
 export function offersOf(list: string): Offers | string {
   const o: Offers = { vm: false, host: false, github: false, noSecrets: false, ask: false };
@@ -189,7 +192,7 @@ export function line(name: string, h: Headline | undefined, now: number, width =
   return `${name.padEnd(width)} ${h.word}${tail ? `: ${tail}` : ""}${h.action ? `  [${h.action}]` : ""}`;
 }
 
-// A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [taskbox connect github]".
+// A service this Mac offers, in its state: "  GitHub jobs: Waiting for setup, GitHub isn't connected yet  [workshop connect github]".
 export const offeredLine = (r: View["offered"][number], w: Where = {}) => `  ${r.name}: ${[r.word, r.detail, r.checked !== undefined ? say("cli.status.checked", { time: hhmm(r.checked) }) : ""].filter(Boolean).join(", ")}${r.action ? `  [${commandFor(r.action, w)}]` : ""}`;
 
 export function show(v: Record<string, unknown>, now: number, only?: string, w: Where = {}): string[] {
@@ -236,8 +239,8 @@ const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[
 ];
 
 
-// One code, the same on both Macs: the person compares them, and approves in Taskbox on each, which asks for
-// Touch ID or the password (the CLI can't). grants: what pairing lets peer do here (pairingGrant), as Taskbox says.
+// One code, the same on both Macs: the person compares them, and approves in Workshop on each, which asks for
+// Touch ID or the password (the CLI can't). grants: what pairing lets peer do here (pairingGrant), as Workshop says.
 export const pairingLine = (peer: string, code: string, grants?: string) => `${say("cli.pairing", { peer, code: spaced(code) })}${grants ? `\n  ${grants}` : ""}`;
 
 class Stop extends Error {}
@@ -305,9 +308,9 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
   const cmd = find(words);
   if (!cmd) {
     const near = closest(words[0]!, COMMANDS.filter((c) => !c.hidden).map((c) => c.name.split(" ")[0]!));
-    return fail([say("cli.unknown-command", { cmd: words[0]!, near: near ? ` ${say("cli.near", { word: `taskbox ${near}` })}` : "" }), USAGE].join("\n\n"));
+    return fail([say("cli.unknown-command", { cmd: words[0]!, near: near ? ` ${say("cli.near", { word: `workshop ${near}` })}` : "" }), USAGE].join("\n\n"));
   }
-  // taskbox COMMAND --help: that command's usage and what it does.
+  // Workshop COMMAND --help: that command's usage and what it does.
   if (flags.help === true && !cmd.hidden) return io.out(helpRows({ usage: usageOf(cmd), help: cmd.help() }).join("\n")), 0;
   const rest = words.slice(cmd.name.split(" ").length);
   if (!cmd.hidden) {
@@ -398,7 +401,7 @@ async function jobShow(c: Ctx): Promise<number> {
   const p = r.ok && r.progress && typeof r.progress === "object" ? (r.progress as JobProgress) : undefined;
   const first = p?.steps[0]?.at;
   const time = first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` ${say("cli.job.for", { time: took(c.now() - first) })}` : "";
-  // A final reason taskbox gave as a word is said in full here, with what to do (job list keeps the word).
+  // A final reason Workshop gave as a word is said in full here, with what to do (job list keeps the word).
   const why = isFinal(i.state as ItemState) && i.reason ? reasonText(i.reason, here, on) : said(i);
   c.io.out(say("cli.job.line", { id, mac: here, state: i.state, time, kind: i.kind, from: i.from, private: privately(i), said: why ? `: ${why}` : "" }));
   // Private, and this isn't the Mac that sent it: the Mac that ran it says why there's no checklist.
@@ -448,21 +451,21 @@ async function setup(c: Ctx): Promise<number> {
     const r = await io.call({ op: "setup", ...(offers ? { offers } : {}), ...(account ? { account } : {}), ...pick, ...(tailscale ? { tailscale } : {}) });
     if (tailscale === "install") tailscale = undefined;
     if (whole === "add") whole = undefined;
-    // What it offers and the whole-Mac account, picked together: one yes in Taskbox names both.
+    // What it offers and the whole-Mac account, picked together: one yes in Workshop names both.
     if (!r.ok && r.code === "needs-person" && r.person === BOTH && typeof offers === "object" && whole) {
       const yes = await withPerson(c, r, { type: "set-offers", offers }, say("cli.this-mac"), { wholeMac: whole });
       if (!yes.ok) return c.fail(whyOf(yes));
       whole = undefined; // chosen with the offers: the next pass goes on from there
       continue;
     }
-    // The whole-Mac account is the person's to choose: they say yes in Taskbox, then setup goes on.
+    // The whole-Mac account is the person's to choose: they say yes in Workshop, then setup goes on.
     if (!r.ok && r.code === "needs-person" && r.person === "set-whole-mac" && whole) {
       const yes = await withPerson(c, r, { type: "set-whole-mac", account: { name: whole } }, say("cli.this-mac"));
       if (!yes.ok) return c.fail(whyOf(yes));
       whole = undefined; // chosen: the next pass goes on from there
       continue;
     }
-    // What it offers lowers safety from nothing offered: the person says yes in Taskbox, then setup goes on.
+    // What it offers lowers safety from nothing offered: the person says yes in Workshop, then setup goes on.
     if (!r.ok && r.code === "needs-person" && offers) {
       const yes = await withPerson(c, r, { type: "set-offers", offers }, say("cli.this-mac"));
       if (!yes.ok) return c.fail(whyOf(yes));
@@ -505,7 +508,7 @@ async function setup(c: Ctx): Promise<number> {
   }
 }
 
-// A change only this Mac's person may make (it lowers a safety setting): Taskbox asks them for Touch ID or the
+// A change only this Mac's person may make (it lowers a safety setting): Workshop asks them for Touch ID or the
 // Mac's password, and the CLI waits for their answer. Any process can run the CLI, so it never stands for them.
 async function withPerson(c: Ctx, r: Record<string, unknown>, event: Record<string, unknown>, mac: string, also: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   if (r.ok || r.code !== "needs-person") return r;
@@ -539,7 +542,7 @@ async function offer(c: Ctx): Promise<number> {
 }
 
 // OTLP export (telemetry.md §7): where this Mac sends its health and log, or off. Data leaves the Mac, so turning
-// it on or to another collector asks the person in Taskbox; turning it off asks no one.
+// it on or to another collector asks the person in Workshop; turning it off asks no one.
 async function exportTo(c: Ctx): Promise<number> {
   const url = c.rest[0];
   if (!url) {
@@ -686,7 +689,7 @@ export const COMMANDS: Command[] = [
       { name: "image", arg: "IMAGE" }, { name: "no-secrets" }, { name: "detach" }, { name: "id", arg: "ID" }, { name: "private" },
       { name: "whole-mac", hidden: true }, { name: "workspace", hidden: true },
     ],
-    more: [{ usage: "taskbox run --whole-mac --on MAC", // not copy: the command's syntax
+    more: [{ usage: "workshop run --whole-mac --on MAC", // not copy: the command's syntax
       help: () => say("cli.help.run-whole") }],
     run: runJob,
   },
@@ -738,7 +741,7 @@ export const COMMANDS: Command[] = [
       return c.answer(await c.send({ type: "cancel-pairing", peer: c.rest[0] }), say("cli.pair.cancelled", { mac: c.rest[0] }));
     },
   },
-  // A person approves, and only Taskbox.app can ask them: any process can run the CLI.
+  // A person approves, and only Workshop.app can ask them: any process can run the CLI.
   { name: "pair confirm", hidden: true, group: 4, help: () => "", run: async (c) => c.fail(say("cli.pair.confirm-person")) },
   {
     name: "unpair", args: "MAC", max: 1, group: 4, help: () => say("cli.help.unpair"),
@@ -789,6 +792,27 @@ export const COMMANDS: Command[] = [
     },
   },
   { name: "remove", hidden: true, group: 5, help: () => "", run: async (c) => c.fail(say("cli.remove.menu")) },
+  // TEMPORARY, the rename release only (old-name.ts): delete in the release after.
+  {
+    name: "tidy", here: true, max: 0, flags: [{ name: "check" }], group: 5, help: () => say("cli.help.tidy"),
+    async run(c) {
+      if (!c.io.leftovers) return c.fail(say("cli.tidy.cant"));
+      const left = await c.io.leftovers();
+      if (!left.length) return c.io.out(say("cli.tidy.none")), 0;
+      c.io.out(say("cli.tidy.found"));
+      for (const l of left) c.io.out(say("cli.tidy.item", { what: l.what }));
+      if (c.flags.check) return 1;
+      if (!c.io.tty) return c.fail(say("cli.tidy.no-tty"));
+      await c.io.prompt(say("cli.tidy.prompt"));
+      let failed = 0;
+      for (const l of left) {
+        const why = await l.remove();
+        if (why) failed++, c.io.out(why);
+        else c.io.out(say("cli.tidy.deleted", { what: l.what }));
+      }
+      return failed ? 1 : 0;
+    },
+  },
   {
     name: "version", max: 0, group: 5, help: () => say("cli.help.version"),
     run: async (c) => (c.io.out(c.io.version ?? say("cli.unknown-version")), 0),
@@ -805,7 +829,7 @@ export const COMMANDS: Command[] = [
 
 // GitHub's connection as the agent has it (service.ts githubOf): the engine's rows GH1-GH6 move it, the CLI only shows it.
 type Connecting = { state: string; detail?: string; org?: string };
-// taskbox connect github follows the connect it started, each change as it comes: the browser's part, then GitHub
+// workshop connect github follows the connect it started, each change as it comes: the browser's part, then GitHub
 // read until it says the App is installed as it should be, for up to 10 minutes after the App is made.
 async function followConnect(c: Ctx): Promise<number> {
   let code: number | undefined;
@@ -844,15 +868,15 @@ async function closeOrExtend(c: Ctx): Promise<number> {
   return c.answer(await c.send({ type: "extend", id, forMs }, on), say("cli.extend.done", { id, mac: held.mac, later: forMs >= 60_000 ? say("cli.mins", { n: Math.round(forMs / 60_000) }) : say("cli.secs", { n: forMs / 1000 }) }));
 }
 
-// Only a person approves, and only Taskbox.app can ask them: any process can run the CLI.
+// Only a person approves, and only Workshop.app can ask them: any process can run the CLI.
 async function refuseApproval(c: Ctx): Promise<number> {
   const { ws } = await c.macOf(c.rest);
   const approve = c.cmd.name === "approve";
   return c.fail(say("cli.person-only", { verb: c.cmd.name, action: approve ? "Approve" : "Deny", under: ws[0] ? ` ${say("cli.person-under", { mac: ws[0] })}` : "" }));
 }
 
-// taskbox quit, as the menu's Quit: with work running it says what ends and asks (--yes: don't ask), then
-// waits until the background process has gone, so taskbox start can follow it.
+// workshop quit, as the menu's Quit: with work running it says what ends and asks (--yes: don't ask), then
+// waits until the background process has gone, so workshop start can follow it.
 export const QUIT_GONE_MS = 60_000;
 async function quit(io: Io, yes: boolean): Promise<number> {
   let r = await io.call({ op: "quit", ...(yes ? { force: true } : {}) });
@@ -875,7 +899,7 @@ async function quit(io: Io, yes: boolean): Promise<number> {
   return io.out(say("cli.quit.stuck", { secs: QUIT_GONE_MS / 1000 })), 1;
 }
 
-// taskbox log: the last 100 lines, or those since --since; --follow then prints each new line as it comes, until
+// workshop log: the last 100 lines, or those since --since; --follow then prints each new line as it comes, until
 // that Mac stops answering (or Ctrl-C). As text for a person, or --json: each line as a JSON line.
 async function log({ io, flags }: Ctx, on?: string): Promise<number> {
   const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
@@ -899,11 +923,11 @@ async function log({ io, flags }: Ctx, on?: string): Promise<number> {
   }
 }
 
-// EXEC_MS: how long taskbox exec waits, approval included, before it cancels the command.
+// EXEC_MS: how long workshop exec waits, approval included, before it cancels the command.
 export const EXEC_MS = 10 * 60_000;
 export const TIMED_OUT = 124; // as timeout(1) exits
 
-// taskbox exec: the command as a host job with no code and no outputs, followed to its end. It exits as the
+// workshop exec: the command as a host job with no code and no outputs, followed to its end. It exits as the
 // command did; past --timeout it is cancelled there and this exits 124.
 async function exec({ io, now, flags, send, command = [] }: Ctx, on?: string): Promise<number> {
   const fail = (why: string) => (io.out(flags.json ? JSON.stringify({ ok: false, why }) : why), 1);
@@ -916,7 +940,7 @@ async function exec({ io, now, flags, send, command = [] }: Ctx, on?: string): P
   const r = await send({ type: "submit", item }, on, { payload: { command, maxMinutes: limit / 60_000 } });
   if (!r.ok) return fail(say("cli.exec.not-taken", { where, why: whyOf(r) }));
   const t0 = now();
-  // The command's stdout here on stdout, its stderr on stderr, and taskbox's words around it on stderr too.
+  // The command's stdout here on stdout, its stderr on stderr, and Workshop's words around it on stderr too.
   const stdout: string[] = [];
   const stderr: string[] = [];
   const notes: string[] = [];
@@ -945,7 +969,7 @@ const whyOf = (r: Record<string, unknown>): string => (typeof r.why === "string"
 // Memory a job gets when it names none: a Linux VM, a macOS VM, the box itself (no declared limit).
 export const DEFAULT_MEMORY_GB: Record<WorkKind, number> = { linux: 4, macos: 8, host: 0 };
 
-// taskbox run: the code goes first (its bytes, streamed), then the item; then it follows the log to the end,
+// workshop run: the code goes first (its bytes, streamed), then the item; then it follows the log to the end,
 // brings the outputs back, and exits as the job did. A job that was refused, failed or was cancelled never exits 0.
 async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promise<number> {
   const whole = flags["whole-mac"] === true;
@@ -994,7 +1018,7 @@ async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promis
   const placed = `${say("cli.run.placed", { id, where })}${priv ? say("cli.run.placed-private") : ""}${state === "asking" ? say("cli.run.placed-asking", { where }) : ""}.`;
   io.out(placed);
   if (workspace) {
-    // The address taskbox reached it on: a bare name may resolve to another tailnet node.
+    // The address Workshop reached it on: a bare name may resolve to another tailnet node.
     const at = on && typeof r.address === "string" ? r.address : undefined;
     if (whole) io.out(say("cli.run.whole-yours", { where, how: at ? say("cli.run.whole-at", { at }) : on ? say("cli.run.whole-remote") : "" }));
     io.out(say("cli.run.workspace-next", { id, later }));
@@ -1021,7 +1045,7 @@ export const took = (ms: number) => {
 };
 
 const MARKS = { done: "✓", failed: "✗", skipped: "-", stopped: "■", doing: "▸" } as const;
-// A job's checklist, a line a step: taskbox's own setup steps, then the job's, each with how long it took.
+// A job's checklist, a line a step: Workshop's own setup steps, then the job's, each with how long it took.
 export function checklist(p: JobProgress, now: number): string[] {
   const width = Math.max(...p.steps.map((s) => s.name.length));
   const out = p.steps.map((s) => {
@@ -1060,7 +1084,7 @@ async function patiently(io: Io, now: () => number, req: Record<string, unknown>
 
 // An item's log, followed until it ends: its final state and reason, or undefined when it can't be read.
 // A read that didn't reach the Mac is tried again (patiently) from the same offset, so no line comes twice.
-// streams: stderr lines (marked ERR, work/folder.ts) go to io.err; note: where taskbox's own words go (NOTE).
+// streams: stderr lines (marked ERR, work/folder.ts) go to io.err; note: where Workshop's own words go (NOTE).
 async function follow(io: Io, now: () => number, id: string, on?: string, o: { over?: () => boolean; streams?: boolean; note?: (l: string) => void } = {}): Promise<{ state: string; reason?: string } | undefined> {
   let offset = 0;
   let said = "";
@@ -1107,7 +1131,7 @@ async function outputs(io: Io, now: () => number, id: string, dir: string, on?: 
   return true;
 }
 
-// taskbox serve: the service starts at once or says why not, then this waits for its URL to answer from
+// workshop serve: the service starts at once or says why not, then this waits for its URL to answer from
 // outside and prints it, with how long it took.
 async function serve({ io, now, rest, flags, fail, command = [] }: Ctx): Promise<number> {
   const [from, portText] = rest;
@@ -1160,7 +1184,7 @@ async function serve({ io, now, rest, flags, fail, command = [] }: Ctx): Promise
   }
 }
 
-// taskbox pair [MAC]: the tailnet's Macs from Tailscale, then the one named or picked. Without Tailscale's
+// workshop pair [MAC]: the tailnet's Macs from Tailscale, then the one named or picked. Without Tailscale's
 // list a typed name is still tried as it is.
 async function pairPicked(io: Io, now: () => number, typed?: string): Promise<number> {
   const fail = (why: string) => (io.out(why), 1);

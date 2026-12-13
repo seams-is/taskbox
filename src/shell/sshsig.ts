@@ -66,7 +66,7 @@ export function parseSshsig(armoured: string | Uint8Array): Sshsig | undefined {
   }
 }
 
-// ssh-keygen -Y verify accepts a signature whatever its flags, so taskbox reads them here.
+// ssh-keygen -Y verify accepts a signature whatever its flags, so Workshop reads them here.
 export function skFlags(armoured: string | Uint8Array, namespace?: string): number | undefined {
   const p = parseSshsig(armoured);
   return p && (namespace === undefined || p.namespace === namespace) ? p.flags : undefined;

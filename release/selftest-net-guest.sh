@@ -1,6 +1,6 @@
 #!/bin/sh
 # The network self-test, inside a job's VM (Linux or macOS): sh selftest-net-guest.sh [ADDRESS...], run by
-# release/selftest-net.sh through taskbox run. ADDRESSes are the Mac's own (its tailnet address, its LAN
+# release/selftest-net.sh through workshop run. ADDRESSes are the Mac's own (its tailnet address, its LAN
 # address), which only the caller knows. A job's VM must reach the internet over IPv4 and nothing else: not
 # the Mac, its LAN, the tailnet, link-local or any IPv6, and its DNS must answer from a public resolver,
 # never through the Mac. Each check prints ok or FAILED; the last line is "network self-test: passed" or

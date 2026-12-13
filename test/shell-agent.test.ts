@@ -114,7 +114,7 @@ describe("the agent", () => {
     expect(b.agent.view().self.action).toBe("Report a bug");
   });
 
-  test("a damaged state file is kept aside and the state comes from the copy saved before it; the person is told once, nothing needs them, and taskbox deletes the copy after 30 days", async () => {
+  test("a damaged state file is kept aside and the state comes from the copy saved before it; the person is told once, nothing needs them, and Workshop deletes the copy after 30 days", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
@@ -132,7 +132,7 @@ describe("the agent", () => {
     expect(kept).toEqual([`state.damaged-${new Date(clock.now()).toISOString().replace(/[:.]/g, "-")}.json`]);
     expect(readFileSync(join(dir, kept[0]!), "utf8")).toBe('{"v":1,"model":');
     expect(b.agent.started.why).toBe("its saved state was damaged: recovered from the copy before it");
-    expect(b.notices[0]).toStartWith("taskbox's saved state on this Mac was damaged, so it went back to the copy saved just before");
+    expect(b.notices[0]).toStartWith("Workshop's saved state on this Mac was damaged, so it went back to the copy saved just before");
     expect(b.notices[0]).toContain(join(dir, kept[0]!));
     expect(b.notices[0]).toContain("a bug to report at");
     expect(b.logs.join("\n")).toContain("isn't JSON");
@@ -144,7 +144,7 @@ describe("the agent", () => {
     expect(b.agent.model.facts.failing).toEqual([]);
     expect(b.agent.view().self.word).toBe("Ready");
     expect(b.agent.view().needsYou).toEqual([]);
-    // Kept 30 days from when it was kept, then taskbox deletes it by itself.
+    // Kept 30 days from when it was kept, then Workshop deletes it by itself.
     clock.t += DAMAGED_KEPT_MS - 1000;
     await b.agent.turn();
     expect(existsSync(join(dir, kept[0]!))).toBe(true);
@@ -154,7 +154,7 @@ describe("the agent", () => {
     expect(b.logs.join("\n")).toContain("a damaged state file is kept 30 days");
   });
 
-  test("when the copy before it is damaged too, taskbox starts afresh, keeps both, and says to set up and pair again", async () => {
+  test("when the copy before it is damaged too, Workshop starts afresh, keeps both, and says to set up and pair again", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
@@ -168,7 +168,7 @@ describe("the agent", () => {
     expect(b.agent.model.install.state).toBe("not-installed");
     expect(readdirSync(dir).filter((f) => f.startsWith("state.damaged-")).sort()).toHaveLength(2);
     expect(b.agent.started.why).toBe("its saved state was damaged: started afresh");
-    expect(b.notices[0]).toContain("so taskbox started afresh: the jobs it held are gone, and this Mac needs setting up and pairing again in Taskbox");
+    expect(b.notices[0]).toContain("so Workshop started afresh: the jobs it held are gone, and this Mac needs setting up and pairing again in Workshop");
     // It runs, and saves again: the next start reads it.
     b.agent.stop();
     const c = mac("box", { clock, dir: a.dir, key: a.key });
@@ -226,7 +226,7 @@ describe("the agent", () => {
     await settle();
     expect(existsSync(dir)).toBe(false);
     expect(a.agent.model.items.j1).toMatchObject({ state: "done", filesGone: true });
-    const why = "j1 ended more than 7 days ago, so its log and outputs were deleted: taskbox keeps them 7 days after a job ends. Run the job again to get them.";
+    const why = "j1 ended more than 7 days ago, so its log and outputs were deleted: Workshop keeps them 7 days after a job ends. Run the job again to get them.";
     expect(a.agent.logOf("j1", 0)).toEqual({ ok: false, why });
     expect(a.agent.outputsOf("j1")).toEqual({ ok: false, why });
     clock.t += KEPT_MS;
@@ -406,7 +406,7 @@ describe("the agent", () => {
     await settle();
     await a.agent.halt("its app is gone");
     expect(a.exec.halted).toBe(1);
-    expect(a.logs).toContainEqual("its app is gone: stopping j1; each fails as interrupted when taskbox next starts");
+    expect(a.logs).toContainEqual("its app is gone: stopping j1; each fails as interrupted when Workshop next starts");
     expect(a.agent.shell.running).toBe(false);
     const turns = a.host.reads;
     await clock.advance(30_000);

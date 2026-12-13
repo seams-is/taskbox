@@ -6,10 +6,10 @@
 // another Mac (hostPolicy): now pairing is the consent unless the Mac turns Ask first on, so an upgraded Mac
 // asks no more, and what was asking starts at the next tick (W3). Free space was a setup check
 // until v4.0.0-rc.4: a checks step that failed is judged again (its words named it), on the agent's next turn,
-// so a Mac it held finishes setup by itself. Until v4.0.0-rc.6 taskbox updated itself: a Mac saved mid-update by
+// so a Mac it held finishes setup by itself. Until v4.0.0-rc.6 Workshop updated itself: a Mac saved mid-update by
 // rc.5 is running the version it swapped in, so it is installed, and what that updater kept is dropped. Until
 // v4.0.0-rc.6 a paired Mac could hold cancels for Run again elsewhere, which was never offered: they are dropped.
-// Finished work older than taskbox now keeps goes at the first tick (B.prune, W.files), with its folders. Until
+// Finished work older than Workshop now keeps goes at the first tick (B.prune, W.files), with its folders. Until
 // v4.0.0-rc.6 there was no whole-Mac account step: see below.
 import { say } from "../copy/copy.ts";
 import { freshNeeds } from "./tables.ts";
@@ -37,7 +37,7 @@ export function migrate(m: Saved, fresh: Model): Model {
   const held = m.install.state === "setting-up" && !!m.install.account && ("tools" in old || "github" in old) && mac.every((s) => ["done", "skipped"].includes(setup[s].state));
   if (m.install.state === "setting-up" && setup.checks.state === "failed") setup.checks = { state: "doing" };
   // Until v4.0.0-rc.6 there was no whole-Mac account step: a Mac past it is never sent back, and its whole-Mac
-  // work waits for an account chosen with taskbox setup --whole-mac-account (accepts). A Mac still setting up
+  // work waits for an account chosen with workshop setup --whole-mac-account (accepts). A Mac still setting up
   // with Host work on, and not held by the steps above, is asked for the account now: setup judges it again.
   if (!old["whole-mac"] && (m.install.state !== "setting-up" || SETUP_STEPS.slice(SETUP_STEPS.indexOf("whole-mac") + 1).some((s) => setup[s].state !== "pending")))
     setup["whole-mac"] = m.install.state === "setting-up" && host && !held ? { state: "doing" } : { state: "skipped", detail: say("whole.choose") };

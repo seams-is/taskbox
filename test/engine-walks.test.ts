@@ -38,7 +38,7 @@ describe("failure walks", () => {
     relay(box, b, BOX_KEY);
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", action: "Report a bug" });
     expect(view(box.m, box.now).alarms.map((a) => a.kind)).toEqual(["failing"]);
-    // Nothing new starts while taskbox is failing.
+    // Nothing new starts while Workshop is failing.
     box.submit({ id: "k" });
     expect(box.item("k").state).toBe("waiting");
   });
@@ -54,7 +54,7 @@ describe("failure walks", () => {
     tick(3 * M);
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock the-box at its screen or through Screen Sharing" });
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: unlock the-box at its screen or through Screen Sharing" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "Workshop runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: unlock the-box at its screen or through Screen Sharing" });
     const other = pair2();
     other.box.ok({ type: "facts", facts: { fileVault: false } });
     relay(other.box, other.b, BOX_KEY);
@@ -75,7 +75,7 @@ describe("failure walks", () => {
     b.at(3 * M).ok({ type: "tick" });
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake the-box, or turn its sleep off in System Settings" });
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
-    // It boots to the login window: its Tailscale is up, taskbox isn't.
+    // It boots to the login window: its Tailscale is up, Workshop isn't.
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
     expect(word(b.m, b.now, BOX)?.word).toBe("Waiting for login");
     box.at(3 * M + 41 * S).ok({ type: "agent-started", version: "4.0.0", alive: [] });
@@ -104,7 +104,7 @@ describe("failure walks", () => {
     expect(r.fired).toEqual(expect.arrayContaining(["W.woke(j)", "SV.woke(web)", "B.woke"]));
     expect(box.item("j").state).toBe("running");
     expect(box.service("web").state).toBe("live");
-    // Its own word is still its own (no "taskbox stopped moving"), and mac-b's old read shows Stale with its age.
+    // Its own word is still its own (no "Workshop stopped moving"), and mac-b's old read shows Stale with its age.
     expect(word(box.m, box.now)?.word).toBe("Running");
     expect(word(box.m, box.now, MAC_B)).toMatchObject({ grey: true, asOf: read });
     expect(view(box.m, box.now).alarms).toEqual([]);
@@ -131,7 +131,7 @@ describe("failure walks", () => {
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
     c.submit({ id: "j" }, c.from(MAC_B));
     relay(c, b, "key-c-1");
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j", text: expect.stringMatching(/may run twice\. Cancel it on one: taskbox job cancel j MAC$/) }));
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j", text: expect.stringMatching(/may run twice\. Cancel it on one: workshop job cancel j MAC$/) }));
     // Meanwhile the box finishes it. The split heals; a cancel sent now is told it came too late.
     box.ok({ type: "item-finished", id: "j", result: "exit 0" });
     box.ok({ type: "cleaned-up", id: "j" });
@@ -165,12 +165,12 @@ describe("failure walks", () => {
 
   test("VM leak: leaked VMs are swept each turn and counted until gone; one that won't stop needs a person", () => {
     const { box } = pair2();
-    const leaked = [1, 2].map((n) => ({ name: `tb-gone-${n}`, os: "macos" as const, taskbox: true, memoryGB: 8 }));
+    const leaked = [1, 2].map((n) => ({ name: `wk-gone-${n}`, os: "macos" as const, workshop: true, memoryGB: 8 }));
     const r = box.ok({ type: "facts", facts: { vms: leaked } });
     expect(r.effects).toEqual(leaked.map((v) => ({ do: "stop-vm", vm: v.name, why: "leak: no item owns it" })));
     box.submit({ id: "mac", kind: "macos" });
     expect(box.item("mac").state).toBe("waiting");
-    expect(word(box.m, box.now)).toMatchObject({ word: "Running", detail: "2 VMs outside taskbox; macOS full" });
+    expect(word(box.m, box.now)).toMatchObject({ word: "Running", detail: "2 VMs outside workshop; macOS full" });
     box.ok({ type: "facts", facts: { failing: ["clock"] } });
     expect(word(box.m, box.now)).toMatchObject({ word: "Needs you", action: "Open Date & Time" });
     box.ok({ type: "facts", facts: { failing: [], vms: [] } });
@@ -231,7 +231,7 @@ describe("failure walks", () => {
     next.now = box.now;
     next.no({ type: "agent-started", version: "4.0.0", alive: [] }, /runs as newname/);
     next.ok({ type: "set-up-again", by: next.me(), account: { uid: 502, guid: "g-502", name: "other" }, boundAccountGone: true });
-    expect(next.item("j")).toMatchObject({ state: "failed", reason: "interrupted: the account taskbox runs as was removed" });
+    expect(next.item("j")).toMatchObject({ state: "failed", reason: "interrupted: the account Workshop runs as was removed" });
     relay(next, b, BOX_KEY);
     expect(word(b.m, b.now, BOX)?.word).toBe("Setting up");
     expect(view(b.m, b.now).alarms).toEqual([]);
@@ -307,9 +307,9 @@ describe("headlines of the combined states (section 6)", () => {
   test("a peer: key changed, version mismatch and this Mac offline", () => {
     const { b } = pair2();
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 5, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs a newer version of Workshop than this Mac: check for updates on this Mac (workshop update)", action: "Update" });
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: -1, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs an older version of taskbox than this Mac: check for updates on it (taskbox update the-box)", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs an older version of Workshop than this Mac: check for updates on it (workshop update the-box)", action: "Update" });
     b.ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
     b.at(10 * M);
     const v = view(b.m, b.now);

@@ -22,7 +22,7 @@ export interface Packed {
 
 // The code: dir as it is, or the repo cwd is in at HEAD; undefined when cwd is in no repo and no dir is named.
 export async function pack(run: Runner, cwd: string, dir?: string): Promise<Packed | { why: string } | undefined> {
-  const tmp = mkdtempSync(join(tmpdir(), "taskbox-code-"));
+  const tmp = mkdtempSync(join(tmpdir(), "workshop-code-"));
   const file = join(tmp, "code.tar");
   const drop = () => rmSync(tmp, { recursive: true, force: true });
   const fail = (why: string) => (drop(), { why });

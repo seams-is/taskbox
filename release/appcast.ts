@@ -7,7 +7,7 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
 // The repo whose releases the feed offers: named here once.
-export const REPO = "seams-is/taskbox";
+export const REPO = "seams-is/workshop";
 // The feed every Mac reads (app/Info.plist SUFeedURL): releases.seams.is, served from seams-is/releases (channel.ts).
 export const FEED = /<key>SUFeedURL<\/key>\s*<string>([^<]*)<\/string>/.exec(readFileSync(join(import.meta.dir, "..", "app", "Info.plist"), "utf8"))?.[1] ?? "";
 export const KEEP = 10;
@@ -48,14 +48,14 @@ export interface Item {
   date: Date;
 }
 
-export const zipUrl = (version: string, zip = `Taskbox-v${version}.zip`) => `https://github.com/${REPO}/releases/download/v${version}/${zip}`;
+export const zipUrl = (version: string, zip = `Workshop-v${version}.zip`) => `https://github.com/${REPO}/releases/download/v${version}/${zip}`;
 
 export function itemXml(i: Item): string {
   const beta = i.version.includes("-rc.");
   const url = zipUrl(i.version, i.zip);
   return [
     "    <item>",
-    `      <title>taskbox ${i.version}</title>`,
+    `      <title>workshop ${i.version}</title>`,
     `      <link>https://github.com/${REPO}/releases/tag/v${i.version}</link>`,
     `      <pubDate>${i.date.toUTCString()}</pubDate>`,
     `      <sparkle:version>${bundleVersion(i.version)}</sparkle:version>`,
@@ -94,7 +94,7 @@ export function appcast(item: Item, published?: string): string {
     '<?xml version="1.0" encoding="utf-8"?>',
     '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">',
     "  <channel>",
-    "    <title>taskbox</title>",
+    "    <title>workshop</title>",
     `    <link>${FEED}</link>`,
     ...kept,
     "  </channel>",
@@ -113,7 +113,7 @@ export function fill(xml: string, version: string, s: { edSignature: string; len
 }
 
 // Each item's zip is this repo's release asset for the item's own version, every item is signed, and version is the
-// newest: what the owner signs is a feed that offers only taskbox's own releases. The problem, or undefined.
+// newest: what the owner signs is a feed that offers only Workshop's own releases. The problem, or undefined.
 export function feedProblem(xml: string, version: string): string | undefined {
   const items = [...itemsOf(xml).entries()];
   if (items[0]?.[0] !== bundleVersion(version)) return `${version} isn't the newest item`;
@@ -123,7 +123,7 @@ export function feedProblem(xml: string, version: string): string | undefined {
     try {
       want = bundleVersion(short);
     } catch {
-      return `an item's version (${short || "none"}) isn't taskbox's`;
+      return `an item's version (${short || "none"}) isn't Workshop's`;
     }
     if (want !== v) return `the item for ${short} names bundle version ${v}`;
     if (!item.includes(`<enclosure url="${zipUrl(short)}" length="`)) return `the item for ${short} doesn't download that release's zip`;

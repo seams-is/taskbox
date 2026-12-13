@@ -1,5 +1,5 @@
-// Who may send what only Taskbox.app sends. Any process of this user reaches the agent's socket, but a person's
-// yes (a proof), the answer to an ask and how the update check went are taken only from Taskbox.app, by
+// Who may send what only Workshop.app sends. Any process of this user reaches the agent's socket, but a person's
+// yes (a proof), the answer to an ask and how the update check went are taken only from Workshop.app, by
 // the code signature of the process that connected (its audit token). The check itself is a fake here: the real
 // one (security.ts codeOf) calls macOS's Security framework, which tests never touch.
 import { describe, expect, test } from "bun:test";
@@ -16,7 +16,7 @@ import type { Offers } from "../src/engine/index.ts";
 const SAFE: Offers = { vm: true, host: false, github: false, noSecrets: true, ask: true };
 
 async function onSocket(a: Mac, check: Gate["check"], f: (sock: string, logs: string[]) => Promise<void>) {
-  const short = mkdtempSync("/tmp/tb-caller-"); // short: the socket's path has a length limit
+  const short = mkdtempSync("/tmp/wk-caller-"); // short: the socket's path has a length limit
   const sock = join(short, "a.sock");
   const logs: string[] = [];
   const srv = listen(sock, process.getuid!(), localHandler(a.agent, {} as never, {} as never, "x"), (l) => void logs.push(l), { needs: fromAppOnly, check });
@@ -36,7 +36,7 @@ async function box() {
   return a;
 }
 
-describe("what only Taskbox.app sends", () => {
+describe("what only Workshop.app sends", () => {
   test("a proof, an ask's answer and the update check's word; nothing else the CLI sends", () => {
     expect(fromAppOnly({ op: "command", event: { type: "remove" }, proof: {} })).toBe(true);
     expect(fromAppOnly({ op: "confirm", peer: "mac-a", code: "1234", proof: {} })).toBe(true);
@@ -47,20 +47,20 @@ describe("what only Taskbox.app sends", () => {
   });
 });
 
-describe("the socket takes them only from Taskbox.app", () => {
+describe("the socket takes them only from Workshop.app", () => {
   test("from anything else: refused, saying what to do, logged, and nothing changes; other requests still answer", async () => {
     const a = await box();
     const tokens: (Uint8Array | undefined)[] = [];
-    await onSocket(a, (t) => (tokens.push(t), "it isn't signed by taskbox's developer (OSStatus -67050)"), async (sock, logs) => {
+    await onSocket(a, (t) => (tokens.push(t), "it isn't signed by Workshop's developer (OSStatus -67050)"), async (sock, logs) => {
       const want = { ...SAFE, host: true };
       const yes = offersYes(a.agent, want)!;
-      const refused = { ok: false, why: say("socket.not-taskbox", { why: "it isn't signed by taskbox's developer (OSStatus -67050)" }) };
+      const refused = { ok: false, why: say("socket.not-workshop", { why: "it isn't signed by Workshop's developer (OSStatus -67050)" }) };
       expect(await ask(sock, { op: "command", event: { type: "set-offers", offers: want }, proof: yes })).toMatchObject(refused);
       expect(await ask(sock, { op: "answer-ask", id: "x", proof: yes })).toMatchObject(refused);
       expect(await ask(sock, { op: "update-said", state: "done" })).toMatchObject(refused);
       expect(a.agent.model.settings.offers).toEqual(SAFE);
       expect(logs.filter((l) => l.startsWith("refused "))).toHaveLength(3);
-      expect(logs[0]).toContain("refused command from a process that isn't Taskbox.app");
+      expect(logs[0]).toContain("refused command from a process that isn't Workshop.app");
       // The CLI's own requests don't need it.
       expect(await ask(sock, { op: "view" })).toMatchObject({ ok: true, name: "box" });
       expect(await ask(sock, { op: "command", event: { type: "pause" } })).toMatchObject({ ok: true });
@@ -70,7 +70,7 @@ describe("the socket takes them only from Taskbox.app", () => {
     for (const t of tokens) expect(t?.length).toBe(32);
   });
 
-  test("from Taskbox.app: the request goes on to the engine, which still checks the proof", async () => {
+  test("from Workshop.app: the request goes on to the engine, which still checks the proof", async () => {
     const a = await box();
     await onSocket(a, () => undefined, async (sock) => {
       const want = { ...SAFE, host: true };
@@ -86,26 +86,26 @@ describe("the socket takes them only from Taskbox.app", () => {
     await onSocket(a, () => {
       throw new Error("Security framework unavailable");
     }, async (sock) => {
-      expect(await ask(sock, { op: "update-said", state: "done" })).toMatchObject({ ok: false, why: say("socket.not-taskbox", { why: "Security framework unavailable" }) });
+      expect(await ask(sock, { op: "update-said", state: "done" })).toMatchObject({ ok: false, why: say("socket.not-workshop", { why: "Security framework unavailable" }) });
       expect(await ask(sock, { op: "view" })).toMatchObject({ ok: true });
     });
   });
 });
 
-describe("Taskbox.app, by code signature", () => {
-  const APP = "/Applications/Taskbox.app";
+describe("Workshop.app, by code signature", () => {
+  const APP = "/Applications/Workshop.app";
   const token = new Uint8Array(32);
   const at = (path: string) => (t: Uint8Array, req: string) => (expect([t, req]).toEqual([token, TEAM_REQUIREMENT]), { path });
 
-  test("the app this runs inside, its main program, signed by taskbox's team", () => {
+  test("the app this runs inside, its main program, signed by Workshop's team", () => {
     expect(TEAM_REQUIREMENT).toContain(`certificate leaf[subject.OU] = "${TEAM}"`);
     expect(TEAM_REQUIREMENT).toStartWith("anchor apple generic");
-    for (const p of [APP, `${APP}/Contents/MacOS/Taskbox`]) expect([p, callerCheck(APP, "release", at(p))(token)]).toEqual([p, undefined]);
+    for (const p of [APP, `${APP}/Contents/MacOS/Workshop`]) expect([p, callerCheck(APP, "release", at(p))(token)]).toEqual([p, undefined]);
   });
 
-  test("taskbox's own code elsewhere or its CLI (BUN_BE_BUN runs any code as it), unsigned code, an unknown caller, or no app: refused, saying why", () => {
-    expect(callerCheck(APP, "release", at(`${APP}/Contents/Helpers/taskbox`))(token)).toBe(say("security.elsewhere", { path: `${APP}/Contents/Helpers/taskbox`, app: APP }));
-    expect(callerCheck(APP, "release", at("/Users/x/Downloads/Taskbox.app"))(token)).toBe(say("security.elsewhere", { path: "/Users/x/Downloads/Taskbox.app", app: APP }));
+  test("Workshop's own code elsewhere or its CLI (BUN_BE_BUN runs any code as it), unsigned code, an unknown caller, or no app: refused, saying why", () => {
+    expect(callerCheck(APP, "release", at(`${APP}/Contents/Helpers/workshop`))(token)).toBe(say("security.elsewhere", { path: `${APP}/Contents/Helpers/workshop`, app: APP }));
+    expect(callerCheck(APP, "release", at("/Users/x/Downloads/Workshop.app"))(token)).toBe(say("security.elsewhere", { path: "/Users/x/Downloads/Workshop.app", app: APP }));
     expect(callerCheck(APP, "release", () => ({ why: "not signed" }))(token)).toBe("not signed");
     expect(callerCheck(APP, "release", at(APP))(undefined)).toBe(say("security.no-token"));
     expect(callerCheck("", "release", at(APP))(token)).toBe(say("key.no-app"));

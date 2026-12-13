@@ -151,7 +151,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     },
   },
   {
-    n: 12, name: "taskbox changes no macOS settings",
+    n: 12, name: "Workshop changes no macOS settings",
     check: (_m, c) => c.effects.find((e) => !EFFECTS.includes(e.do))?.do,
   },
   {
@@ -256,9 +256,9 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     },
   },
   {
-    // Whole-Mac work is for a separate account the person chose here, never the one taskbox runs as; and whole-Mac
+    // Whole-Mac work is for a separate account the person chose here, never the one Workshop runs as; and whole-Mac
     // work is taken only once there is one.
-    n: 22, name: "Whole-Mac work is never in taskbox's own account",
+    n: 22, name: "Whole-Mac work is never in Workshop's own account",
     check: (m, c) => {
       const w = m.settings.wholeMac;
       if (w && (w.uid === m.self.uid || w.uid === m.install.account?.uid)) return say("invariant.whole-mac-own", { name: w.name });
@@ -309,7 +309,7 @@ export function checkInvariants(m: Model, c: StepContext): Broken[] {
   });
 }
 
-// A state read from disk, judged by what can't have changed while taskbox wasn't running: its shape. Time did
+// A state read from disk, judged by what can't have changed while Workshop wasn't running: its shape. Time did
 // pass (a week off, a reboot with a service live, an upgrade from a version that kept no folders' times), and
 // that is no damage: the first step (agent-started, then the tick rows) prunes, closes and fails what is due.
 export function checkLoaded(m: Model, now: number): Broken[] {

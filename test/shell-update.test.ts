@@ -1,5 +1,5 @@
-// Taskbox.app updates itself with Sparkle; the background process only restarts on the new app once no work
-// runs, and taskbox update has Sparkle check now. A Mac saved mid-update by taskbox's own updater (up to
+// Workshop.app updates itself with Sparkle; the background process only restarts on the new app once no work
+// runs, and workshop update has Sparkle check now. A Mac saved mid-update by Workshop's own updater (up to
 // v4.0.0-rc.5) reads as installed, and what that updater kept is removed.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,13 +18,13 @@ import { cliFor } from "./cli-kit.ts";
 import { aboutLines } from "../src/shell/about.ts";
 import { buildSwift, run, source, SWIFTC } from "./swift-kit.ts";
 
-// A Taskbox.app holding version v, as far as plutil reads it.
+// A Workshop.app holding version v, as far as plutil reads it.
 const setVersion = (a: string, v: string) =>
   writeFileSync(join(a, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${v}</string></dict></plist>
 `);
 const app = (v: string) => {
-  const a = join(tmp("taskbox-app-"), "Taskbox.app");
+  const a = join(tmp("workshop-app-"), "Workshop.app");
   mkdirSync(join(a, "Contents"), { recursive: true });
   setVersion(a, v);
   return a;
@@ -147,15 +147,15 @@ describe("the restart onto an updated app", () => {
   });
 });
 
-describe("taskbox update", () => {
-  test("posts the Darwin notification Taskbox's Sparkle listens for, by notifyutil's full path", async () => {
+describe("workshop update", () => {
+  test("posts the Darwin notification Workshop's Sparkle listens for, by notifyutil's full path", async () => {
     const seen: string[][] = [];
     const run: Runner = async (argv) => (seen.push(argv), { code: 0, stdout: "", stderr: "", timedOut: false, tooBig: false });
     expect(await checkNow(run)).toEqual({ ok: true, checking: true });
     expect(seen).toEqual([[NOTIFYUTIL, "-p", CHECK_NOW]]);
     const failed: Runner = async () => ({ code: 1, stdout: "", stderr: "no", timedOut: false, tooBig: false });
     const r = await checkNow(failed);
-    expect(r.ok ? "" : r.why).toContain("Open Taskbox and try again");
+    expect(r.ok ? "" : r.why).toContain("Open Workshop and try again");
   });
 
   test("the name matches the one Updates.swift registers", () => {
@@ -170,20 +170,20 @@ describe("taskbox update", () => {
   });
 });
 
-describe("how Taskbox's update check went", () => {
-  // Taskbox tells the background process after each check (Updates.swift): a failure, which was silent, is logged
-  // and shown in status and about; a later good check clears status; about says whether Taskbox is even open.
-  test("is logged, a failure is in status until a check goes well, and about says it, or that Taskbox is closed", async () => {
+describe("how Workshop's update check went", () => {
+  // Workshop tells the background process after each check (Updates.swift): a failure, which was silent, is logged
+  // and shown in status and about; a later good check clears status; about says whether Workshop is even open.
+  test("is logged, a failure is in status until a check goes well, and about says it, or that Workshop is closed", async () => {
     const m = mac("mac-a", { clock: new FakeClock() });
     await m.agent.start({ loop: false });
     shellInstalled(m.agent);
     const c = cliFor(m.agent);
     expect(await c.io.call({ op: "update-said", state: "failed", why: "An error occurred in retrieving update information." })).toMatchObject({ ok: true });
-    expect(m.logs).toContainEqual(expect.stringMatching(/^update check: the check at \d\d:\d\d failed: An error occurred in retrieving update information\. Taskbox tries again within the hour, and taskbox update checks now$/));
+    expect(m.logs).toContainEqual(expect.stringMatching(/^update check: the check at \d\d:\d\d failed: An error occurred in retrieving update information\. Workshop tries again within the hour, and workshop update checks now$/));
     expect(await c.go("status")).toBe(0);
     expect(c.out).toContainEqual(expect.stringMatching(/^  Updates: the check at \d\d:\d\d failed: An error occurred/));
     const updates = (l: string[]) => l.find((x) => x.startsWith("  updates"));
-    expect(updates(aboutLines(await m.agent.about()))).toBe("  updates    Taskbox isn't open here, so nothing checks for updates: open Taskbox");
+    expect(updates(aboutLines(await m.agent.about()))).toBe("  updates    Workshop isn't open here, so nothing checks for updates: open Workshop");
     m.agent.appOpen = 1;
     expect(updates(aboutLines(await m.agent.about()))).toMatch(/^  updates {4}the check at .* failed: An error occurred/);
     expect(await c.io.call({ op: "update-said", state: "up-to-date" })).toMatchObject({ ok: true });
@@ -196,7 +196,7 @@ describe("how Taskbox's update check went", () => {
     expect(await c.io.call({ op: "update-said", state: "maybe" })).toMatchObject({ ok: false });
   });
 
-  test("Updates.swift tells each check's outcome, and Taskbox's watch says it is Taskbox's", () => {
+  test("Updates.swift tells each check's outcome, and Workshop's watch says it is Workshop's", () => {
     const src = (f: string) => readFileSync(join(import.meta.dir, "..", "app", "Sources", f), "utf8");
     expect(src("Updates.swift")).toContain("didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?");
     expect(src("Updates.swift")).toContain('"op": "update-said"');
@@ -204,9 +204,9 @@ describe("how Taskbox's update check went", () => {
   });
 });
 
-describe("from taskbox's own updater (v4.0.0-rc.5 and earlier)", () => {
+describe("from Workshop's own updater (v4.0.0-rc.5 and earlier)", () => {
   test("a state saved mid-update reads as installed, without what the updater kept", () => {
-    const path = join(tmp("taskbox-state-"), "state.json");
+    const path = join(tmp("workshop-state-"), "state.json");
     const b = installed();
     save(path, b.m, freshShell());
     const saved = JSON.parse(readFileSync(path, "utf8"));
@@ -219,7 +219,7 @@ describe("from taskbox's own updater (v4.0.0-rc.5 and earlier)", () => {
   });
 
   test("its kept copies and marker are removed at start", () => {
-    const dir = tmp("taskbox-support-");
+    const dir = tmp("workshop-support-");
     const store = join(dir, "app");
     mkdirSync(join(store, "4.0.0-rc.4.contents"), { recursive: true });
     writeFileSync(join(dir, "updating.json"), "{}");
@@ -235,7 +235,7 @@ describe("setup's Tools step", () => {
     const { ensureTart, tartPath } = await import("../src/shell/setup/tart.ts");
     const { createHash } = await import("node:crypto");
     const { chmodSync } = await import("node:fs");
-    const src = tmp("taskbox-tart-src-");
+    const src = tmp("workshop-tart-src-");
     mkdirSync(join(src, "tart.app", "Contents", "MacOS"), { recursive: true });
     writeFileSync(join(src, "tart.app", "Contents", "MacOS", "tart"), "#!/bin/sh\necho 9.9.9\n");
     chmodSync(join(src, "tart.app", "Contents", "MacOS", "tart"), 0o755);
@@ -246,13 +246,13 @@ describe("setup's Tools step", () => {
     const pin = { version: "9.9.9", url: "https://example.invalid/tart.tar.gz", sha256: createHash("sha256").update(bytes).digest("hex") };
     let fetched = 0;
     const fetch = async () => (fetched++, new Response(bytes, { status: 200 }));
-    const support = tmp("taskbox-support-");
+    const support = tmp("workshop-support-");
     const r = await ensureTart({ run: realRun, fetch, support, pin });
     expect(r).toEqual({ ok: true, path: tartPath(support, pin), fetched: true });
     expect(await ensureTart({ run: realRun, fetch, support, pin })).toMatchObject({ ok: true, fetched: false });
     expect(fetched).toBe(1);
-    const bad = await ensureTart({ run: realRun, fetch, support: tmp("taskbox-support-"), pin: { ...pin, sha256: "0".repeat(64) } });
-    expect(bad.ok ? "" : bad.why).toContain("isn't the one taskbox pins");
+    const bad = await ensureTart({ run: realRun, fetch, support: tmp("workshop-support-"), pin: { ...pin, sha256: "0".repeat(64) } });
+    expect(bad.ok ? "" : bad.why).toContain("isn't the one Workshop pins");
   }, 30_000);
 });
 
@@ -267,7 +267,7 @@ describe("Install updates automatically, off", () => {
     const c = cliFor(m.agent);
     const updates = async () => aboutLines(await m.agent.about()).find((x) => x.startsWith("  updates"));
     expect(await c.io.call({ op: "update-said", state: "found", version: "4.0.0-rc.8", waits: true })).toMatchObject({ ok: true });
-    expect(await updates()).toMatch(/v4\.0\.0-rc\.8 is ready, and waits for you because Install updates automatically is off in Taskbox's settings: choose Install Update/);
+    expect(await updates()).toMatch(/v4\.0\.0-rc\.8 is ready, and waits for you because Install updates automatically is off in Workshop's settings: choose Install Update/);
     expect(m.logs).toContainEqual(expect.stringMatching(/^update check: checked at \d\d:\d\d: v4\.0\.0-rc\.8 is ready, and waits for you/));
     expect(await c.io.call({ op: "update-said", state: "found", version: "4.0.0-rc.8", waits: false })).toMatchObject({ ok: true });
     expect(await updates()).toMatch(/v4\.0\.0-rc\.8 is installing/);

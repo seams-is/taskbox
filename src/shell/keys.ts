@@ -17,23 +17,23 @@ export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const SC_AUTH = "/usr/sbin/sc_auth";
 export const SK_PROVIDER = "/usr/lib/ssh-keychain.dylib";
 export const IOREG = "/usr/sbin/ioreg";
-export const PEER_NS = "taskbox-peer";
-// The person key: a second Secure Enclave key, made by Taskbox.app with the access control .userPresence, so
+export const PEER_NS = "workshop-peer";
+// The person key: a second Secure Enclave key, made by Workshop.app with the access control .userPresence, so
 // each signature needs Touch ID or this Mac's login password, and every Mac can make one. Only the app signs
 // with it (person.ts, app/Sources/PersonKey.swift), and only the app reads it, from its protected keychain.
 export const PERSON_ARG = "--person-key";
 const SIGN_MS = 20_000;
 const LOCKED_MS = 10_000;
-// A new device key's label: taskbox-device, or taskbox-dev-device in a dev build, then a random tag, so no two
+// A new device key's label: workshop-device, or workshop-dev-device in a dev build, then a random tag, so no two
 // keys share one: ssh-keygen -K names its files by label, and a dev build's keys are never the install's.
 export const deviceLabel = (): string => `${NAME}-device-${randomBytes(4).toString("hex")}`;
 
 export interface DeviceKey {
   key: string; // "sk-ecdsa-sha2-nistp256@openssh.com <base64>"
-  sign(message: string): Promise<string>; // an armoured SSH signature under taskbox-peer
+  sign(message: string): Promise<string>; // an armoured SSH signature under workshop-peer
 }
 
-// A signature by this key over these bytes, under taskbox-peer. In process: P-256 over PROTOCOL.sshsig.
+// A signature by this key over these bytes, under workshop-peer. In process: P-256 over PROTOCOL.sshsig.
 export const verify = (key: string, message: string, armoured: string): boolean => signsInProcess(key, message, armoured, PEER_NS, false);
 
 // The key in dir, or a new one made there; or why the Secure Enclave can't be used.
@@ -67,17 +67,17 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
   };
 }
 
-// This Mac's person key, as the app at app prints it (Taskbox --person-key): its line, and changed when it isn't
+// This Mac's person key, as the app at app prints it (Workshop --person-key): its line, and changed when it isn't
 // the key pinned for this Mac, which the person must accept in the app first. undefined when the app can't say.
 // No file is read for it: a key put in this account's files is never taken. A second line says what became of
 // the key from before rc.6, while its handover to this one isn't done (handover.ts).
 // app is the one the running engine is inside, and a release checks its signature right before it runs it: an
-// app that isn't Taskbox signed by taskbox's team is never asked (update/app.ts appProblem).
+// app that isn't Workshop signed by Workshop's team is never asked (update/app.ts appProblem).
 export type PersonAnswer = { key: string; changed?: true; handover?: Handover };
 export async function appPersonKey(run: Runner, app: string, home: string, o: { trust: AppTrust; log?(line: string): void }): Promise<PersonAnswer | undefined> {
   const why = await appProblem(run, app, o.trust);
   if (why) return void o.log?.(say("key.app-unsigned", { app, why }));
-  const r = await run([join(app, "Contents", "MacOS", "Taskbox"), PERSON_ARG], { limitMs: 30_000, maxBytes: 4_000, env: { HOME: home } }).catch(() => undefined);
+  const r = await run([join(app, "Contents", "MacOS", "Workshop"), PERSON_ARG], { limitMs: 30_000, maxBytes: 4_000, env: { HOME: home } }).catch(() => undefined);
   const lines = r?.code === 0 ? r.stdout.trim().split("\n") : [];
   const w = (lines[0] ?? "").trim().split(/\s+/);
   const changed = w[0] === "changed";

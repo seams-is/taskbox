@@ -33,7 +33,7 @@ export const isOpenService = (s: ServiceState) => !SERVICE_FINAL.includes(s);
 export const WORDS = ["Setting up", "Ready", "Running", "Paused", "Updating", "Removing", "Needs you", "Waiting for login", "Offline", "Stopped"] as const;
 export type Word = (typeof WORDS)[number];
 
-// Setup: the Mac's own eight steps, the Installer's and taskbox's seven, in order. What a service needs is not among them.
+// Setup: the Mac's own eight steps, the Installer's and Workshop's seven, in order. What a service needs is not among them.
 export const SETUP_STEPS = ["installer", "offers", "account", "whole-mac", "checks", "tailscale", "agent", "pair"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 // The steps each one comes after: it starts (leaves pending) only once they are done or skipped (row SU, invariant 21).
@@ -56,7 +56,7 @@ export type StepState = (typeof STEP_STATES)[number];
 export const NEEDS = ["tools", "github"] as const;
 export type Need = (typeof NEEDS)[number];
 // GitHub's connection also goes through the connect in the person's browser (rows GH1-GH6): waiting-for-browser while
-// GitHub's page to make the App is open, then created while taskbox checks the App GitHub sent back. Tart never does.
+// GitHub's page to make the App is open, then created while Workshop checks the App GitHub sent back. Tart never does.
 export const NEED_STATES = ["pending", "doing", "waiting-on-you", "failed", "done", "waiting-for-browser", "created"] as const;
 export type NeedState = (typeof NEED_STATES)[number];
 export const CONNECTING: readonly NeedState[] = ["waiting-for-browser", "created"];
@@ -84,8 +84,8 @@ export type OfferState = (typeof OFFER_STATES)[number];
 export type WorkKind = "macos" | "linux" | "host";
 export const WORK_KINDS: readonly WorkKind[] = ["macos", "linux", "host"];
 
-// A job's checklist: taskbox's own setup steps first (its image's download, its VM, its code), then the steps the
-// job reports (::taskbox-step:: lines, work/progress.ts), and a percentage. Observed, never stored: a restart
+// A job's checklist: Workshop's own setup steps first (its image's download, its VM, its code), then the steps the
+// job reports (::workshop-step:: lines, work/progress.ts), and a percentage. Observed, never stored: a restart
 // interrupts the job anyway. "stopped": it was open when the job ended another way (cancelled, timed out).
 export const JOB_STEP_STATES = ["doing", "done", "failed", "skipped", "stopped"] as const;
 export type JobStepState = (typeof JOB_STEP_STATES)[number];
@@ -108,7 +108,7 @@ export const STEP_NAME_MAX = 80;
 export const QUEUED_MAX = 100;
 export const VM_MEMORY_MIN_GB = 1;
 
-// The id taskbox gives a job sent without --id: it says nothing about the job. A box that makes every job
+// The id Workshop gives a job sent without --id: it says nothing about the job. A box that makes every job
 // private takes only these, as run --private gives only these. 8 random bytes; ids from before v4.0.0-rc.6 had 4.
 export const RANDOM_ID = /^(job|exec)-([0-9a-f]{16}|[0-9a-f]{8})$/;
 
@@ -175,7 +175,7 @@ export interface Item extends ItemSpec {
   // A job's ceiling, set as it starts running (JOB_MAX_MS of time awake): no beat renews its lease past it. A
   // workspace has none: it lives while its executor beats.
   deadline?: number;
-  ran: boolean; // its command or runner started (W8 or W16): never started again by taskbox
+  ran: boolean; // its command or runner started (W8 or W16): never started again by workshop
   startedAt?: number;
   vm?: string;
   approvedBy?: string;
@@ -209,7 +209,7 @@ interface InstallRec {
   version: string;
   account?: Account;
   setup: Record<SetupStep, { state: StepState; detail?: string }>;
-  // While removing: whether the person chose Remove everything (taskbox's VMs and images go too), and the step the
+  // While removing: whether the person chose Remove everything (Workshop's VMs and images go too), and the step the
   // shell is on, in words, for the headline.
   removal?: { everything: boolean; step?: string };
 }
@@ -229,7 +229,7 @@ export interface StatusAnswer {
   sleeps: boolean;
   // FileVault is on: once quiet, the box may be at its unlock screen, which no network reaches. Older Macs leave it out.
   fileVault?: boolean;
-  // "updating": a Mac on v4.0.0-rc.5 or earlier, swapping in a new version with taskbox's own updater.
+  // "updating": a Mac on v4.0.0-rc.5 or earlier, swapping in a new version with Workshop's own updater.
   install: InstallState | "updating";
   updateTo?: string;
   removing?: string; // the step a removal is on. Older Macs leave it out.
@@ -252,7 +252,7 @@ export interface StatusAnswer {
   // Open items, and those finished in the last day (view.ts shownItems); older: how many finished ones it left out,
   // which the items op reads on demand. Older Macs send every item and leave it out.
   older?: number;
-  // Sent once, as the Mac quits (an announce): taskbox isn't running there until it's opened again.
+  // Sent once, as the Mac quits (an announce): Workshop isn't running there until it's opened again.
   stopped?: boolean;
   // Older Macs leave it out.
   services?: { id: string; state: ServiceState; from: string; until: number; url?: string; reason?: string }[];
@@ -301,24 +301,24 @@ export interface Offers {
 
 export interface Settings {
   offers: Offers;
-  // The separate macOS account whole-Mac work is for, chosen in setup: never the account taskbox runs as. Older
+  // The separate macOS account whole-Mac work is for, chosen in setup: never the account Workshop runs as. Older
   // states leave it out, and whole-Mac work waits for one.
   wholeMac?: Account;
   caps: Record<WorkKind, number>;
   needs: Record<Need, NeedRec>;
-  // OTLP export (telemetry.md §7): the collector's base http(s) URL taskbox sends its health and log to. Unset: off.
+  // OTLP export (telemetry.md §7): the collector's base http(s) URL Workshop sends its health and log to. Unset: off.
   export?: { endpoint: string };
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "workshop-memory", "app-memory", "job-stuck"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export type Cut = "signed-out" | "no-network";
 
 // What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
 export interface Facts {
-  vms: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
+  vms: { name: string; os: "macos" | "linux"; workshop: boolean; memoryGB: number }[];
   ramGB: number;
   failing: CheckId[];
   stuck?: string[]; // the running jobs check job-stuck names
@@ -336,9 +336,9 @@ export interface Facts {
   sleeps: boolean;
   fileVault?: boolean; // unknown until fdesetup answers
   disk?: { free: number; need: number }; // GB free, and what VM work needs: set while VM work or GitHub jobs are offered
-  // Quit: taskbox is stopping here, so nothing starts while what ran ends. Never stored: the next start clears it.
+  // Quit: Workshop is stopping here, so nothing starts while what ran ends. Never stored: the next start clears it.
   quitting?: boolean;
-  // A restart is due here (a new version of the app, or taskbox restart): nothing new starts, so it waits only for
+  // A restart is due here (a new version of the app, or workshop restart): nothing new starts, so it waits only for
   // what runs. Queued work stays queued in state and starts after it. Never stored: the next start clears it.
   restarting?: boolean;
   // This Mac's recent sleeps, newest last (B.woke): when it woke and how long it slept. A paired Mac's silence
@@ -372,7 +372,7 @@ export type Command =
   | { type: "pause"; by: By }
   | { type: "pause-now"; by: By }
   | { type: "resume"; by: By; generation: number }
-  // everything: taskbox's VMs and images go too (Remove everything), not only taskbox itself.
+  // everything: Workshop's VMs and images go too (Remove everything), not only Workshop itself.
   | { type: "remove"; by: By; now?: boolean; everything?: boolean }
   | { type: "cancel-setup"; by: By }
   | { type: "set-up-again"; by: By; account: Account; boundAccountGone: boolean }
@@ -398,7 +398,7 @@ export type Command =
   // A paired Mac (peer, the sender) moves its pinned person key from old to new: sig is old's signature over
   // both, with its person's Touch ID or password (src/shell/handover.ts), checked here before it is taken.
   | { type: "hand-over"; by: By; peer: string; old: string; new: string; sig: string }
-  // Quit: taskbox stops on this Mac (the app's Quit, taskbox quit). Only this Mac quits itself.
+  // Quit: Workshop stops on this Mac (the app's Quit, workshop quit). Only this Mac quits itself.
   | { type: "quit"; by: By }
   // Connect GitHub for GitHub jobs, for this org: the person's browser makes the App (GH1). Again, it starts over.
   | { type: "connect-github"; by: By; org: string };
@@ -410,8 +410,8 @@ export type Fact =
   | { type: "setup-step"; step: SetupStep; state: StepState; detail?: string }
   | { type: "requirement"; need: Need; state: NeedState; detail?: string }
   // The connect in the browser, as the shell's connect sees it (setup/github.ts): GitHub sent the App back; it
-  // passed taskbox's checks and is kept (slug: its name); or it failed: GitHub never sent it back, couldn't be
-  // reached, made an App taskbox won't use, or made it on another account than the org. attempt: the connect it
+  // passed Workshop's checks and is kept (slug: its name); or it failed: GitHub never sent it back, couldn't be
+  // reached, made an App Workshop won't use, or made it on another account than the org. attempt: the connect it
   // belongs to.
   | { type: "connect-back"; attempt: number }
   | { type: "connect-made"; attempt: number; slug: string }

@@ -30,12 +30,12 @@ final class Feed {
     Thread.detachNewThread { Feed.follow() }
   }
 
-  // Whether this app has seen taskbox running, so a Quit it sees is this taskbox's, not the end of one from before.
+  // Whether this app has seen Workshop running, so a Quit it sees is this Workshop's, not the end of one from before.
   private var sawRunning = false
 
   private func show(_ s: Snapshot) {
-    // Quit, here or from taskbox quit: the app closes with it. Opened while one was still quitting, it waits for
-    // that to finish, then starts taskbox again.
+    // Quit, here or from workshop quit: the app closes with it. Opened while one was still quitting, it waits for
+    // that to finish, then starts Workshop again.
     if s.quitting == true {
       if sawRunning { NSApp.terminate(nil) }
       lost(.init(text: Copy.appFeedQuitting, action: nil))
@@ -59,7 +59,7 @@ final class Feed {
 
   // Runs on its own thread for the app's life: watch, and when the agent goes away, start it and watch again.
   nonisolated private static func follow() {
-    // app: this is Taskbox's own watch, so the agent knows Taskbox is open here, and with it Sparkle's checks.
+    // app: this is Workshop's own watch, so the agent knows Workshop is open here, and with it Sparkle's checks.
     let watch = try! JSONSerialization.data(withJSONObject: ["op": "watch", "app": true])
     var outage = Background.Outage()
     // Each turn in an autorelease pool of its own: this thread never ends, so its own pool never drains, and what
@@ -101,8 +101,8 @@ final class Feed {
 // The background process as a per-user LaunchAgent inside the app (Contents/Library/LaunchAgents), so it
 // needs no admin and updates with the app. macOS shows its own "background item added" notice.
 enum Background {
-  // As app/build.sh names it: is.seams.taskbox.agent.plist, or is.seams.taskbox.dev.agent.plist in a dev build.
-  static let plist = "\(Bundle.main.bundleIdentifier ?? "is.seams.taskbox").agent.plist"
+  // As app/build.sh names it: is.seams.workshop.agent.plist, or is.seams.workshop.dev.agent.plist in a dev build.
+  static let plist = "\(Bundle.main.bundleIdentifier ?? "is.seams.workshop").agent.plist"
 
   // Since when nothing has answered, and whether the app registered the process again in that time.
   struct Outage {
@@ -130,7 +130,7 @@ enum Background {
   }
 
   // A Mac updated from v4.0.0-rc.4 or earlier still has the agent loaded as it was then, restarted however it
-  // exits (KeepAlive true), until it next logs in. Quit then takes it out of launchd (bootout); opening Taskbox
+  // exits (KeepAlive true), until it next logs in. Quit then takes it out of launchd (bootout); opening Workshop
   // registers it again (ensure), from the plist in the app now, so it's fixed from then on.
   nonisolated static func alwaysRestarts() -> Bool {
     var text = ""
@@ -167,7 +167,7 @@ enum Background {
     case .requiresApproval:
       return .init(text: Copy.appFeedNeedsApproval, action: .openLoginItems)
     case .enabled:
-      // Quit leaves it registered but stopped: opening Taskbox starts it.
+      // Quit leaves it registered but stopped: opening Workshop starts it.
       if !outage.started {
         outage.started = true
         if start() { return .init(text: Copy.appStarting, action: nil) }
@@ -242,7 +242,7 @@ enum Skew {
 // What the pkg removed of taskbox v3, said once after the install that removed it.
 @MainActor
 enum MovedNote {
-  static let path = "/Library/Application Support/Taskbox/moved-from-v3.txt"
+  static let path = "/Library/Application Support/Workshop/moved-from-v3.txt"
 
   static func showOnce() {
     guard Agent.override == nil,
@@ -262,8 +262,8 @@ enum MovedNote {
 
 // Where a bug is reported, and the log to attach, as src/engine/report.ts. Copy.bug says both.
 enum Report {
-  static let issues = "https://github.com/seams-is/taskbox/issues"
-  static let log = "~/Library/Logs/taskbox/agent.log"
+  static let issues = "https://github.com/seams-is/workshop/issues"
+  static let log = "~/Library/Logs/workshop/agent.log"
 }
 
 // Alarms, approval requests and notices become notifications, each once while it lasts. The menu shows them

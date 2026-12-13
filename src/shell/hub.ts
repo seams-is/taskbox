@@ -14,6 +14,7 @@ import { readGithub } from "./setup/github.ts";
 import { type Pin, toolsDir } from "./setup/tart.ts";
 import { IMAGES, sha256 } from "./work/order.ts";
 import { type RunnerHub, warmName } from "./work/vm.ts";
+import { OLD_LABEL, OLD_NO_SECRETS_LABEL } from "./old-name.ts";
 
 type Os = "macos" | "linux";
 
@@ -21,10 +22,10 @@ type Os = "macos" | "linux";
 // VM holds while it waits. A runner VM holds the job's secrets, so it never runs a moving tag.
 export const RUNNER_IMAGE: Record<Os, string> = { linux: IMAGES.linux.image, macos: IMAGES.macosXcode.image };
 export const RUNNER_MEMORY_GB: Record<Os, number> = { linux: 4, macos: 8 };
-// Workflows pick taskbox's runners by label. A box set to take no secrets registers under its own label, so a
-// workflow that holds secrets and asks for "taskbox" never lands there.
-export const LABEL = "taskbox";
-export const NO_SECRETS_LABEL = "taskbox-no-secrets";
+// Workflows pick Workshop's runners by label. A box set to take no secrets registers under its own label, so a
+// workflow that holds secrets and asks for "workshop" never lands there.
+export const LABEL = "workshop";
+export const NO_SECRETS_LABEL = "workshop-no-secrets";
 export const PROBE_EVERY_MS = 5 * 60_000;
 // A warm VM that ended without a job isn't replaced for this long, so a bad image or a refusing GitHub isn't retried every turn.
 export const WARM_AGAIN_MS = 60_000;
@@ -36,7 +37,7 @@ export const runnerTarball = (support: string, os: Os, pin: Pin = RUNNER_PIN[os]
 
 
 // The pinned actions runner for each kind, downloaded from GitHub's own release and checked by hash, kept in
-// taskbox's tools folder. Idempotent: a copy already here with the right hash is kept.
+// Workshop's tools folder. Idempotent: a copy already here with the right hash is kept.
 export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: Record<Os, Pin> }): Promise<{ ok: true } | { ok: false; why: string }> {
   const pins = d.pins ?? RUNNER_PIN;
   mkdirSync(toolsDir(d.support), { recursive: true, mode: 0o700 });
@@ -56,7 +57,7 @@ export async function ensureRunners(d: { fetch: Fetch; support: string; pins?: R
 
 export interface HubDeps {
   sys: GithubSys;
-  support: string; // ~/Library/Application Support/taskbox: the App's record and key, and the tools
+  support: string; // ~/Library/Application Support/workshop: the App's record and key, and the tools
   log: Log;
 }
 
@@ -156,7 +157,7 @@ export class GithubHub implements RunnerHub {
   }
 
   async jit(vm: string, kind: Os, noSecrets: boolean): Promise<{ encoded: string; runnerId: number }> {
-    const labels = ["self-hosted", kind === "linux" ? "Linux" : "macOS", "ARM64", noSecrets ? NO_SECRETS_LABEL : LABEL];
+    const labels = ["self-hosted", kind === "linux" ? "Linux" : "macOS", "ARM64", ...(noSecrets ? [NO_SECRETS_LABEL, OLD_NO_SECRETS_LABEL] : [LABEL, OLD_LABEL])]; // OLD_…: the rename release only (old-name.ts)
     const group = await this.group();
     const r = await this.orgCall("POST", (org) => `/orgs/${org}/actions/runners/generate-jitconfig`, { name: vm, runner_group_id: group, labels, work_folder: "_work" });
     const b = (await bodyOf(r)) as { encoded_jit_config?: unknown; runner?: { id?: unknown } } | undefined;

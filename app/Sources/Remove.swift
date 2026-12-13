@@ -1,6 +1,6 @@
 // Remove's last part, in a new instance of the app that the engine opens with --remove once its own removal is
-// done (and, for Remove everything, taskbox's VMs and images deleted): the background process unregistered, this
-// account's taskbox files and Secure Enclave keys deleted, the
+// done (and, for Remove everything, Workshop's VMs and images deleted): the background process unregistered, this
+// account's Workshop files and Secure Enclave keys deleted, the
 // parts the pkg placed as root removed with macOS's one admin approval (Uninstall.swift), the app put in the
 // Trash, then exactly what was removed and what stays.
 import AppKit
@@ -13,8 +13,8 @@ enum Remove {
   static let support = home.appendingPathComponent("Library/Application Support/\(Identity.name)")
   static let logs = home.appendingPathComponent("Library/Logs/\(Identity.name)")
   // The pkg's, so the installed app's: a dev build never takes them.
-  static let rootParts = Identity.dev ? [] : ["/usr/local/bin/taskbox", "/Library/Application Support/Taskbox"]
-  static let issues = "https://github.com/seams-is/taskbox/issues"
+  static let rootParts = Identity.dev ? [] : ["/usr/local/bin/workshop", "/Library/Application Support/Workshop"]
+  static let issues = "https://github.com/seams-is/workshop/issues"
 
   struct Failure: Error { let why: String }
 
@@ -24,7 +24,7 @@ enum Remove {
     var stays: [String] = []
   }
 
-  // 0 when everything taskbox placed is gone.
+  // 0 when everything Workshop placed is gone.
   static func run() -> Int32 {
     var r = Report()
     unregister(&r)
@@ -71,7 +71,7 @@ enum Remove {
 
   private static func quitOthers() {
     let me = ProcessInfo.processInfo.processIdentifier
-    let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "is.seams.taskbox").filter { $0.processIdentifier != me }
+    let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "is.seams.workshop").filter { $0.processIdentifier != me }
     for a in others { a.terminate() }
     // isTerminated needs a run loop, which this instance doesn't run yet: ask the kernel instead.
     let alive = { (a: NSRunningApplication) in kill(a.processIdentifier, 0) == 0 }
@@ -89,7 +89,7 @@ enum Remove {
     return (slug, org)
   }
 
-  // What the engine did with taskbox's VMs and images (src/shell/lifecycle.ts removedDataFile), read before its
+  // What the engine did with Workshop's VMs and images (src/shell/lifecycle.ts removedDataFile), read before its
   // folder goes. Without it (an engine that didn't get that far), the one line about ~/.tart.
   private static func removedData() -> RemovedData? {
     guard let d = try? Data(contentsOf: support.appendingPathComponent("removed-data.json")) else { return nil }
@@ -97,7 +97,7 @@ enum Remove {
   }
 
   // Each VM and image: deleted, with the space that freed; not deleted, and how to; kept, as the person chose; or not
-  // taskbox's, and left alone.
+  // Workshop's, and left alone.
   private static func tart(_ d: RemovedData, _ r: inout Report) {
     for e in d.deleted { r.removed.append(Copy.appRemoveDataDeleted(name: e.name, size: e.size, path: e.path)) }
     if !d.deleted.isEmpty, let freed = d.freed { r.removed.append(Copy.appRemoveDataFreed(size: TartData.text(freed))) }
@@ -107,7 +107,7 @@ enum Remove {
     for e in d.notOurs { r.stays.append(Copy.appRemoveDataNotOurs(name: e.name, size: e.size, path: e.path)) }
   }
 
-  // The Secure Enclave keys taskbox made: the person key and its pin (PersonKey.swift), and the device keys by the hashes it wrote when it made them (src/shell/keys.ts).
+  // The Secure Enclave keys Workshop made: the person key and its pin (PersonKey.swift), and the device keys by the hashes it wrote when it made them (src/shell/keys.ts).
   // The person key goes only with the person's yes: the menu's Remove deleted it already, or Touch ID or the password here.
   private static func deleteKeys(_ r: inout Report) {
     if !PersonKey.forgetAsked(reason: Copy.appSheetRemoveKey) { r.left.append(Copy.appRemovePersonKeyKept) }
@@ -166,7 +166,7 @@ enum Remove {
   // The script goes as text, never as a path: root runs the words compiled into this signed app, not a file.
   private static func admin(_ script: String) -> Result<String, Failure> {
     // The VM self-test: sudo without a password stands in for the admin, as it does for Installer.
-    if ProcessInfo.processInfo.environment["TASKBOX_SELFTEST_SUDO"] == "1" {
+    if ProcessInfo.processInfo.environment["WORKSHOP_SELFTEST_SUDO"] == "1" {
       let p = Process(), out = Pipe()
       p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
       p.arguments = ["-n", "/bin/sh", "-c", script]
@@ -213,7 +213,7 @@ enum Remove {
   private static func show(_ r: Report) {
     let body = text(r)
     // The VM self-test reads the report from a file: there is no one at the screen.
-    if let path = ProcessInfo.processInfo.environment["TASKBOX_REMOVE_REPORT"] {
+    if let path = ProcessInfo.processInfo.environment["WORKSHOP_REMOVE_REPORT"] {
       try? body.write(toFile: path, atomically: true, encoding: .utf8)
       return
     }

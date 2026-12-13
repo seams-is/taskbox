@@ -94,7 +94,7 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
     const me = { mac: "the-box", on: "the-box", action: "approve" as const, id: "ws", at };
     for (const wrong of [{ ...me, on: "other-box" }, { ...me, id: "other" }, { ...me, action: "deny" as const }, { ...me, at: at - 10 * 60_000 }])
       expect(b.agent.local({ type: "approve", id: "ws" }, await proof(b.person!, wrong)).ok).toBe(false);
-    expect(b.agent.local({ type: "approve", id: "ws" }, { ...me, sig: await testKey(0, "taskbox-person").sign("x") }).ok).toBe(false);
+    expect(b.agent.local({ type: "approve", id: "ws" }, { ...me, sig: await testKey(0, "workshop-person").sign("x") }).ok).toBe(false);
     expect(b.agent.local({ type: "approve", id: "ws" }).ok).toBe(false);
     expect(b.agent.model.items.ws!.state).toBe("asking");
     expect(b.agent.local({ type: "approve", id: "ws" }, await proof(b.person!, me)).ok).toBe(true);
@@ -117,7 +117,7 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
     expect(commandLine(undefined)).toBe("");
   });
 
-  test("removing taskbox and denying need the person's proof, even from the Mac's own socket", async () => {
+  test("removing Workshop and denying need the person's proof, even from the Mac's own socket", async () => {
     const { a, b, clock } = await pairedOwner();
     const box = b.agent.model.self.name;
     expect(b.agent.local({ type: "deny", id: "ws" }).ok).toBe(false);
@@ -138,7 +138,7 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
     expect((a.agent.shell as { person?: string }).person).toBeUndefined();
     expect(readFileSync(join(a.dir, "state", "state.json"), "utf8")).not.toContain(planted.key);
     const remove = (k: typeof planted) => proof(k, { mac: "mac-a", on: "mac-a", action: "remove", id: "mac-a", at: clock.now() });
-    expect(a.agent.local({ type: "remove", now: true }, await remove(planted))).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on mac-a once/) });
+    expect(a.agent.local({ type: "remove", now: true }, await remove(planted))).toMatchObject({ ok: false, why: expect.stringMatching(/open Workshop on mac-a once/) });
     // The key the app gives is the one that counts.
     const k = personKey();
     (a.agent.d as { person?: () => string }).person = () => k.key;
@@ -158,7 +158,7 @@ describe("H1: a person's yes is a presence signature at the Mac it comes from", 
 });
 
 describe("approval gap: no Mac's socket stands for a person", () => {
-  test("a Mac whose app hasn't made its approval key yet approves, denies, removes and pairs nothing, and says to open Taskbox", async () => {
+  test("a Mac whose app hasn't made its approval key yet approves, denies, removes and pairs nothing, and says to open Workshop", async () => {
     const clock = new FakeClock();
     const net = new Net();
     const a = mac("mac-a", { clock, net, person: null });
@@ -168,14 +168,14 @@ describe("approval gap: no Mac's socket stands for a person", () => {
     expect(a.agent.local({ type: "set-offers", offers: OFFERS })).toMatchObject({ ok: false, code: "needs-person" });
     for (const c of [{ type: "approve" as const, id: "w" }, { type: "deny" as const, id: "w" }, { type: "remove" as const }]) {
       const r = a.agent.local(c);
-      expect(r).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on mac-a once/) });
+      expect(r).toMatchObject({ ok: false, why: expect.stringMatching(/open Workshop on mac-a once/) });
       // A signature by some other key is no way round it.
       expect(a.agent.local(c, await proof(personKey(), { mac: "mac-a", on: "mac-a", action: c.type, id: c.type === "remove" ? "mac-a" : "w", at: clock.now() })).ok).toBe(false);
     }
     expect(a.agent.model.items.w).toBeUndefined();
-    expect(await a.agent.pair("the-box")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on mac-a once/) });
+    expect(await a.agent.pair("the-box")).toMatchObject({ ok: false, why: expect.stringMatching(/open Workshop on mac-a once/) });
     const ask = await seal(b.key, { kind: "pair-ask", from: "the-box", to: "mac-a", at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
-    expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Taskbox on mac-a once/);
+    expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Workshop on mac-a once/);
     // Once the app has made it, it is read and used.
     const k = personKey();
     (a.agent.d as { person?: () => string }).person = () => k.key;
@@ -281,7 +281,7 @@ describe("M1: a job's image is a registry reference, never a VM on this Mac", ()
   test("local Tart VM names are refused for jobs and services; registry tags and digests are taken", async () => {
     const { orderProblem } = await import("../src/shell/work/order.ts");
     const { serveOrderOf } = await import("../src/shell/work/serve.ts");
-    for (const image of ["my-dev-vm", "taskbox-selftest-1", "ubuntu", "ubuntu:latest", "-rf/x:1", "ghcr.io/a/b"]) {
+    for (const image of ["my-dev-vm", "workshop-selftest-1", "ubuntu", "ubuntu:latest", "-rf/x:1", "ghcr.io/a/b"]) {
       expect(orderProblem({ command: [], image }, true)).toMatch(/registry reference/);
       expect(serveOrderOf({ image })).toMatch(/registry reference/);
     }

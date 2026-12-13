@@ -1,6 +1,6 @@
 #!/bin/sh
 # Approvals on a Mac with no Touch ID: release/selftest-person.sh [IMAGE], from a checkout, on a Mac with Tart.
-# In a fresh macOS VM (it has no Touch ID), Taskbox.app's own PersonKey.swift makes the approval key, then signs
+# In a fresh macOS VM (it has no Touch ID), Workshop.app's own PersonKey.swift makes the approval key, then signs
 # a yes: macOS asks for the login password, which this types into the dialog as a person would (the image's
 # known password, PASSWORD, admin by default), through ssh and System Events, which the image allows. The
 # signature is then checked by a real agent (selftest-person.ts), which also refuses its own socket's bare
@@ -10,10 +10,10 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(dirname "$HERE")
 IMAGE=${1:-$(/usr/bin/plutil -extract images.macos.image raw -o - "$REPO/versions.json")}
-NAME=${NAME:-taskbox-person-$(/bin/date +%s)-$$}
+NAME=${NAME:-workshop-person-$(/bin/date +%s)-$$}
 PASSWORD=${PASSWORD:-admin}
 TART=${TART:-$(command -v tart || echo "$HOME/.tart/bin/tart.app/Contents/MacOS/tart")}
-WORK=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/taskbox-person.XXXXXX")
+WORK=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/workshop-person.XXXXXX")
 fail() { echo "failed: $*"; echo "selftest person: failed"; exit 1; }
 cleanup() {
   "$TART" stop "$NAME" --timeout 20 > /dev/null 2>&1
@@ -43,7 +43,7 @@ echo "  no Touch ID here, as on a Mac mini or Mac Studio"
 /usr/bin/ssh-keygen -q -t ed25519 -N "" -f "$WORK/key"
 "$TART" exec -i "$NAME" /bin/sh -c 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys' < "$WORK/key.pub"
 "$TART" exec -i "$NAME" /bin/sh -c 'rm -rf /tmp/tbx && mkdir -p /tmp/tbx && cat > /tmp/tbx/probe && chmod 755 /tmp/tbx/probe' < "$WORK/probe"
-AS="launchctl asuser $VMUID /usr/bin/env TASKBOX_SOCKET=/tmp/tbx/state/agent.sock TASKBOX_PERSON_KEY=enclave /tmp/tbx/probe"
+AS="launchctl asuser $VMUID /usr/bin/env WORKSHOP_SOCKET=/tmp/tbx/state/agent.sock WORKSHOP_PERSON_KEY=enclave /tmp/tbx/probe"
 # keys KEYS...: AppleScript lines for System Events, sent from the VM's GUI session as a person types.
 keys() {
   /usr/bin/ssh -i "$WORK/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR "admin@$IP" \

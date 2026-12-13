@@ -1,6 +1,6 @@
 // The one resource guard VM work and host work share. It reads the host as it is (every Tart VM from the real
 // processes, the person's own and leaked ones included, and macOS's memory pressure) and re-checks right before
-// each start, so room taken from outside taskbox sends the item back to Waiting (W15) instead of failing.
+// each start, so room taken from outside Workshop sends the item back to Waiting (W15) instead of failing.
 // Memory is admitted the way a hypervisor does it: a budget of the Mac's RAM less the host's reserve
 // (engine/time.ts vmBudgetGB), spent by each VM's configured size, and a start only while pressure is normal.
 // Never a snapshot of free pages: a guest doesn't commit its RAM up front, and macOS compresses and swaps.
@@ -10,15 +10,17 @@ import { MACOS_VM_LIMIT, vmBudgetGB } from "../../engine/index.ts";
 import type { Procs } from "./proc.ts";
 import type { Tart } from "./tart.ts";
 import { say } from "../../copy/copy.ts";
+import { OLD_VM_PREFIX } from "../old-name.ts";
 
-// Every VM taskbox starts is named tb-<item id>, or tb-warm-<n> for a runner waiting for GitHub.
-export const OWN_VM = /^tb-[A-Za-z0-9._-]{1,64}$/;
+// Every VM Workshop starts is named wk-<item id>, or wk-warm-<n> for a runner waiting for GitHub.
+// Also tb-…, the old name's, for the rename release only (old-name.ts), so its leftovers are cleaned up.
+export const OWN_VM = new RegExp(`^(?:wk-|${OLD_VM_PREFIX})[A-Za-z0-9._-]{1,64}$`);
 
 export interface SeenVm {
   name: string;
   pid: number;
   os: "macos" | "linux";
-  taskbox: boolean;
+  workshop: boolean;
   memoryGB: number;
 }
 
@@ -77,7 +79,7 @@ export class Guard {
         const g = await this.d.tart.get(name);
         if (g) this.known.set(key, (k = { os: g.OS === "linux" ? "linux" : "macos", memoryGB: (g.Memory ?? 0) / 1024 }));
       }
-      out.push({ name, pid, os: k?.os ?? "macos", memoryGB: k?.memoryGB ?? 0, taskbox: mine && OWN_VM.test(name) });
+      out.push({ name, pid, os: k?.os ?? "macos", memoryGB: k?.memoryGB ?? 0, workshop: mine && OWN_VM.test(name) });
     }
     const live = new Set(out.map((v) => `${v.name}:${v.pid}`));
     for (const key of this.known.keys()) if (!live.has(key)) this.known.delete(key);
@@ -106,7 +108,7 @@ export class Guard {
 
   // What the engine is told: every running VM.
   static facts(r: Reading): Pick<Facts, "vms"> | Record<string, never> {
-    return r.vms ? { vms: r.vms.map(({ name, os, taskbox, memoryGB }) => ({ name, os, taskbox, memoryGB })) } : {};
+    return r.vms ? { vms: r.vms.map(({ name, os, workshop, memoryGB }) => ({ name, os, workshop, memoryGB })) } : {};
   }
 
   // Right before a start: room on the host as it is now, counting starts not yet visible as processes. When

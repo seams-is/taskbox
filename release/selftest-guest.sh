@@ -13,7 +13,7 @@
 set -u
 
 # Shims for tools people install their own copies of, first on the new user's PATH, as Homebrew's are.
-# taskbox calls tools by full path, so none of these may ever run during taskbox's own steps.
+# Workshop calls tools by full path, so none of these may ever run during Workshop's own steps.
 SHIMS="ssh scp sftp ssh-keygen ssh-add git gh curl tar bun tart node python3 security"
 
 # --env-snapshot: what a user's environment looks like, for scenario 6 (and the unit test).
@@ -96,7 +96,7 @@ shims_for_me() {
 env_same() {
   /bin/zsh -l -c "/bin/sh '$KIT/selftest-guest.sh' --env-snapshot" > "$LOGS/env.after" 2>&1
   if ! /usr/bin/diff "$LOGS/env.before" "$LOGS/env.after"; then echo "the environment changed (< before, > after)"; return 1; fi
-  if [ -s "$HOME/shim-calls.log" ]; then echo "taskbox ran tools by name, not by full path:"; /bin/cat "$HOME/shim-calls.log"; return 1; fi
+  if [ -s "$HOME/shim-calls.log" ]; then echo "Workshop ran tools by name, not by full path:"; /bin/cat "$HOME/shim-calls.log"; return 1; fi
   echo "PATH, which ssh and the rest, ~/.ssh and the shell files are as they were; no shim ran"
 }
 
@@ -118,7 +118,7 @@ make_user() {
   for r in lastgood; do
     /usr/bin/sudo -n /bin/mkdir -p "$home/$r"
     /usr/bin/sudo -n /bin/cp "$KIT/$r/"* "$home/$r/"
-    /usr/bin/sudo -n /usr/bin/tar -xzf "$home/$r/"taskbox-v*.tar.gz -C "$home/$r"
+    /usr/bin/sudo -n /usr/bin/tar -xzf "$home/$r/"workshop-v*.tar.gz -C "$home/$r"
   done
   /usr/bin/sudo -n /usr/sbin/chown -R "$TUSER:staff" "$home"
   echo "made the admin user $TUSER, with shims for: $SHIMS"
@@ -128,29 +128,29 @@ make_user() {
 install_release() {
   r=$1
   repo=$(/bin/cat "$KIT/$r/settings-repo")
-  pty_run "$LOGS/$r-install.tty" "cd ~/$r && sh taskbox/install.sh --settings $repo --guest-test" "Password for|$TPASS
+  pty_run "$LOGS/$r-install.tty" "cd ~/$r && sh workshop/install.sh --settings $repo --guest-test" "Password for|$TPASS
 Type yes to|yes" || return 1
   /usr/bin/grep -q 'Installed .* as a guest test' "$LOGS/$r-install.tty" || { echo "install.sh ended without saying the release was installed"; return 1; }
 }
 
-# The app: the image's user is the one logged in, as a person who installs taskbox is.
-TB=/usr/local/bin/taskbox
+# The app: the image's user is the one logged in, as a person who installs Workshop is.
+TB=/usr/local/bin/workshop
 # Where the pkg put the app: ~/Applications for a standard account, else /Applications (src/shell/setup/postinstall).
-find_app() { APP=$HOME/Applications/Taskbox.app; [ -d "$APP" ] || APP=/Applications/Taskbox.app; }
+find_app() { APP=$HOME/Applications/Workshop.app; [ -d "$APP" ] || APP=/Applications/Workshop.app; }
 find_app
-SUPPORT="/Library/Application Support/Taskbox"
+SUPPORT="/Library/Application Support/Workshop"
 CRASH='TypeError|ReferenceError|SyntaxError|RangeError|is not a function|undefined|NaN|\[object |^ *at .*\.ts:[0-9]|agents fix it|Segmentation fault|panic:'
 app_version() { /usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist" 2>/dev/null; }
 tb_view() { "$TB" status --json 2>/dev/null; }
-# wait_for VERSION: until taskbox runs VERSION from the installed app and isn't updating (5 minutes at most).
+# wait_for VERSION: until Workshop runs VERSION from the installed app and isn't updating (5 minutes at most).
 wait_for() {
   end=$(($(/bin/date +%s) + 300))
   while :; do
     v=$(tb_view)
     got=$(printf '%s' "$v" | /usr/bin/jq -r '.version // empty' 2>/dev/null)
     st=$(printf '%s' "$v" | /usr/bin/jq -r '.install // empty' 2>/dev/null)
-    [ "$got" = "$1" ] && [ "$st" = installed ] && [ "$(app_version)" = "$1" ] && { echo "taskbox runs v$1 from $APP"; return 0; }
-    [ "$(/bin/date +%s)" -gt $end ] && { echo "after 5 minutes taskbox shows v${got:-?} ($st) and the app is v$(app_version), not v$1"; "$TB" status 2>&1 | /usr/bin/tail -n 30; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }
+    [ "$got" = "$1" ] && [ "$st" = installed ] && [ "$(app_version)" = "$1" ] && { echo "Workshop runs v$1 from $APP"; return 0; }
+    [ "$(/bin/date +%s)" -gt $end ] && { echo "after 5 minutes Workshop shows v${got:-?} ($st) and the app is v$(app_version), not v$1"; "$TB" status 2>&1 | /usr/bin/tail -n 30; /usr/bin/tail -n 40 "$HOME/Library/Logs/workshop/agent.log" 2>/dev/null; return 1; }
     /bin/sleep 5
   done
 }
@@ -173,49 +173,49 @@ placed_right() {
   /bin/ls -led "$SUPPORT/network" | /usr/bin/grep -q " user:$me allow search\$" || { echo "$SUPPORT/network doesn't let $me (alone) open it: $(/bin/ls -led "$SUPPORT/network")"; ok=1; }
   [ ! -e "$SUPPORT/softnet" ] || { echo "the old Softnet folder, $SUPPORT/softnet, is still there"; ok=1; }
   [ -z "$(/usr/bin/sudo -n /bin/ls -A "$SUPPORT" | /usr/bin/grep '^held-app\.')" ] || { echo "the postinstall left a held copy of the app in $SUPPORT"; ok=1; }
-  [ "$(/usr/bin/readlink "$TB")" = "$APP/Contents/Helpers/taskbox" ] || { echo "$TB links to $(/usr/bin/readlink "$TB")"; ok=1; }
+  [ "$(/usr/bin/readlink "$TB")" = "$APP/Contents/Helpers/workshop" ] || { echo "$TB links to $(/usr/bin/readlink "$TB")"; ok=1; }
   for d in /._Applications /._Library /._usr; do [ ! -e "$d" ] || { echo "the pkg left $d"; ok=1; }; done
-  [ ! -e "$HOME/Library/LaunchAgents/is.seams.taskbox.agent.plist" ] || { echo "a plist of taskbox's own is in ~/Library/LaunchAgents: only the app registers the agent"; ok=1; }
-  /usr/sbin/pkgutil --pkg-info is.seams.taskbox || ok=1
+  [ ! -e "$HOME/Library/LaunchAgents/is.seams.workshop.agent.plist" ] || { echo "a plist of Workshop's own is in ~/Library/LaunchAgents: only the app registers the agent"; ok=1; }
+  /usr/sbin/pkgutil --pkg-info is.seams.workshop || ok=1
   [ $ok -eq 0 ] && echo "the app is $me's, the account record root's, Softnet root's and setuid in root's folder that only $me may open, the CLI linked"
   return $ok
 }
 # The agent answers once the app has registered it: the postinstall opens the app, and the CLI does if not.
 agent_answers() {
   end=$(($(/bin/date +%s) + 120))
-  until tb_view > /dev/null; do [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox didn't answer within 2 minutes of the install"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }; /bin/sleep 2; done
-  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1 || { echo "launchd has no is.seams.taskbox.agent"; return 1; }
+  until tb_view > /dev/null; do [ "$(/bin/date +%s)" -gt $end ] && { echo "Workshop didn't answer within 2 minutes of the install"; /usr/bin/tail -n 40 "$HOME/Library/Logs/workshop/agent.log" 2>/dev/null; return 1; }; /bin/sleep 2; done
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.workshop.agent" > "$LOGS/agent.print" 2>&1 || { echo "launchd has no is.seams.workshop.agent"; return 1; }
   # SMAppService's record names the program inside the app's bundle, by bundle ID and relative path.
-  { /usr/bin/grep -q "managed_by = com.apple.xpc.ServiceManagement" "$LOGS/agent.print" && /usr/bin/grep -q "program identifier = Contents/Helpers/taskbox" "$LOGS/agent.print" &&
-    /usr/bin/grep -q "parent bundle identifier = is.seams.taskbox$" "$LOGS/agent.print"; } || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
-  echo "the agent answers, registered by the app (it runs $APP/Contents/Helpers/taskbox)"
+  { /usr/bin/grep -q "managed_by = com.apple.xpc.ServiceManagement" "$LOGS/agent.print" && /usr/bin/grep -q "program identifier = Contents/Helpers/workshop" "$LOGS/agent.print" &&
+    /usr/bin/grep -q "parent bundle identifier = is.seams.workshop$" "$LOGS/agent.print"; } || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
+  echo "the agent answers, registered by the app (it runs $APP/Contents/Helpers/workshop)"
 }
 # --later: the VM has no Tailscale, and no one to sign in to it.
 set_up() { "$TB" setup --offer none --yes --later; }
 app_commands() {
   want=$1 ok=0
   for c in "status" "help" "version" "status --json" "services"; do
-    out=$(/bin/zsh -l -c "taskbox $c" 2>&1)
+    out=$(/bin/zsh -l -c "workshop $c" 2>&1)
     code=$?
-    echo "\$ taskbox $c  (exit $code)"
+    echo "\$ workshop $c  (exit $code)"
     echo "$out"
-    [ $code -eq 0 ] || { echo "FAILED: taskbox $c ended with $code"; ok=1; }
+    [ $code -eq 0 ] || { echo "FAILED: workshop $c ended with $code"; ok=1; }
     hit=$(printf '%s\n' "$out" | /usr/bin/grep -E -- "$CRASH" | /usr/bin/head -n 3)
-    [ -z "$hit" ] || { echo "FAILED: taskbox $c printed: $hit"; ok=1; }
+    [ -z "$hit" ] || { echo "FAILED: workshop $c printed: $hit"; ok=1; }
   done
-  [ "$("$TB" version)" = "$want" ] || { echo "FAILED: taskbox version isn't $want"; ok=1; }
+  [ "$("$TB" version)" = "$want" ] || { echo "FAILED: workshop version isn't $want"; ok=1; }
   return $ok
 }
 # What an upgrade keeps: the app's owner, the CLI link, the account record, the agent.
 app_snapshot() {
   echo "app $(/usr/bin/stat -f '%Su:%Sg' "$APP")"
-  echo "link $(/usr/bin/readlink /usr/local/bin/taskbox)"
+  echo "link $(/usr/bin/readlink /usr/local/bin/workshop)"
   b="$SUPPORT/binding.json"
   echo "binding $(/usr/bin/stat -f '%Su:%Sg %Lp' "$b") $(/usr/bin/shasum -a 256 "$b" | /usr/bin/cut -c1-64)"
-  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1 && echo "loaded is.seams.taskbox.agent"
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.workshop.agent" > /dev/null 2>&1 && echo "loaded is.seams.workshop.agent"
 }
 app_install() {
-  pkg_install "$(/bin/ls "$KIT"/app/lastgood/Taskbox-v*.pkg)" && agent_answers && set_up && wait_for "$APPFROM"
+  pkg_install "$(/bin/ls "$KIT"/app/lastgood/Workshop-v*.pkg)" && agent_answers && set_up && wait_for "$APPFROM"
 }
 # The candidate's pkg over the running release: the agent restarts on the new app by itself.
 app_update() {
@@ -227,17 +227,17 @@ app_update() {
   echo "the app's owner, the CLI link, the account record and the agent are as before the upgrade"
 }
 # Scenario 7: Remove's last part, as the engine opens it (the app with --remove), with sudo standing in for
-# macOS's admin prompt. Afterwards nothing taskbox placed is left, and the report says what went.
+# macOS's admin prompt. Afterwards nothing Workshop placed is left, and the report says what went.
 removed_all() {
   ok=0
-  TASKBOX_SELFTEST_SUDO=1 TASKBOX_REMOVE_REPORT="$LOGS/removed.txt" "$APP/Contents/MacOS/Taskbox" --remove || { echo "Taskbox --remove ended with $?"; ok=1; }
+  WORKSHOP_SELFTEST_SUDO=1 WORKSHOP_REMOVE_REPORT="$LOGS/removed.txt" "$APP/Contents/MacOS/Workshop" --remove || { echo "Workshop --remove ended with $?"; ok=1; }
   /bin/cat "$LOGS/removed.txt" 2>/dev/null || { echo "no report of what was removed"; return 1; }
-  for p in "$TB" "$SUPPORT" "$APP" "$HOME/Library/Application Support/taskbox" "$HOME/Library/Logs/taskbox"; do
+  for p in "$TB" "$SUPPORT" "$APP" "$HOME/Library/Application Support/workshop" "$HOME/Library/Logs/workshop"; do
     if [ -e "$p" ] || [ -L "$p" ]; then echo "still here after Remove: $p"; ok=1; fi
   done
-  /usr/sbin/pkgutil --pkg-info is.seams.taskbox > /dev/null 2>&1 && { echo "the installer still records is.seams.taskbox"; ok=1; }
-  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1 && { echo "launchd still has is.seams.taskbox.agent"; ok=1; }
-  /bin/ls "$HOME/.Trash" | /usr/bin/grep -q '^Taskbox' || { echo "Taskbox.app isn't in the Trash"; ok=1; }
+  /usr/sbin/pkgutil --pkg-info is.seams.workshop > /dev/null 2>&1 && { echo "the installer still records is.seams.workshop"; ok=1; }
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.workshop.agent" > /dev/null 2>&1 && { echo "launchd still has is.seams.workshop.agent"; ok=1; }
+  /bin/ls "$HOME/.Trash" | /usr/bin/grep -q '^Workshop' || { echo "Workshop.app isn't in the Trash"; ok=1; }
   /usr/bin/grep -q '^- Softnet' "$LOGS/removed.txt" || { echo "the report doesn't name Softnet"; ok=1; }
   /usr/bin/grep -q '^Not removed' "$LOGS/removed.txt" && ok=1
   [ $ok -eq 0 ] && echo "Remove took away the app, the agent, the CLI link, Softnet, the account record, the receipt and this account's files"
@@ -251,7 +251,7 @@ v3_parts() {
   for a in com.apple/250.taskbox com.apple/240.taskbox-ws; do
     [ -n "$(/usr/bin/sudo -n /sbin/pfctl -a "$a" -s rules 2>/dev/null)" ] && echo "pf rules in $a"
   done
-  /bin/launchctl print system 2>/dev/null | /usr/bin/grep -o 'local\.taskbox\.[a-z-]*' | /usr/bin/sort -u
+  /bin/launchctl print system 2>/dev/null | /usr/bin/grep -o 'local\.workshop\.[a-z-]*' | /usr/bin/sort -u
 }
 v3_installed() {
   install_release lastgood || return 1
@@ -283,7 +283,7 @@ LOGS="$KIT/logs/$MODE"
 read -r CANDIDATE LASTGOOD APPFROM < "$KIT/versions"
 FAILED=0
 FIX_BUG="This is a bug in the release: fix it and build a new candidate."
-CAND_PKG=$(/bin/ls "$KIT"/app/candidate/Taskbox-v*.pkg)
+CAND_PKG=$(/bin/ls "$KIT"/app/candidate/Workshop-v*.pkg)
 /usr/bin/sudo -n /usr/bin/true || { say "selftest $MODE: failed: the image's user needs sudo without a password"; exit 1; }
 
 case "$MODE" in
@@ -295,9 +295,9 @@ fresh)
     say "scenario 4: the basic commands"
     step commands "$FIX_BUG" app_commands "$CANDIDATE"
     say "scenario 6: the person's environment"
-    step environment "$FIX_BUG taskbox must call tools by full path and leave PATH, ~/.ssh and shell files alone." env_same
+    step environment "$FIX_BUG Workshop must call tools by full path and leave PATH, ~/.ssh and shell files alone." env_same
     say "scenario 7: Remove"
-    step remove "$FIX_BUG Remove must take away everything taskbox placed, and say what it removed." removed_all
+    step remove "$FIX_BUG Remove must take away everything Workshop placed, and say what it removed." removed_all
   else
     say "scenarios 4 and 6: not run, since the install failed"
   fi ;;

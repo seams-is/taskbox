@@ -9,7 +9,7 @@ struct MenuContent: View {
   @State private var note: String?
   @State private var noteIsSteps = false // the steps for a fix, not a refusal
   @State private var removing = false
-  @State private var data: [TartData] = [] // taskbox's VMs and images, for Remove's choice (remove-plan)
+  @State private var data: [TartData] = [] // Workshop's VMs and images, for Remove's choice (remove-plan)
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -42,7 +42,7 @@ struct MenuContent: View {
         if let s = feed.snapshot, s.install == "installed" {
           Button(Copy.appMenuRemove) { askRemove() }
             .confirmationDialog(Copy.appMenuRemoveAsk(mac: s.name), isPresented: $removing) {
-              // With nothing of taskbox's in ~/.tart there is no data to keep: one choice, as before.
+              // With nothing of Workshop's in ~/.tart there is no data to keep: one choice, as before.
               if data.isEmpty {
                 Button(Copy.appMenuRemoveConfirm, role: .destructive) { remove(s.name, everything: false) }
               } else {
@@ -136,7 +136,7 @@ struct MenuContent: View {
     noteIsSteps = text != nil
   }
 
-  // taskbox about for one Mac, here or paired, in its own window (Diagnose.swift).
+  // workshop about for one Mac, here or paired, in its own window (Diagnose.swift).
   private func about(_ name: String, on: String?) {
     Diagnose.show(.about, name: name, on: on)
   }
@@ -374,7 +374,7 @@ struct RowActions: View {
     } + services.filter(\.open).map { Copy.appRowEndsService(id: $0.id) }
   }
 
-  // As taskbox unpair: a Mac whose key changed can't be told, so it is forgotten here instead.
+  // As workshop unpair: a Mac whose key changed can't be told, so it is forgotten here instead.
   private func unpair() async -> Reply {
     let r = await Agent.send(["type": "unpair", "peer": name])
     if r.ok { return r }
@@ -400,14 +400,14 @@ struct RowActions: View {
       } message: { a in
         switch a {
         case .pauseNow: Text(Copy.appRowPauseEnds(list: running.joined(separator: ", ")))
-        // The same words as taskbox unpair (unpairEnds in src/engine/view.ts).
+        // The same words as workshop unpair (unpairEnds in src/engine/view.ts).
         case .unpair: Text(Copy.appRowUnpairEnds(mac: name))
         }
       }
   }
 }
 
-// Connect GitHub, here: the org, then the same connect-github command taskbox connect github sends. What follows
+// Connect GitHub, here: the org, then the same connect-github command workshop connect github sends. What follows
 // (your browser, then connected, or why not with this button again) is the engine's, on the GitHub jobs row.
 struct GithubConnect: View {
   static let actions: Set<String> = ["Connect GitHub", "Reconnect GitHub"]

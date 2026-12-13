@@ -1,4 +1,4 @@
-// Redaction (secrets.ts, telemetry.md §5): a secret of every shape taskbox might meet is cut out as the log is
+// Redaction (secrets.ts, telemetry.md §5): a secret of every shape Workshop might meet is cut out as the log is
 // written, again as it is read, and again before a paired Mac gets a line of it; ordinary lines, job ids, times
 // and sha256 hashes are left as they are. Every value here is made up.
 import { describe, expect, test } from "bun:test";
@@ -62,14 +62,14 @@ const CORPUS: [string, string, string][] = [
 // Lines that hold no secret, and stay exactly as they are.
 const SHA = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 const PLAIN = [
-  "taskbox 4.1.0 started on box",
+  "Workshop 4.1.0 started on box",
   "2026-12-12T09:00:00.000Z job-1a2b3c: its commit is 0123abcd",
   "exec-0123456789abcdef: ran in 12 s",
   `image ghcr.io/cirruslabs/macos-sequoia-base@sha256:${SHA}`,
   `upload ${SHA} 1048576 bytes`,
   "mac-a read this Mac's log",
-  "the person key changed: accept it in Taskbox",
-  "https://github.com/seams-is/taskbox/releases/tag/v4.1.0",
+  "the person key changed: accept it in Workshop",
+  "https://github.com/seams-is/workshop/releases/tag/v4.1.0",
   "ssh://git@example.com/org/repo.git",
   "the tunnel token was refused, so the service closed",
   "cache-hit=true size=123 took=4s",

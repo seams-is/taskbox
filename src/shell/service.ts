@@ -1,5 +1,5 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
-// Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
+// Macs. runAgent is what the LaunchAgent starts (workshop agent run).
 import { say } from "../copy/copy.ts";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,6 +23,7 @@ import { type Handler, listen } from "./socket.ts";
 import { type CallerCheck, callerCheck } from "./security.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
+import { carryOldSettings } from "./old-name.ts";
 import { realProcs, workExecutors } from "./work/index.ts";
 import type { AppTrust } from "./update/app.ts";
 import { DEV } from "./dev.ts";
@@ -36,20 +37,20 @@ import { ensureRunners, GithubHub, keepWarm } from "./hub.ts";
 import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 
 // launchd starts the agent again only after an exit that isn't 0 (the plist's KeepAlive: SuccessfulExit false):
-// a crash, or this, when it restarts on purpose. 0 is a stop that lasts: Quit, until Taskbox opens or next login.
+// a crash, or this, when it restarts on purpose. 0 is a stop that lasts: Quit, until Workshop opens or next login.
 export const RESTART_EXIT = 75;
 const MAC_HELLO_MS = 3_000; // each listed Mac's hello: the sheet refreshes, so a slow one just shows next time
 
 export const SHELL_VERSION = "4.0.0-rc.6";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
-// quit: stops taskbox here (Agent.quit), after the answer is sent.
+// quit: stops Workshop here (Agent.quit), after the answer is sent.
 // What the CLI follows of GitHub's connection: its state, its words and the org it is for. Never the connect's attempt.
 const githubOf = (g: NeedRec) => ({ state: g.state, ...(g.detail ? { detail: g.detail } : {}), ...(g.org ? { org: g.org } : {}) });
 
-// The requests only Taskbox.app sends: a person's yes (a proof, which only the app makes, after Touch ID or the
+// The requests only Workshop.app sends: a person's yes (a proof, which only the app makes, after Touch ID or the
 // password), its answer to an ask from the command line, and how its update check went. The socket takes them only
-// from Taskbox.app, by code signature (socket.ts Gate); every other request, from any process of this user.
+// from Workshop.app, by code signature (socket.ts Gate); every other request, from any process of this user.
 export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said";
 
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
@@ -65,7 +66,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       generations: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.generation]] : []))),
       pairing: a.pairing(),
       // Open items and the last day's finished ones, as status sends paired Macs; older: how many it left out,
-      // which the items op (taskbox job list --all) reads.
+      // which the items op (workshop job list --all) reads.
       items: shown.items.map((i) => {
         const reason = waitingFor(a.model, i, a.now);
         return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
@@ -79,9 +80,9 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       notices: a.notices,
       offers: a.model.settings.offers,
       caps: a.model.settings.caps,
-      // GitHub's connection as the engine has it: the connect under way, or the last read (taskbox connect github).
+      // GitHub's connection as the engine has it: the connect under way, or the last read (workshop connect github).
       github: githubOf(a.model.settings.needs.github),
-      // A change the command line asked for that needs the person here: Taskbox asks them, and answers.
+      // A change the command line asked for that needs the person here: Workshop asks them, and answers.
       ...(a.asking ? { asking: a.asking } : {}),
       // Quit: the app closes when it sees this, so a quit from the CLI closes it too.
       ...(a.model.facts.quitting ? { quitting: true } : {}),
@@ -96,7 +97,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     // restartDue: the app here was replaced, and this agent restarts on that version once no work runs.
     const due = () => u?.restartDue();
     const write = (v: unknown) => said(v && typeof v === "object" && !Array.isArray(v) ? { ...v, agent: version, ...(due() ? { restartDue: due() } : {}) } : v);
-    // A person's yes is a proof made by Taskbox.app after Touch ID or the password (person.ts), checked by the agent. "person" is ignored.
+    // A person's yes is a proof made by Workshop.app after Touch ID or the password (person.ts), checked by the agent. "person" is ignored.
     const proof = req.proof && typeof req.proof === "object" ? (req.proof as Proof) : undefined;
     switch (req.op) {
       case "view":
@@ -114,10 +115,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
           if (watched.text !== shown) write(watched.v), (shown = watched.text);
         };
         send(true);
-        // Taskbox.app's own watch says so: while one is open, Taskbox is, and it checks for updates.
+        // Workshop.app's own watch says so: while one is open, Workshop is, and it checks for updates.
         const app = req.app === true;
         if (app) a.appOpen++;
-        // Its pid, from the connection, once the caller check says it is Taskbox.app: taskbox reads its memory
+        // Its pid, from the connection, once the caller check says it is Workshop.app: Workshop reads its memory
         // and uptime by it (telemetry.ts), so the app needs no timer of its own.
         const counted = app && peer?.pid && peer.app() ? a.appWatch(peer.pid) : undefined;
         const stop = a.watch(() => send());
@@ -127,7 +128,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
           if (app) a.appOpen--;
         };
       }
-      // Taskbox says how its update check went (Updates.swift).
+      // Workshop says how its update check went (Updates.swift).
       case "update-said":
         write(a.saidUpdate(req));
         return end();
@@ -150,7 +151,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       case "confirm":
         write(a.confirm(String(req.peer), String(req.code), proof));
         return end();
-      // The command line asks Taskbox for the person's yes, and waits for it; Taskbox answers with answer-ask.
+      // The command line asks Workshop for the person's yes, and waits for it; Workshop answers with answer-ask.
       // The whole-Mac account comes by its name, as the person typed it: the account it is on this Mac, or why not.
       case "ask-person": {
         const ev = req.event as CommandBody | undefined;
@@ -174,7 +175,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(a.answerAsk(String(req.id), proof, typeof req.why === "string" ? req.why : undefined));
         return end();
       case "macs": {
-        // The tailnet's Macs for Add a Mac and taskbox pair; a Mac without the read says why.
+        // The tailnet's Macs for Add a Mac and workshop pair; a Mac without the read says why.
         const paired = Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => p.name);
         const known = { names: paired, addresses: paired.flatMap((n) => (a.shell.addresses[n] ? [a.shell.addresses[n]!] : [])) };
         const read = h.tailnet ? h.tailnet.bind(h) : async () => ({ ok: false as const, why: "unreadable" as const, detail: "" });
@@ -189,7 +190,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         }
         return end();
       case "update": {
-        // Here, or on a paired Mac asked over the mesh: Taskbox's Sparkle checks now (updateHere).
+        // Here, or on a paired Mac asked over the mesh: Workshop's Sparkle checks now (updateHere).
         const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
         if (!on) write(await a.d.update!());
         else {
@@ -209,7 +210,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       }
       // The person looks: GitHub is read again now, rather than at the next minute's read. Nothing waits for it:
       // what's shown is the last read, with its time, and watch (the app's menu) shows the new one when it lands.
-      // Remove's choice: taskbox's VMs and images, with sizes, and what in ~/.tart isn't taskbox's.
+      // Remove's choice: Workshop's VMs and images, with sizes, and what in ~/.tart isn't Workshop's.
       case "remove-plan":
         write(a.d.lifecycle.plan ? { ok: true, ...(await a.d.lifecycle.plan()) } : { ok: false, why: say("remove.data-unread") });
         return end();
@@ -325,7 +326,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
   }
 }
 
-// taskbox check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
+// workshop check: this Mac's checks, or a paired Mac's read now (not the last 15 s read).
 async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[]; fileVault?: boolean; stuck?: string[] } | { ok: false; why: string; code?: Code }> {
   const stuck = (s: string[] | undefined) => (s?.length ? { stuck: s } : {});
   if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model), ...(a.model.facts.fileVault ? { fileVault: true } : {}), ...stuck(a.model.facts.failing.includes("job-stuck") ? a.model.facts.stuck : undefined) };
@@ -339,7 +340,7 @@ async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; nam
 // A paired Mac's about without its health, as it doesn't share it: the one line that says so and where to turn it on.
 const notShared = (on: string | undefined, body: Record<string, unknown>): string[] => (on && body.code === "not-shared" ? [say("peer.not-shared", { mac: on })] : []);
 
-// taskbox report: about, check, vm list, the log's last lines and the versions, for this Mac or a paired one,
+// workshop report: about, check, vm list, the log's last lines and the versions, for this Mac or a paired one,
 // in one file here. A part that can't be read says why; the rest is still there. Nothing is sent anywhere.
 async function report(a: Agent, on: string | undefined, by?: string): Promise<Record<string, unknown>> {
   const me = a.model.self.name;
@@ -374,9 +375,9 @@ export interface ShellParts {
   paths: Paths;
   clock: Clock;
   uid: number;
-  caller: CallerCheck; // who may send what only Taskbox.app sends (fromAppOnly): the app this runs inside (security.ts)
+  caller: CallerCheck; // who may send what only Workshop.app sends (fromAppOnly): the app this runs inside (security.ts)
   key: DeviceKey;
-  person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
+  person?(): string | undefined; // this Mac's person key, once Workshop.app has made it
   handover?(): Handover | undefined; // the key from before rc.6's handover, until it is done (handover.ts)
   host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined };
   executors: Executor[];
@@ -388,14 +389,14 @@ export interface ShellParts {
   allow?: Allow; // who may talk to this Mac: the tailnet, unless a test says otherwise
   version?: string;
   restarter?: Restarter; // the installed app's agent: it restarts once the app here holds a new version
-  update?(): Promise<Record<string, unknown>>; // taskbox update here: Taskbox's Sparkle checks now
-  about?(): Promise<MacPart>; // what taskbox about reads from this Mac (about.ts)
-  restart?(): void; // taskbox restart: ends this process cleanly, and launchd starts it again
+  update?(): Promise<Record<string, unknown>>; // workshop update here: Workshop's Sparkle checks now
+  about?(): Promise<MacPart>; // what workshop about reads from this Mac (about.ts)
+  restart?(): void; // workshop restart: ends this process cleanly, and launchd starts it again
   connect?: Connector; // Connect GitHub in the person's browser (setup/github.ts)
   data?: DataDeps; // Tart, for Remove's VMs and images (remove-data.ts)
   githubKey?: { forget(): void }; // the GitHub App's key, which Remove deletes (setup/github.ts)
   made?(a: Agent): void; // the agent, before it starts: the restarter reads its model from it
-  // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (taskbox quit).
+  // After Quit has stopped everything: the process exits 0, so launchd leaves it stopped (workshop quit).
   exit?(): void;
 }
 
@@ -413,7 +414,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     ...(p.restart ? { restart: p.restart } : {}),
     ...(u ? { restartDue: () => u.restartDue() } : {}),
     ...(p.connect ? { connect: p.connect } : {}),
-    // Taskbox checks for updates, so with it closed here nothing would: say so rather than "checking".
+    // Workshop checks for updates, so with it closed here nothing would: say so rather than "checking".
     update: p.update ? async () => (made && made.appOpen > 0 ? p.update!() : { ok: false, why: say("update.app-closed", { mac: await p.host.name() }) }) : async () => ({ ok: false, why: say("update.not-installed", { mac: await p.host.name() }) }),
   });
   made = agent;
@@ -465,6 +466,8 @@ export async function runAgent(exe: string): Promise<never> {
   const live = { secrets: (): Iterable<string> => [] };
   const log = agentLog(paths.log, () => realClock.now(), { known: () => live.secrets() });
   keepRunning((event, f) => void process.on(event, f), log);
+  // TEMPORARY, the rename release only (old-name.ts): the old name's settings carried, its folder deleted.
+  for (const line of carryOldSettings(home, paths.dir)) log(line);
   // Its app gone, or not the installed one: it stops cleanly and stays stopped; the app starts it again (placement.ts).
   let shell: Awaited<ReturnType<typeof startShell>> | undefined;
   let leaving = false;
@@ -480,7 +483,7 @@ export async function runAgent(exe: string): Promise<never> {
   void watchBundle();
   realClock.every(10_000, () => void watchBundle());
   const store = join(paths.dir, "app");
-  // What taskbox's own updater kept, up to v4.0.0-rc.5: Sparkle updates the app now.
+  // What Workshop's own updater kept, up to v4.0.0-rc.5: Sparkle updates the app now.
   if (!DEV) dropOldUpdater(store, paths.marker);
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
@@ -503,8 +506,8 @@ export async function runAgent(exe: string): Promise<never> {
   };
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
-  // Only ever the app the running engine is inside: never another Taskbox.app found in ~/Applications. A
-  // release checks it is Taskbox signed by taskbox's team before it runs it; a dev build's app holds a stand-in key.
+  // Only ever the app the running engine is inside: never another Workshop.app found in ~/Applications. A
+  // release checks it is Workshop signed by Workshop's team before it runs it; a dev build's app holds a stand-in key.
   const app = bundleOf(exe) ?? "";
   const trust: AppTrust = DEV ? "stand-in" : "release";
   const host = { ...base, facts: async () => {
@@ -558,7 +561,7 @@ export async function runAgent(exe: string): Promise<never> {
       about: () =>
         readMac({
           run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app, cli: DEV ? exe : CLI_LINK,
-          ...(DEV ? {} : { pkgId: "is.seams.taskbox" }),
+          ...(DEV ? {} : { pkgId: "is.seams.workshop" }),
           tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => base.tailnetAddress(),
         }),
     });

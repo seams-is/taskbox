@@ -1,5 +1,5 @@
-// GitHub's installation, read again: no webhook tells taskbox when the person changes the App's installation on
-// GitHub (its repositories, uninstalled, suspended), so taskbox reads it each time the need is judged and when the
+// GitHub's installation, read again: no webhook tells Workshop when the person changes the App's installation on
+// GitHub (its repositories, uninstalled, suspended), so Workshop reads it each time the need is judged and when the
 // person looks. What's shown is always the last read, with when; a failed read is an error, never the old answer.
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
@@ -27,7 +27,7 @@ class FakeGithub {
   suspended = false;
   repos = 2;
   reachable = true;
-  publicGroup = false; // the taskbox runner group lets public repositories in
+  publicGroup = false; // the Workshop runner group lets public repositories in
   reads = 0;
   gate?: Promise<void>; // GitHub slow to answer, until the test lets it
   fetch = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -43,7 +43,7 @@ class FakeGithub {
       return Response.json({ token: "ghs_test", expires_at: "2026-12-08T11:00:00Z" }, { status: 201 });
     }
     if (path === "/installation/repositories") return Response.json({ total_count: this.repos, repositories: [] });
-    if (path === "/orgs/an-org/actions/runner-groups") return Response.json({ runner_groups: [{ id: 3, name: "taskbox", default: false, allows_public_repositories: this.publicGroup }] });
+    if (path === "/orgs/an-org/actions/runner-groups") return Response.json({ runner_groups: [{ id: 3, name: "workshop", default: false, allows_public_repositories: this.publicGroup }] });
     return new Response("", { status: 404 });
   };
 }
@@ -118,13 +118,13 @@ describe("GitHub's runner group and the App's rights, read with the installation
     const x = await box();
     x.gh.publicGroup = true;
     await resumeNeeds(x.a.agent, x.h, x.clock.now());
-    expect(x.need()).toMatchObject({ state: "waiting-on-you", detail: say("github.group-public", { group: "taskbox", org: "an-org", url: "https://github.com/organizations/an-org/settings/actions/runner-groups/3" }) });
+    expect(x.need()).toMatchObject({ state: "waiting-on-you", detail: say("github.group-public", { group: "workshop", org: "an-org", url: "https://github.com/organizations/an-org/settings/actions/runner-groups/3" }) });
     x.gh.publicGroup = false;
     await resumeNeeds(x.a.agent, x.h, x.clock.now() + 15_000);
     expect(x.need().state).toBe("done");
   });
 
-  test("an App made with Contents read by an earlier taskbox is replaced: connect makes a new one, and says where to delete the old", () => {
+  test("an App made with Contents read by an earlier Workshop is replaced: connect makes a new one, and says where to delete the old", () => {
     const list = [{ id: 9, account: "an-org", accountType: "Organization", selection: "selected", permissions: { ...RIGHTS, contents: "read" }, suspended: false }];
     const p = installationProblem(list, { org: "an-org", slug: "the-app" });
     expect(p).toMatchObject({ remake: true, why: say("github.old-rights", { slug: "the-app", org: "an-org", url: "https://github.com/organizations/an-org/settings/apps/the-app/advanced" }) });
@@ -132,7 +132,7 @@ describe("GitHub's runner group and the App's rights, read with the installation
 });
 
 describe("GitHub's installation, read again", () => {
-  test("the stuck case: installed on All repositories, then changed to selected on GitHub: taskbox status reads it again and shows Active", async () => {
+  test("the stuck case: installed on All repositories, then changed to selected on GitHub: workshop status reads it again and shows Active", async () => {
     const x = await box();
     x.gh.selection = "all";
     await resumeNeeds(x.a.agent, x.h, x.clock.now());
@@ -146,7 +146,7 @@ describe("GitHub's installation, read again", () => {
     x.gh.gate = new Promise((r) => (open = r));
     const at = new Date(x.clock.now()).toTimeString().slice(0, 5);
     expect(await x.go("status")).toBe(0);
-    expect(x.out.find((l) => l.includes("GitHub jobs"))).toBe(`  GitHub jobs: Waiting for setup, the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}, checked ${at}  [taskbox connect github]`);
+    expect(x.out.find((l) => l.includes("GitHub jobs"))).toBe(`  GitHub jobs: Waiting for setup, the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}, checked ${at}  [workshop connect github]`);
     open();
     await settle();
     expect(x.need().state).toBe("done");
@@ -167,7 +167,7 @@ describe("GitHub's installation, read again", () => {
     const x = await box();
     await resumeNeeds(x.a.agent, x.h, x.clock.now());
     expect(x.need().state).toBe("done");
-    x.gh.installed = false; // uninstalled on GitHub while taskbox wasn't running
+    x.gh.installed = false; // uninstalled on GitHub while Workshop wasn't running
     x.a.agent.apply({ type: "agent-started", version: "4.0.0", alive: [] });
     expect(x.need().state).toBe("doing");
     expect(warmUnwanted(x.a.agent.model)).toMatch(/waiting for setup/);
@@ -177,7 +177,7 @@ describe("GitHub's installation, read again", () => {
     expect(warmUnwanted(x.a.agent.model)).toMatch(/waiting for setup/);
   });
 
-  test("met, then the App is uninstalled or suspended on GitHub: taskbox notices within a minute and says what to do", async () => {
+  test("met, then the App is uninstalled or suspended on GitHub: Workshop notices within a minute and says what to do", async () => {
     const x = await box();
     await resumeNeeds(x.a.agent, x.h, x.clock.now());
     expect(x.row().state).toBe("active");
@@ -235,7 +235,7 @@ describe("GitHub's installation, read again", () => {
       x.clock.t += 60_000;
       await resumeNeeds(x.a.agent, x.h, x.clock.now());
     }
-    // taskbox retries it by itself: Error, saying so, and not under Needs you, where nothing could be done.
+    // Workshop retries it by itself: Error, saying so, and not under Needs you, where nothing could be done.
     expect(x.row()).toMatchObject({ state: "error", detail: "GitHub couldn't be reached (is this Mac online?): retrying each minute", action: "", needsYou: false, checked: x.clock.now() });
     expect(x.need().state).toBe("failed");
     expect(x.a.agent.view().needsYou).toEqual([]);
@@ -271,11 +271,11 @@ describe("GitHub's installation, read again", () => {
     await settle();
     expect(x.gh.reads).toBe(n + 1);
     expect(await x.go("check")).toBe(0);
-    expect(x.out.at(-1)).toBe(`box: GitHub jobs: the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}. Fix: taskbox connect github`);
+    expect(x.out.at(-1)).toBe(`box: GitHub jobs: the-app: it can reach All repositories. Choose Only select repositories at ${SETTINGS}. Fix: workshop connect github`);
   });
 });
 
-describe("taskbox connect github, through the engine", () => {
+describe("workshop connect github, through the engine", () => {
   test("for the org it's connected to: no new App; the page that fixes it opens, and it follows the engine until GitHub says it's right", async () => {
     const x = await box({ connect: true, tty: true });
     x.gh.selection = "all";
@@ -297,7 +297,7 @@ describe("taskbox connect github, through the engine", () => {
     const x = await box({ connect: true, tty: true, answer: "another-org" });
     const run = x.go("connect", "github");
     await until(() => x.need().state === "waiting-for-browser" && x.opened.length === 1);
-    expect(x.opened[0]).toMatch(/taskbox-connect-.*start\.html$/);
+    expect(x.opened[0]).toMatch(/workshop-connect-.*start\.html$/);
     await x.clock.advance(CONNECT_WAIT_MS);
     expect(await run).toBe(1);
     expect(x.need()).toMatchObject({ state: "failed", org: "another-org", detail: say("connect.timeout", { org: "another-org" }) });
@@ -327,7 +327,7 @@ describe("taskbox connect github, through the engine", () => {
   });
 });
 
-describe("what taskbox says about GitHub", () => {
+describe("what Workshop says about GitHub", () => {
   test("is words for people: no detail names a command, the action carries it", async () => {
     const x = await box();
     const said: string[] = [];
@@ -344,6 +344,6 @@ describe("what taskbox says about GitHub", () => {
     await look();
     x.gh.reachable = false;
     await look();
-    expect(said.filter((t) => /taskbox [a-z]/.test(t))).toEqual([]);
+    expect(said.filter((t) => /workshop [a-z]/.test(t))).toEqual([]);
   });
 });

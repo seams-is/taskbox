@@ -1,5 +1,5 @@
 // A person's proof: Touch ID or the login password at a Mac, as a signature by that Mac's person key (keys.ts)
-// over what the person said yes to. Taskbox.app makes it (app/Sources/PersonKey.swift); the box that acts checks
+// over what the person said yes to. Workshop.app makes it (app/Sources/PersonKey.swift); the box that acts checks
 // it here. Every Mac has a person key, so there is no other way to say yes. The caller's
 // word that a person was there counts for nothing: approve, deny, confirm-code, set-up-again and remove each
 // need this proof, from the Mac the request comes from, about this box, this action and this item, made just now.
@@ -15,7 +15,7 @@ import { SKEW_MS } from "../engine/index.ts";
 import { signsInProcess } from "./sshsig.ts";
 import { say } from "../copy/copy.ts";
 
-export const PERSON_NS = "taskbox-person";
+export const PERSON_NS = "workshop-person";
 export const PERSON_ACTIONS = ["approve", "deny", "confirm-code", "set-up-again", "remove", "set-whole-mac", "set-offers", "set-export"] as const;
 export type PersonAction = (typeof PERSON_ACTIONS)[number];
 // The actions that always need the proof; set-offers and set-export need it only to lower a setting, which the engine judges.
@@ -38,12 +38,12 @@ export interface Proof {
   action: ProofAction;
   id: string; // the item (approve, deny), the peer (confirm-code), or the box (set-up-again, remove; BOX;everything for Remove everything)
   at: number;
-  sig: string; // armoured SSH signature of text(proof), under taskbox-person, with the user-present flag
+  sig: string; // armoured SSH signature of text(proof), under workshop-person, with the user-present flag
 }
 
 // The bytes signed: one field a line. Every field is a name, an id or a number, none of which holds a newline.
 // not copy: what a person's key signs
-export const proofText = (p: Omit<Proof, "sig">): string => `taskbox-person v1\n${p.mac}\n${p.on}\n${p.action}\n${p.id}\n${p.at}\n`;
+export const proofText = (p: Omit<Proof, "sig">): string => `workshop-person v1\n${p.mac}\n${p.on}\n${p.action}\n${p.id}\n${p.at}\n`;
 
 export const needsPerson = (c: { type: string }): c is { type: (typeof ALWAYS)[number] } => (ALWAYS as readonly string[]).includes(c.type);
 

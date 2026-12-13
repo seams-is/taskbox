@@ -9,14 +9,14 @@
 #   DEVELOPER_ID_P12, DEVELOPER_ID_P12_PASSWORD  the Developer ID Application and Installer identities, one .p12
 #   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER     the App Store Connect API key (.p8) that notarizes
 #   DEVELOPER_ID_PROFILE                         the app's Developer ID provisioning profile, with Keychain Sharing:
-#                                                in developer.apple.com, Identifiers: is.seams.taskbox with Keychain
+#                                                in developer.apple.com, Identifiers: is.seams.workshop with Keychain
 #                                                Sharing on; Profiles: Developer ID, for it; download the .provisionprofile
 # Sparkle's key is not here: it stays in your login Keychain, and you sign each release with release/publish.ts.
 # Settings: the release environment runs only from v* tags (no approval step: publishing the draft is the step);
 # main takes changes only by PR, with CI passing, and is never force-pushed or deleted.
 set -euo pipefail
 # The repo: release/appcast.ts REPO (test/sources.test.ts keeps them the same).
-REPO=seams-is/taskbox
+REPO=seams-is/workshop
 # What the release run needs, and the checks main takes changes only with: the one list of each.
 SECRETS="DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER DEVELOPER_ID_PROFILE"
 REQUIRED_CHECKS="app compiled test typecheck"
@@ -45,7 +45,7 @@ trap on_exit EXIT
 try() { "$@" || fail "the GitHub call didn't work (its message is above). Check you can administer $REPO (gh auth status, then gh repo view $REPO), then run this again: it sets the same values."; }
 
 # Only from an up-to-date main (release/clone.ts); release/setup.ts checked it already when it runs this.
-if [ "${TASKBOX_CLONE_CHECKED:-}" != 1 ]; then
+if [ "${WORKSHOP_CLONE_CHECKED:-}" != 1 ]; then
   CURRENT="checking this clone"
   if command -v bun > /dev/null; then
     BUN=bun
@@ -154,7 +154,7 @@ else
   ask_file p8 "Path to the App Store Connect API key (AuthKey_XXXX.p8)"
   ask_text kid "Its Key ID"
   ask_text iss "Its Issuer ID"
-  ask_file prof "Path to the app's Developer ID provisioning profile (is.seams.taskbox, Keychain Sharing; a .provisionprofile)"
+  ask_file prof "Path to the app's Developer ID provisioning profile (is.seams.workshop, Keychain Sharing; a .provisionprofile)"
 
   # Everything is read and checked before anything is stored: a mistake costs nothing.
   b64 p12b64 "$p12"

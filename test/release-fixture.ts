@@ -23,11 +23,11 @@ export const ASSET = new TextEncoder().encode("tailscale build");
 export function statementFor(version: string, over: Partial<Statement> = {}): Statement {
   return {
     v: 1,
-    name: "taskbox",
+    name: "workshop",
     version,
     channel: channelOf(version),
     tag: `v${version}`,
-    tarball: `taskbox-v${version}.tar.gz`,
+    tarball: `workshop-v${version}.tar.gz`,
     sha256: sha(TGZ),
     tree: "a".repeat(40),
     assets: { "tailscale-1.104.5.tar.gz": sha(ASSET) },

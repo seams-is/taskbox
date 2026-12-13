@@ -1,4 +1,4 @@
-// Every taskbox command in the README's code blocks, run in order against the CLI and a real agent: two
+// Every Workshop command in the README's code blocks, run in order against the CLI and a real agent: two
 // paired Macs, a git repo, a folder to serve. A README example that is refused, or fails, fails here.
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts"
 
 export function examples(md: string): string[][] {
   const blocks = md.split("```").filter((_, i) => i % 2 === 1);
-  return blocks.flatMap((b) => b.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("taskbox ")).map((l) => l.split(/\s+/).slice(1)));
+  return blocks.flatMap((b) => b.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("workshop ")).map((l) => l.split(/\s+/).slice(1)));
 }
 
 test.serial("every README example works", async () => {
@@ -30,7 +30,7 @@ test.serial("every README example works", async () => {
       const n = c.out.length;
       const exit = await c.go(...argv);
       if (argv[0] === "pair") {
-        // Each Mac's person types the other's code in Taskbox's menu, with Touch ID or the password.
+        // Each Mac's person types the other's code in Workshop's menu, with Touch ID or the password.
         const mine = c.out.join("\n").match(/Code (\d{3}) (\d{3})/)?.slice(1).join("") ?? "";
         expect((await confirm(here, "mac-b", box.agent.pairing()[0]!.code)).ok).toBe(true);
         expect((await confirm(box, "mac-a", mine)).ok).toBe(true);

@@ -46,7 +46,7 @@ function world() {
   const origin = join(top, "origin.git");
   sh(top, "init", "-q", "--bare", "-b", "main", origin);
   const clone = join(top, "clone");
-  // origin reads as GitHub's taskbox, and git takes it to the bare repo.
+  // origin reads as GitHub's workshop, and git takes it to the bare repo.
   sh(top, "clone", "-q", origin, clone);
   sh(clone, "config", `url.${origin}.insteadOf`, GITHUB);
   sh(clone, "remote", "set-url", "origin", GITHUB);
@@ -79,9 +79,9 @@ test("origin as https, ssh or scp-like, with or without .git, is this repo", asy
 test("a clone of another repo, or none: says which, and stops there", async () => {
   const w = world();
   const fix = `releases run from a clone of ${REPO} (git clone https://github.com/${REPO}.git), on an up-to-date main`;
-  sh(w.clone, "remote", "set-url", "origin", `${SSH}:seams-is/taskbox-archive.git`);
+  sh(w.clone, "remote", "set-url", "origin", `${SSH}:seams-is/workshop-archive.git`);
   writeFileSync(join(w.clone, "new.txt"), "");
-  expect(await cloneProblems(w.git)).toEqual([`this clone is a clone of seams-is/taskbox-archive: ${fix}`]);
+  expect(await cloneProblems(w.git)).toEqual([`this clone is a clone of seams-is/workshop-archive: ${fix}`]);
   sh(w.clone, "remote", "set-url", "origin", w.origin);
   expect(await cloneProblems(w.git)).toEqual([`this clone has origin ${w.origin}: ${fix}`]);
   sh(w.clone, "remote", "remove", "origin");

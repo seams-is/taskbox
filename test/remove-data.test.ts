@@ -1,17 +1,17 @@
-// Remove everything deletes only what is provably taskbox's in ~/.tart, with a fake Tart in a made-up home: VMs by
-// taskbox's names (now and in v2 and v3), images of the repositories versions.json pins (by digest now, by :latest
+// Remove everything deletes only what is provably Workshop's in ~/.tart, with a fake Tart in a made-up home: VMs by
+// Workshop's names (now and in v2 and v3), images of the repositories versions.json pins (by digest now, by :latest
 // before v4.0.0-rc.6). The person's VMs and images are never touched. Keep my data deletes nothing and lists what stays.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { classify, type DataDeps, pathOf, PINNED, removeData, taskboxVm } from "../src/shell/remove-data.ts";
+import { classify, type DataDeps, pathOf, PINNED, removeData, workshopVm } from "../src/shell/remove-data.ts";
 import { lifecycle, removedDataFile } from "../src/shell/lifecycle.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { proofId } from "../src/shell/person.ts";
 import type { Fact } from "../src/engine/index.ts";
 import { tmp } from "./tmpclean.ts";
 
-const root = tmp("tb-remove-data-");
+const root = tmp("wk-remove-data-");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const UBUNTU = PINNED.find((p) => p.includes("/ubuntu@"))!;
@@ -43,8 +43,8 @@ function fakeTart(names: { Name: string; Running?: boolean }[], o: { refuse?: st
 }
 
 const MINE = [
-  { Name: "tb-j1", Running: true },
-  { Name: "tb-warm-1a2b3c4d" },
+  { Name: "wk-j1", Running: true },
+  { Name: "wk-warm-1a2b3c4d" },
   { Name: "job-j_abcdefgh" }, // v3's job VM
   { Name: "base-macos-0123456789ab-0123456789ab" }, // v3's tool base
   { Name: "job-m3x9k2ab-1a2b3c" }, // v2's job VM
@@ -65,19 +65,19 @@ const THEIRS = [
   { Name: "ghcr.io/cirruslabs/ubuntu" }, // a local VM someone named so: no tag, not an image
 ];
 
-describe("which VMs and images are taskbox's", () => {
-  test("taskbox's names, now and in v2 and v3; nothing else", () => {
-    for (const n of ["tb-j1", "tb-warm-1a2b3c4d", "job-j_abcdefgh", "base-linux-0123456789ab-0123456789ab", "job-m3x9k2ab-1a2b3c"]) expect(taskboxVm(n)).toBe(true);
-    for (const n of ["tb", "my-vm", "job-anything", "job-j_ABCDEFGH", "base-macos-xyz", "tb-../x"]) expect(taskboxVm(n)).toBe(false);
+describe("which VMs and images are Workshop's", () => {
+  test("Workshop's names, now and in v2 and v3; nothing else", () => {
+    for (const n of ["wk-j1", "wk-warm-1a2b3c4d", "job-j_abcdefgh", "base-linux-0123456789ab-0123456789ab", "job-m3x9k2ab-1a2b3c"]) expect(workshopVm(n)).toBe(true);
+    for (const n of ["tb", "my-vm", "job-anything", "job-j_ABCDEFGH", "base-macos-xyz", "wk-../x"]) expect(workshopVm(n)).toBe(false);
   });
 
-  test("taskbox's images, pinned and old, are taskbox's; the person's VMs and other images aren't", () => {
+  test("Workshop's images, pinned and old, are Workshop's; the person's VMs and other images aren't", () => {
     const t = fakeTart([...MINE, ...THEIRS]);
     const p = classify([...MINE, ...THEIRS], t.home);
     expect(p.ours.map((e) => e.name).sort()).toEqual(MINE.map((m) => m.Name).sort());
     expect(p.notOurs.map((e) => e.name).sort()).toEqual(THEIRS.map((m) => m.Name).sort());
-    expect(p.running).toEqual(["tb-j1"]);
-    expect(p.ours.find((e) => e.name === "tb-j1")).toMatchObject({ path: join(t.home, "vms", "tb-j1"), bytes: expect.any(Number) });
+    expect(p.running).toEqual(["wk-j1"]);
+    expect(p.ours.find((e) => e.name === "wk-j1")).toMatchObject({ path: join(t.home, "vms", "wk-j1"), bytes: expect.any(Number) });
     expect(p.ours.find((e) => e.name === UBUNTU)!.path).toBe(join(t.home, "cache", "OCIs", UBUNTU.split("@")[0]!, UBUNTU.split("@")[1]!));
   });
 
@@ -91,20 +91,20 @@ describe("which VMs and images are taskbox's", () => {
 });
 
 describe("Remove's data step", () => {
-  test("Remove everything: stops what runs, deletes each of taskbox's, says each step, never touches the rest", async () => {
+  test("Remove everything: stops what runs, deletes each of Workshop's, says each step, never touches the rest", async () => {
     const t = fakeTart([...MINE, ...THEIRS]);
     const steps: string[] = [];
     const r = await removeData(t.deps, true, (s) => steps.push(s));
     expect(r.deleted.map((e) => e.name).sort()).toEqual(MINE.map((m) => m.Name).sort());
     expect(r.left).toEqual([]);
-    expect(t.calls.indexOf("stop tb-j1")).toBeLessThan(t.calls.indexOf("delete tb-j1"));
+    expect(t.calls.indexOf("stop wk-j1")).toBeLessThan(t.calls.indexOf("delete wk-j1"));
     for (const n of THEIRS) expect(t.calls.some((c) => c.endsWith(` ${n.Name}`))).toBe(false);
     expect([...t.listed.keys()].sort()).toEqual(THEIRS.map((m) => m.Name).sort());
     expect(steps).toHaveLength(MINE.length);
-    expect(steps[0]).toMatch(new RegExp(`^deleting taskbox's VMs and images: 1 of ${MINE.length} \\(\\d+ (KB|MB)\\)$`));
+    expect(steps[0]).toMatch(new RegExp(`^deleting Workshop's VMs and images: 1 of ${MINE.length} \\(\\d+ (KB|MB)\\)$`));
   });
 
-  test("keep my data: nothing deleted, taskbox's listed with sizes and paths", async () => {
+  test("keep my data: nothing deleted, Workshop's listed with sizes and paths", async () => {
     const t = fakeTart([...MINE, ...THEIRS]);
     const r = await removeData(t.deps, false, () => undefined);
     expect(t.calls).toEqual([]);
@@ -113,10 +113,10 @@ describe("Remove's data step", () => {
   });
 
   test("one Tart won't delete is left, with Tart's words, after one more try", async () => {
-    const t = fakeTart(MINE, { refuse: ["tb-warm-1a2b3c4d"] });
+    const t = fakeTart(MINE, { refuse: ["wk-warm-1a2b3c4d"] });
     const r = await removeData(t.deps, true, () => undefined);
-    expect(r.left).toEqual([expect.objectContaining({ name: "tb-warm-1a2b3c4d", why: "tb-warm-1a2b3c4d is busy" })]);
-    expect(t.calls.filter((c) => c === "delete tb-warm-1a2b3c4d")).toHaveLength(2);
+    expect(r.left).toEqual([expect.objectContaining({ name: "wk-warm-1a2b3c4d", why: "wk-warm-1a2b3c4d is busy" })]);
+    expect(t.calls.filter((c) => c === "delete wk-warm-1a2b3c4d")).toHaveLength(2);
   });
 
   test("Tart's list unread: nothing deleted, and why", async () => {

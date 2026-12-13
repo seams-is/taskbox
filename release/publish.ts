@@ -76,12 +76,12 @@ export async function check(d: Deps, version: string): Promise<Draft> {
   }
   const key = d.edKey;
   if (!key) throw new Stop("app/Info.plist in this clone pins no Sparkle key (SUPublicEDKey). Pull main, then run this again.");
-  d.out(`reading the key ${CHANNEL} pins for taskbox`);
+  d.out(`reading the key ${CHANNEL} pins for workshop`);
   const channel = await channelKeyProblem(d, key);
   if (channel) throw new Stop(`${channel}. Nothing was signed or published.`);
   const tag = `v${version}`;
-  const zipName = `Taskbox-${tag}.zip`;
-  const pkgName = `Taskbox-${tag}.pkg`;
+  const zipName = `Workshop-${tag}.zip`;
+  const pkgName = `Workshop-${tag}.pkg`;
   d.out(`reading the draft ${tag}`);
   const view = JSON.parse(await ghOut(d, ["release", "view", tag, "--json", "isDraft,assets"], `there's no release ${tag}`)) as { isDraft: boolean; assets: { name: string }[] };
   if (!view.isDraft) throw new Published(`${tag} is published already: there's nothing to publish`);
@@ -93,11 +93,11 @@ export async function check(d: Deps, version: string): Promise<Draft> {
   await ghOut(d, ["release", "download", tag, "--dir", dir, "--pattern", zipName, "--pattern", pkgName, "--pattern", FEED_ASSET], "the draft's files couldn't be downloaded");
   const draft: Draft = { version, tag, dir, zip: join(dir, zipName), pkg: join(dir, pkgName), feed: join(dir, FEED_ASSET), key };
 
-  d.out("checking the app: Developer ID of taskbox's team, notarized, stapled, this version, pinning this key");
+  d.out("checking the app: Developer ID of Workshop's team, notarized, stapled, this version, pinning this key");
   const unpacked = join(d.work, "app");
   await must(d, version, DITTO, ["-x", "-k", draft.zip, unpacked], "the zip couldn't be unpacked");
-  const app = join(unpacked, "Taskbox.app");
-  await must(d, version, CODESIGN, ["--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], "the app isn't signed by taskbox's Developer ID team");
+  const app = join(unpacked, "Workshop.app");
+  await must(d, version, CODESIGN, ["--verify", "--strict", "-R", `=${RELEASE_REQUIREMENT}`, app], "the app isn't signed by Workshop's Developer ID team");
   await must(d, version, SPCTL, ["--assess", "--type", "execute", app], "Gatekeeper refuses the app");
   await must(d, version, STAPLER, ["validate", app], "the app has no notarization ticket stapled");
   const plist = join(app, "Contents", "Info.plist");
@@ -107,9 +107,9 @@ export async function check(d: Deps, version: string): Promise<Draft> {
   if ((await read("SUPublicEDKey")) !== key) throw new Stop("the draft's app pins another Sparkle key than this clone's app/Info.plist. Pull main; if it still differs, delete the draft.");
   if ((await read("SURequireSignedFeed")) !== "true" || (await read("SUSignedFeedFailureExpirationInterval")) !== "0") throw new Stop("the draft's app doesn't require a signed feed (SURequireSignedFeed, SUSignedFeedFailureExpirationInterval 0). This is a bug to report.");
 
-  d.out("checking the pkg: Developer ID Installer of taskbox's team, notarized, stapled");
+  d.out("checking the pkg: Developer ID Installer of Workshop's team, notarized, stapled");
   const sig = await must(d, version, PKGUTIL, ["--check-signature", draft.pkg], "the pkg isn't signed");
-  if (!sig.includes(`Developer ID Installer:`) || !sig.includes(`(${TEAM})`)) throw new Stop(`the pkg isn't signed by taskbox's Developer ID Installer (${TEAM}). Delete the draft.`);
+  if (!sig.includes(`Developer ID Installer:`) || !sig.includes(`(${TEAM})`)) throw new Stop(`the pkg isn't signed by Workshop's Developer ID Installer (${TEAM}). Delete the draft.`);
   await must(d, version, SPCTL, ["--assess", "--type", "install", draft.pkg], "Gatekeeper refuses the pkg");
   await must(d, version, STAPLER, ["validate", draft.pkg], "the pkg has no notarization ticket stapled");
 
@@ -290,7 +290,7 @@ if (import.meta.main) {
   }
   await guardClone(false);
   const root = join(import.meta.dir, "..");
-  const work = tempWork("taskbox-publish-");
+  const work = tempWork("workshop-publish-");
   let tool: string | undefined;
   try {
     process.exitCode = await publish(

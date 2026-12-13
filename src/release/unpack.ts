@@ -1,11 +1,11 @@
-// Reading a release's tarball with no tool: only plain files and folders under "taskbox/" are taken;
+// Reading a release's tarball with no tool: only plain files and folders under "workshop/" are taken;
 // ownership, times and mode bits are ignored. A link, a device, a path with "..", or any other kind of entry refuses the whole tarball.
 
 // The words this module prints.
 const words = {
   unpackOctal: "a tar header has a number that isn't octal",
   unpackNotGzip: "the tarball isn't gzip",
-  unpackTooLarge: "the tarball unpacks larger than taskbox takes",
+  unpackTooLarge: "the tarball unpacks larger than Workshop takes",
   unpackEndsEarly: "the tarball ends early",
   unpackChecksum: "a tar header's checksum is wrong",
   unpackNotUstar: "the tarball isn't ustar",
@@ -13,9 +13,9 @@ const words = {
   unpackPaxTooBig: "the tarball's pax header is larger than git writes",
   unpackPaxMore: "the tarball's pax header holds more than a commit id",
   unpackNotPlain: (name: string) => `the tarball holds ${name}, which isn't a plain file or folder`,
-  unpackBadPath: (name: string) => `the tarball holds a path taskbox doesn't take: ${name}`,
+  unpackBadPath: (name: string) => `the tarball holds a path Workshop doesn't take: ${name}`,
   unpackFolderSize: "a tar folder has a size",
-  unpackTooMany: "the tarball holds more files than taskbox takes",
+  unpackTooMany: "the tarball holds more files than Workshop takes",
 } as const;
 
 export const MAX_UNPACKED = 300_000_000;
@@ -74,7 +74,7 @@ export function readTar(tgz: Uint8Array): { path: string; dir: boolean; data: Ui
     }
     if (type !== "0" && type !== "5") throw new Refused(words.unpackNotPlain(name.replace(/[^\x20-\x7e]/g, "?").slice(0, 80)));
     const parts = name.replace(/\/$/, "").split("/");
-    if (parts[0] !== "taskbox" || parts.some((p) => !PART.test(p))) throw new Refused(words.unpackBadPath(name.replace(/[^\x20-\x7e]/g, "?").slice(0, 80)));
+    if (parts[0] !== "workshop" || parts.some((p) => !PART.test(p))) throw new Refused(words.unpackBadPath(name.replace(/[^\x20-\x7e]/g, "?").slice(0, 80)));
     if (type === "5" && size !== 0) throw new Refused(words.unpackFolderSize);
     const start = off + 512;
     if (start + size > tar.length) throw new Refused(words.unpackEndsEarly);

@@ -1,4 +1,4 @@
-// The host executor: host jobs, run on the box itself as taskbox's account, and whole-Mac workspaces, which hold
+// The host executor: host jobs, run on the box itself as Workshop's account, and whole-Mac workspaces, which hold
 // the Mac for its separate whole-Mac account and run nothing here. The
 // code at a commit goes to a work folder, the command runs there with its logs streamed, and the outputs come back as one archive. The command's own exit is the result; a launch
 // that fails or is refused is Failed with a reason, never Done.
@@ -82,7 +82,7 @@ export class HostExecutor implements Executor {
   // A private item's notes (its commit, what failed) go to its own log only, never the Mac's.
   private note(run: HostRun, line: string): void {
     if (!run.ctx.item(run.id)?.private) run.ctx.log(`${run.id}: ${line}`, "info", { item: run.id });
-    appendLog(run.f, `taskbox: ${line}`, NOTE);
+    appendLog(run.f, `workshop: ${line}`, NOTE);
   }
 
   private async begin(run: HostRun): Promise<void> {
@@ -93,7 +93,7 @@ export class HostExecutor implements Executor {
     if (typeof o === "string") return this.failed(run, o);
     const bad = secretsProblem(this.d, it, o);
     if (bad) return this.failed(run, bad);
-    // Whole-Mac work is the person's, in its own account (setup's whole-mac step): nothing runs in taskbox's.
+    // Whole-Mac work is the person's, in its own account (setup's whole-mac step): nothing runs in Workshop's.
     if (it.wholeMac && o.command.length) return this.failed(run, say("whole.no-command-here", { id }));
     const no = await this.d.guard.room(id, { kind: "host", memoryGB: it.memoryGB });
     if (no) {
@@ -149,7 +149,7 @@ export class HostExecutor implements Executor {
         this.forget(id);
         if (run.cleaning) return;
         if (!started) return this.failed(run, say("job.didnt-start", { exit: exitText(exit) }));
-        // Ended by a signal taskbox didn't send (the person, macOS's memory killer): lost, never Done.
+        // Ended by a signal Workshop didn't send (the person, macOS's memory killer): lost, never Done.
         run.steps?.finish("code" in exit && exit.code === 0);
         if ("signal" in exit) {
           this.note(run, say("job.outside-signal", { exit: exitText(exit) }));
