@@ -21,8 +21,9 @@ const cleanups = new WeakMap<FakeMac, (() => void)[]>();
 const later = (fm: FakeMac, f: () => void) => void (cleanups.get(fm) ?? cleanups.set(fm, []).get(fm)!).push(f);
 
 // A test with its own fake Mac: its Macs stop and their folders go when it ends, pass or fail.
-export const e2e = (name: string, f: (fm: FakeMac) => Promise<void>, ms = 60_000) =>
-  test(name, async () => {
+// serial: never beside another test (bench.test.ts).
+export const e2e = (name: string, f: (fm: FakeMac) => Promise<void>, ms = 60_000, o: { serial?: boolean } = {}) =>
+  (o.serial ? test.serial : test)(name, async () => {
     const fm = new FakeMac();
     try {
       await f(fm);

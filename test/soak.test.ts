@@ -21,8 +21,9 @@ const SAMPLE = LONG ? 10 : 1;
 const HEAP_SLOPE = LONG ? 2_000 : 50_000;
 const LEAK = LONG ? 3 : 100;
 const RSS_RISE = 10e6;
-// Today a job's start-item comes about 70 ms after its submit (median; 300-500 ms at most), in the same turn: most
-// of it the engine copying the 5,000-item model for each change and the save. Checked only with TASKBOX_SOAK=1.
+// Today a job's start-item comes about 60 ms after its submit in CI (median; 300-500 ms at most), in the same turn:
+// the engine's steps over the 5,000-item model and the saves, with no structuredClone since #214 (67 ms with it).
+// Checked only with TASKBOX_SOAK=1.
 const START_MS = 100;
 
 interface Sample {

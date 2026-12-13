@@ -131,9 +131,10 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow?
 }
 
 // Follows this Mac's tailnet address: no listener while Tailscale is down, and a new one when the address
-// changes. sync() is called each turn. One read of Tailscale that fails or times out isn't Tailscale down: the
-// listener, and the log follows and transfers other Macs have open on it, stay until DOWN_READS in a row lack
-// the address.
+// changes. sync() is called after each read of Tailscale (service.ts): every 15 s, and each turn (5 s) while a
+// failed read is in doubt (host.ts TAILSCALE_EVERY_MS). One read that fails or times out isn't Tailscale down:
+// the listener, and the log follows and transfers other Macs have open on it, stay until DOWN_READS reads in a
+// row lack the address, 10 s after the first, as when every turn read it.
 export const DOWN_READS = 3;
 export function peerListener(agent: Agent, address: () => string | undefined, o: { port?: number; allow?: Allow; log(line: string): void }) {
   let cur: { at: string; server: ReturnType<typeof serve> } | undefined;

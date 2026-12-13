@@ -4,7 +4,7 @@
 // the install's own handlers. Nothing else changes the model: the CLI and peers send events here.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Clock, within } from "./clock.ts";
+import { type Clock, Ticker, within } from "./clock.ts";
 import {
   type Account, type By, type Code, type Command, create, load as loadOf, type JobProgress, progressProblem, STEP_NAME_MAX, idle, LOG_WAIT_MS, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
@@ -118,6 +118,8 @@ export interface AgentDeps {
   // How the OTLP export posts to the collector (otlp.ts): a test's own, or fetch.
   otlpFetch?: PostFetch;
   appStats?(pid: number): { footprint: number; uptime: number } | undefined;
+  // The process's one timer for periodic work (clock.ts), shared with the service's own jobs; else one of its own.
+  ticker?: Ticker;
 }
 
 // A VM of taskbox's, and what it is for, as taskbox vm list shows it.
@@ -181,8 +183,11 @@ export class Agent {
   readonly telemetry: Recorder;
   // The OTLP export to the collector the person set (otlp.ts), once a minute while one is set; off by default.
   readonly exporter: Exporter;
+  // The one timer: the turn, peer reads and the export here, the listener and the service's jobs beside them.
+  readonly ticker: Ticker;
 
   constructor(readonly d: AgentDeps) {
+    this.ticker = d.ticker ?? new Ticker(d.clock, TURN_MS);
     const app = d.appStats ?? otherStats;
     this.telemetry = new Recorder(d.clock.now(), d.stats ?? (() => readStats()), () => {
       const pid = [...this.appPids.keys()].at(-1);
@@ -249,9 +254,9 @@ export class Agent {
     if (o.loop !== false) {
       this.stepped = this.now;
       // Each timer is a sign of being awake, even while a slow turn runs on: only a gap between them is a sleep.
-      this.stops.push(this.d.clock.every(TURN_MS, () => (this.wake(), void this.turn())));
-      this.stops.push(this.d.clock.every(READ_EVERY_MS, () => void this.readPeers()));
-      this.stops.push(this.exporter.start());
+      this.stops.push(this.ticker.every(TURN_MS, () => (this.wake(), void this.turn())));
+      this.stops.push(this.ticker.every(READ_EVERY_MS, () => void this.readPeers()));
+      this.stops.push(this.exporter.start((ms, f) => this.ticker.every(ms, f)));
     }
   }
 

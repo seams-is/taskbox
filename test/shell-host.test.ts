@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
-import { CLOCK_EVERY_MS, FDESETUP, heldUp, TAILSCALE_DOWN_READS, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
+import { CLOCK_EVERY_MS, FDESETUP, heldUp, TAILSCALE_DOWN_READS, TAILSCALE_EVERY_MS, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
 import { tmp } from "./tmpclean.ts";
 
 const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
@@ -62,6 +62,32 @@ test("a blip in reading Tailscale isn't Tailscale down: only TAILSCALE_DOWN_READ
   expect(up(false)).toBe(false);
   expect(up(true)).toBe(true);
   expect(up(false)).toBe(true); // a new run of misses starts from none
+});
+
+test("Tailscale is read every 15 s; a failed read once it was up is read again each turn, and it's down 10 s after the first", async () => {
+  const m = { now: 0, reads: 0, up: true };
+  const run: Runner = async (argv) => {
+    if (!argv[0]!.endsWith("/Tailscale")) return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
+    m.reads++;
+    return m.up ? { code: 0, stdout: JSON.stringify({ BackendState: "Running", Self: { TailscaleIPs: ["100.64.0.1"] }, Peer: {} }), stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "not running", timedOut: false, tooBig: false };
+  };
+  const host = realHost(run, tmpdir(), () => OFFERS, () => 1, () => m.now, () => true, undefined, { exists: () => true });
+  const turn = async () => {
+    const f = await host.facts();
+    m.now += 5_000;
+    return f;
+  };
+  for (let i = 0; i < 3; i++) expect((await turn()).tailnet?.selfOnline).toBe(true);
+  expect([m.reads, host.tailnetReads(), host.tailnetAddress()]).toEqual([1, 1, "100.64.0.1"]);
+  m.up = false;
+  expect((await turn()).failing).not.toContain("tailscale"); // read at 15 s: in doubt
+  expect(host.tailnetAddress()).toBeUndefined();
+  for (let i = 2; i < TAILSCALE_DOWN_READS; i++) expect((await turn()).failing).not.toContain("tailscale");
+  expect((await turn()).failing).toContain("tailscale"); // the last read in a row, 10 s after the first
+  expect(m.reads).toBe(1 + TAILSCALE_DOWN_READS); // each turn while in doubt
+  for (let i = 0; i < 3; i++) await turn();
+  expect(m.reads).toBe(2 + TAILSCALE_DOWN_READS); // down: every 15 s again
+  expect(TAILSCALE_EVERY_MS).toBe(15_000);
 });
 
 test("the clock check: the time server's offset past 5 min fails it, read every 30 min, and no answer keeps the last reading", async () => {

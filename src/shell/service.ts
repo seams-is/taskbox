@@ -4,7 +4,7 @@ import { say } from "../copy/copy.ts";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { type Clock, realClock } from "./clock.ts";
+import { type Clock, realClock, Ticker } from "./clock.ts";
 import { realRun } from "./run.ts";
 import { busyWith, type Code, history, historyQuery, type NeedRec, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
@@ -373,12 +373,14 @@ async function report(a: Agent, on: string | undefined, by?: string): Promise<Re
 export interface ShellParts {
   paths: Paths;
   clock: Clock;
+  ticker?: Ticker; // the process's one timer (clock.ts), made before the agent so the bundle watch runs on it too
   uid: number;
   caller: CallerCheck; // who may send what only Taskbox.app sends (fromAppOnly): the app this runs inside (security.ts)
   key: DeviceKey;
   person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
   handover?(): Handover | undefined; // the key from before rc.6's handover, until it is done (handover.ts)
-  host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined };
+  // tailnetReads: how many times Tailscale has been read (host.ts): the listener counts a missing address in reads.
+  host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined; tailnetReads?(): number };
   executors: Executor[];
   transport: Transport;
   binding: Binding;
@@ -407,7 +409,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   let made: Agent | undefined;
   const notice = (t: string) => (made ? made.notice(t) : notify(t));
   const agent = new Agent({
-    paths: p.paths, clock: p.clock, self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), host: p.host, transport: p.transport, executors: p.executors,
+    paths: p.paths, clock: p.clock, ...(p.ticker ? { ticker: p.ticker } : {}), self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), host: p.host, transport: p.transport, executors: p.executors,
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, wait: (ms) => p.clock.sleep(ms), ...(p.data ? { data: p.data } : {}), ...(p.githubKey ? { githubKey: p.githubKey } : {}), ending: () => (made ? busyWith(made.model) : 0) }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
@@ -432,9 +434,13 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   };
   const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u, quit), p.log, { needs: fromAppOnly, check: p.caller });
   const peers = peerListener(agent, () => p.host.tailnetAddress(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), ...(p.allow ? { allow: p.allow } : {}), log: p.log });
+  // The listener follows each new read of Tailscale (every TAILSCALE_EVERY_MS, more often while a failure is in
+  // doubt: host.ts), so DOWN_READS counts reads; a host that doesn't count them is followed every turn.
+  let synced = p.host.tailnetReads?.();
   peers.sync();
-  const unsync = p.clock.every(TURN_MS, () => {
-    peers.sync();
+  const unsync = agent.ticker.every(TURN_MS, () => {
+    const reads = p.host.tailnetReads?.();
+    if (reads === undefined || reads !== synced) (synced = reads), peers.sync();
     void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(say("log.bug", { what: say("what.setup-steps"), why: (e as Error).message }), "bug"));
     void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message }), "bug"));
   });
@@ -477,8 +483,10 @@ export async function runAgent(exe: string): Promise<never> {
     await shell?.agent.halt(say("service.app-gone")).catch((e) => log(say("log.bug", { what: say("what.stopping-work"), why: (e as Error).message }), "bug"));
     process.exit(0);
   };
+  // The process's one timer (clock.ts): the agent's turn and every periodic job here share its wakeups.
+  const ticker = new Ticker(realClock, TURN_MS);
   void watchBundle();
-  realClock.every(10_000, () => void watchBundle());
+  ticker.every(2 * TURN_MS, () => void watchBundle());
   const store = join(paths.dir, "app");
   // What taskbox's own updater kept, up to v4.0.0-rc.5: Sparkle updates the app now.
   if (!DEV) dropOldUpdater(store, paths.marker);
@@ -548,7 +556,7 @@ export async function runAgent(exe: string): Promise<never> {
   const restarter = DEV || !app ? undefined : new Restarter({ run: realRun, app, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
-      paths, clock: realClock, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log, githubKey: realGithubSys.key,
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void ((agent = a), (live.secrets = () => a.liveSecrets())), exit: () => process.exit(0),
@@ -568,8 +576,8 @@ export async function runAgent(exe: string): Promise<never> {
   }
   agent = shell.agent;
   // GitHub jobs: one warm runner VM of each kind waits while they're offered (hub.ts).
-  realClock.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(say("log.bug", { what: say("what.runners"), why: (e as Error).message }), "bug")));
-  if (restarter) realClock.every(TURN_MS, () => void restarter.turn().catch((e) => log(say("log.bug", { what: say("what.app-here"), why: (e as Error).message }), "bug")));
+  ticker.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(say("log.bug", { what: say("what.runners"), why: (e as Error).message }), "bug")));
+  if (restarter) ticker.every(TURN_MS, () => void restarter.turn().catch((e) => log(say("log.bug", { what: say("what.app-here"), why: (e as Error).message }), "bug")));
   const stop = () => {
     shell!.stop();
     process.exit(0);
