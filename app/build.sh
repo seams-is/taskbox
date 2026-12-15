@@ -43,6 +43,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/La
 # ENGINE: one already compiled from this tree for a release (release/build.sh's), used as it is.
 if [ -n "${ENGINE:-}" ] && [ "$kind" = release ]; then cp "$ENGINE" "$app/Contents/Helpers/taskbox"
 else (cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null); fi
+# The engine's own fixed Mach-O UUID in place of stock bun's, before it is signed (scripts/engine-uuid.ts): macOS's
+# Local Network privacy and firewall decisions for it are then its own, kept across updates.
+"$bun" "$repo/scripts/engine-uuid.ts" "$app/Contents/Helpers/taskbox"
 # Sparkle without its XPC services: taskbox isn't sandboxed, and they are only for sandboxed apps.
 /usr/bin/ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
