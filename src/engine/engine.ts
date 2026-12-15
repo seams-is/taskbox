@@ -6,7 +6,7 @@ import { checkInvariants } from "./invariants.ts";
 import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup, type Why } from "./tables.ts";
 import { SKEW_MS } from "./time.ts";
 import { say } from "../copy/copy.ts";
-import type { Effect, Event, EventType, ItemState, Model } from "./types.ts";
+import type { Effect, Event, EventType, Item, ItemState, Model } from "./types.ts";
 import { isCommand, isCommandType, isFinal, NEEDS, SENDERS, SETUP_STEPS } from "./types.ts";
 
 // What a refusal or error is, for callers and the app to act on: stable, unlike its words (why), which may be
@@ -139,12 +139,14 @@ function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): stri
 }
 const isWhy = (id: string, x: { state: string; reason?: string }) => (x.reason ? say("engine.is-why", { id, state: x.state, reason: x.reason }) : say("engine.is", { id, state: x.state }));
 
+// Best class first, then oldest: the order W6 starts them in, with later ones backfilling.
+const itemOrder = (a: Item, b: Item) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1);
+
 function instances(m: Model, dim: RowDim): string[] {
   switch (dim) {
     case "item":
-      // Best class first, then oldest: the order W6 starts them in, with later ones backfilling.
       return Object.values(m.items)
-        .sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1))
+        .sort(itemOrder)
         .map((i) => i.id);
     case "service":
       return Object.keys(m.services);
@@ -161,7 +163,36 @@ function instances(m: Model, dim: RowDim): string[] {
   }
 }
 
+// Rows on items, per round: the items as the round began, by state. An item changes state only through fire,
+// which notes it in moved, and no row a round runs adds one (submit and W16 do, as one event's row; B.prune drops
+// them as the round's last row). test/engine-random.test.ts proves the rounds fire what stepScanningAll does.
+interface Round {
+  byState: Map<string, Item[]>;
+  moved: Set<string>;
+}
+function round(m: Model): Round {
+  const byState = new Map<string, Item[]>();
+  for (const it of Object.values(m.items)) {
+    const b = byState.get(it.state);
+    if (b) b.push(it);
+    else byState.set(it.state, [it]);
+  }
+  return { byState, moved: new Set() };
+}
+
+// Guards checked by the rows a step runs on every instance (all, below): what test/bench.test.ts counts.
+export const scan = { checked: 0 };
+
 export function step(m: Model, e: Event, now: number): Result {
+  return run(m, e, now, false);
+}
+// step as it scanned before the per-round indexes: every row on every item, sorted again for each row, and no
+// row skipped before its due time. Only for test/engine-random.test.ts, which proves both fire the same rows.
+export function stepScanningAll(m: Model, e: Event, now: number): Result {
+  return run(m, e, now, true);
+}
+
+function run(m: Model, e: Event, now: number, everything: boolean): Result {
   const no = authorize(m, e, now);
   if (no) return refuse(m, no, e);
   // Guards only read, so the model is copied when the first row fires: a tick that moves nothing copies nothing.
@@ -175,6 +206,7 @@ export function step(m: Model, e: Event, now: number): Result {
     const cur = stateOf(draft, r.dim, key);
     const to = r.to === KEEP ? cur : typeof r.to === "function" ? r.to(c) : r.to;
     fired.push(key ? `${r.id}(${key})` : r.id);
+    if (r.dim === "item") items?.moved.add(key);
     r.run?.(c);
     setState(draft, r.dim, key, to, now);
   };
@@ -186,15 +218,54 @@ export function step(m: Model, e: Event, now: number): Result {
     if (why) throw new Stop(say("engine.cascade-refused", { row: id, key, why: whyOf(why) }), true);
     fire(r, key, data);
   }
-  // Every row with this trigger, on every instance, whose guard passes.
+  // Every row with this trigger, on every instance, whose guard passes. A row on items walks, in instances()
+  // order, only the items in its from states as the round began and those that moved since, each checked again
+  // as it comes, just as a walk of every item would find them. A row whose due time (Row.idle) hasn't come, on
+  // the model as the step was given it, is skipped.
+  let items: Round | undefined;
+  const check = (r: Row, key: string): number => {
+    scan.checked++;
+    if (r.from.includes(stateOf(draft, r.dim, key)) && !r.guard?.(ctx(key))) {
+      fire(r, key);
+      return 1;
+    }
+    return 0;
+  };
+  const walkItems = (r: Row): number => {
+    const at = (items ??= round(draft));
+    const seen = new Set<string>();
+    const todo: Item[] = [];
+    const add = (id: string) => {
+      const it = draft.items[id];
+      if (it && !seen.has(id)) (seen.add(id), todo.push(it));
+    };
+    for (const s of r.from) for (const it of at.byState.get(s) ?? []) add(it.id);
+    for (const id of at.moved) add(id);
+    todo.sort(itemOrder);
+    let n = 0;
+    for (let i = 0; i < todo.length; i++) {
+      const moved = at.moved.size;
+      n += check(r, todo[i]!.id);
+      // What a fire moved, and comes later in the order, is checked too, as the walk of every item would.
+      if (at.moved.size > moved) {
+        const after: Item[] = [];
+        for (const id of at.moved) {
+          const it = draft.items[id];
+          if (it && !seen.has(id) && itemOrder(it, todo[i]!) > 0) (seen.add(id), after.push(it));
+        }
+        if (after.length) todo.push(...[...todo.splice(i + 1), ...after].sort(itemOrder));
+      }
+    }
+    return n;
+  };
   const all = (t: EventType): number => {
     let n = 0;
-    for (const r of ROWS.filter((x) => x.on.includes(t)))
-      for (const key of instances(draft, r.dim))
-        if (r.from.includes(stateOf(draft, r.dim, key)) && !r.guard?.(ctx(key))) {
-          fire(r, key);
-          n++;
-        }
+    items = undefined;
+    for (const r of ROWS.filter((x) => x.on.includes(t))) {
+      if (!everything && r.idle && draft === m && now <= r.idle(m)) continue;
+      if (r.dim === "item" && !everything) n += walkItems(r);
+      else for (const key of instances(draft, r.dim)) n += check(r, key);
+    }
     return n;
   };
   try {

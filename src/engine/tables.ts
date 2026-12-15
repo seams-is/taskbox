@@ -39,6 +39,9 @@ export interface Row {
   reaches?: readonly string[]; // a "to" worked out as the row fires: every state it may give (test/engine-random checks it)
   guard?: (c: Ctx) => Why | undefined;
   run?: (c: Ctx) => void;
+  // A row on time alone: up to this time it fires on no instance of this model. The engine asks it only of the
+  // model a step was given, never of one it is changing, so it may be kept per object (dueBy, below).
+  idle?: (m: Model) => number;
 }
 
 type Of<T extends EventType> = Extract<Event, { type: T }>;
@@ -760,6 +763,7 @@ const itemRows: Row[] = [
     // its record stays (B.prune). The shell deletes the folder; a read after that says why it's gone.
     id: "W.files", dim: "item", on: ["tick"], from: FINAL, to: KEEP,
     guard: (c) => (!item(c).filesGone && c.now - item(c).since > filesKeptMs(item(c)) ? undefined : "files-kept"),
+    idle: (m) => filesDue(m.items),
     run: (c) => {
       item(c).filesGone = true;
       c.out.push({ do: "remove-folder", id: c.key });
@@ -768,6 +772,35 @@ const itemRows: Row[] = [
 ];
 
 export const filesKeptMs = (it: Item) => (it.private ? PRIVATE_FILES_KEPT_MS : FILES_KEPT_MS);
+
+// What a time-only row works out from one part of the model, kept per object: a model is never changed in place
+// (step copies it before its first fire), so an object a step was given always gives the same answer.
+function dueBy<T extends object>(f: (x: T) => number): (x: T) => number {
+  const kept = new WeakMap<T, number>();
+  return (x) => {
+    let t = kept.get(x);
+    if (t === undefined) kept.set(x, (t = f(x)));
+    return t;
+  };
+}
+// Up to when W.files and B.prune have nothing to do: they fire once now is past it.
+const filesDue = dueBy((items: Model["items"]) => {
+  let t = Infinity;
+  for (const it of Object.values(items)) if (isFinal(it.state) && !it.filesGone) t = Math.min(t, it.since + filesKeptMs(it));
+  return t;
+});
+const itemsPruneDue = dueBy((items: Model["items"]) => {
+  let n = 0;
+  let t = Infinity;
+  for (const it of Object.values(items)) if (isFinal(it.state)) (n++, (t = Math.min(t, it.since + KEPT_MS)));
+  // More finished than KEPT_MAX: the oldest past it go now, whatever their age.
+  return n > KEPT_MAX ? -Infinity : t;
+});
+const servicesPruneDue = dueBy((services: Model["services"]) => {
+  let t = Infinity;
+  for (const s of Object.values(services)) if (!isOpenService(s.state)) t = Math.min(t, s.since + KEPT_MS);
+  return t;
+});
 
 // Why a checklist isn't one the engine takes: the shell cuts it to these limits (work/progress.ts) first.
 export function progressProblem(p: JobProgress): string | undefined {
@@ -1271,6 +1304,7 @@ const boxRows: Row[] = [
     // Finished work is kept 30 days, and at most 5,000 finished jobs: older records go, with their folders. The only
     // way an item or service leaves the model (invariant 2).
     id: "B.prune", dim: "box", on: ["tick"], from: ["box"], to: "box",
+    idle: (m) => Math.min(itemsPruneDue(m.items), servicesPruneDue(m.services)),
     guard: (c) => {
       const p = prunable(c.m, c.now);
       return p.items.length || p.services.length ? undefined : "nothing";

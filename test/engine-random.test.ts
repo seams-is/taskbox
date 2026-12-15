@@ -2,8 +2,8 @@
 // step refused for breaking an invariant (that would mean a guard let something through), the invariants hold
 // on the model as it stands, and every Mac's view shows one of the nine words.
 import { expect, test } from "bun:test";
-import { checkInvariants, type Event, type ItemSpec, type Model, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, stored, view, WORDS } from "../src/engine/index.ts";
-import type { Ctx, Row } from "../src/engine/tables.ts";
+import { checkInvariants, type Event, type ItemSpec, type Model, type Result, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, stepScanningAll, stored, view, WORDS } from "../src/engine/index.ts";
+import { type Ctx, KEEP, type Row } from "../src/engine/tables.ts";
 import { ACCOUNT, ALL_OFFERS, BOX, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
 
 function rng(seed: number) {
@@ -25,10 +25,11 @@ function freeze<T>(x: T): T {
   return x;
 }
 
-function walk(seed: number, steps: number, fired: Set<string>): { taken: number; refused: number } {
+// also: run beside each step of the walk, with the model and event it was given and what it gave. ids: the jobs'
+// ids, so a walk may keep many items at once.
+function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model, e: Event, now: number, res: Result) => void, ids = ["a", "b", "c", "d", "e"]): { taken: number; refused: number } {
   const r = rng(seed);
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
-  const ids = ["a", "b", "c", "d", "e"];
   const vms = ["warm-1", "warm-2", "tb-a", "tb-b", "own"];
   // From a box set up and paired with both Macs, so the walk spends its steps on work, not on setup.
   const start = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
@@ -146,6 +147,7 @@ function walk(seed: number, steps: number, fired: Set<string>): { taken: number;
     // Every 300 steps the person sets or clears the OTLP export (B.export), outside the draw of events.
     const e = i % 300 === 150 ? ({ type: "set-export", by: by(), ...(i % 600 === 150 ? { endpoint: "http://127.0.0.1:4318" } : {}) } as Event) : pick(events)();
     const res = step(freeze(m), e, now);
+    also?.(m, e, now, res);
     // What the shell saves on: exactly when what stored() gives changed.
     expect([e.type, res.storedChanged]).toEqual([e.type, JSON.stringify(stored(res.model)) !== JSON.stringify(stored(m))]);
     if (res.refused?.why.startsWith("would break")) throw new Error(`seed ${seed}, step ${i}, ${JSON.stringify(e)}: ${res.refused.why}`);
@@ -185,6 +187,120 @@ test.serial("random events never break an invariant", () => {
   const ids = new Set(ROWS.map((r) => r.id));
   expect(fired.size / ids.size).toBeGreaterThan(0.8);
 }, 120_000);
+
+// The rows' per-round indexes and due times (engine.ts) change nothing: at every step of these walks, step fires
+// the same rows in the same order, with the same effects, refusals and model, as a scan of every row on every
+// item. Its models are given to step again and again, so a due time kept for one is used as it would be. 40 ids
+// keep many items in each state at once, so one row moves an item into the states a later row of the round walks.
+const sameAsScanningAll = (m: Model, e: Event, now: number, res: Result) => {
+  const all = stepScanningAll(m, e, now);
+  expect([e.type, res.fired, res.effects, res.refused]).toEqual([e.type, all.fired, all.effects, all.refused]);
+  expect(res.model).toEqual(all.model);
+};
+test.serial("the rows fire what a scan of every item fires", () => {
+  const ids = Array.from({ length: 40 }, (_, i) => `j${i}`);
+  let compared = 0;
+  for (const seed of [3, 11, 2027]) walk(seed, 1500, new Set(), (...a) => (sameAsScanningAll(...a), compared++), ids);
+  expect(compared).toBe(4500);
+}, 120_000);
+
+// The same on boxes with dozens of jobs queued, asking and running in every class at once, and the steps that move
+// many of them in one go: asking turned off (W3, then W6 in the same round), a resume, a full disk, the clock
+// leaping past leases, cleanup deadlines, the files' 7 days and the records' 30.
+test.serial("the rows fire what a scan of every item fires, many jobs moving at once", () => {
+  let many = 0; // steps where rows fired on more than one item
+  for (const seed of [5, 8, 13, 21, 34]) {
+    const r = rng(seed);
+    const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+    const b = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    const ofState = (...states: string[]) => {
+      const xs = Object.values(b.m.items).filter((i) => states.includes(i.state));
+      return xs.length ? pick(xs).id : "none";
+    };
+    let n = 0;
+    const submit = (): Event => {
+      const kind = pick(["linux", "linux", "macos", "host"] as const);
+      const by = r() < 0.5 ? b.me() : b.from(pick([MAC_B, MAC_C]));
+      return { type: "submit", by, item: { id: `j${n++}`, kind, shape: "job", memoryGB: pick([4, 8]), rank: pick([0, 1, 2]) } };
+    };
+    const events: (() => Event)[] = [
+      submit,
+      submit,
+      () => ({ type: "tick" }),
+      () => ({ type: "pause", by: b.me() }),
+      () => ({ type: "resume", by: b.me(), generation: b.m.admission.generation }),
+      () => ({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, ask: r() < 0.5, vm: r() < 0.8 } }),
+      () => ({ type: "item-up", id: ofState("starting") }),
+      () => ({ type: "item-up", id: ofState("starting") }),
+      () => ({ type: "item-finished", id: ofState("running"), result: "exit 0" }),
+      () => ({ type: "cleaned-up", id: ofState("ending") }),
+      () => ({ type: "approve", by: b.me(), id: ofState("asking") }),
+      () => ({ type: "facts", facts: { failing: r() < 0.3 ? ["disk-hard"] : [] } }),
+      () => ({ type: "agent-started", version: "4.0.0", alive: Object.keys(b.m.items).filter(() => r() < 0.7) }),
+      () => ({ type: "woke", slept: pick([10 * M, 2 * H]) }),
+    ];
+    // Dozens queued while paused, so the resume and the first ticks move many.
+    b.ok({ type: "pause", by: b.me() });
+    for (let i = 0; i < 40; i++) b.send(submit());
+    for (let i = 0; i < 400; i++) {
+      b.at(pick([0, 0, S, M, 10 * M, 2 * H, 8 * 24 * H, 31 * 24 * H]));
+      const e = pick(events)();
+      const m = b.m;
+      const res = b.send(e);
+      sameAsScanningAll(m, e, b.now, res);
+      if (new Set(res.fired.map((f) => f.replace(/^[^(]*/, ""))).size > 1) many++;
+    }
+  }
+  expect(many).toBeGreaterThan(200);
+}, 120_000);
+
+// An item one row moves is walked by the later rows of the same round, in its place in the order: asking turned
+// off and VM jobs on in one go, x (best class) is let through (W3) and starts (W6) before y, which was waiting all
+// along.
+test("a row walks the items an earlier row of its round moved, in their place", () => {
+  const b = paired(installed({ ...ALL_OFFERS, ask: true }, MANY));
+  // y queued, then held by VM jobs turned off; x from mac-b asks.
+  b.ok({ type: "pause", by: b.me() });
+  b.submit({ id: "y", rank: 1 });
+  b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, ask: true, vm: false } });
+  b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
+  b.submit({ id: "x", kind: "host", rank: 0 }, b.from());
+  expect([b.item("x").state, b.item("y").state]).toEqual(["asking", "waiting"]);
+  const e: Event = { type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, ask: false } };
+  const m = b.m;
+  const res = b.ok(e);
+  expect(res.fired).toEqual(["B.offers", "W3(x)", "W6(x)", "W6(y)"]);
+  sameAsScanningAll(m, e, b.now, res);
+});
+
+// And one a fire moves into the states of the very row being walked, if it comes later in the order: no row does
+// that today, so a row made for this test does (a tick on items that, on y, ends x through its own row, W10): x
+// is walked between y and z, not left to the next round.
+test("a row walks the items its own fires moved, in their place", () => {
+  const b = installed(ALL_OFFERS, MANY);
+  for (const [id, rank] of [["y", 0], ["x", 1], ["z", 2]] as const) b.submit({ id, rank });
+  for (const id of ["y", "x", "z"]) b.ok({ type: "item-up", id });
+  for (const id of ["y", "z"]) b.ok({ type: "item-finished", id, result: "exit 0" });
+  expect([b.item("y").state, b.item("x").state, b.item("z").state]).toEqual(["ending", "running", "ending"]);
+  const test: Row = {
+    id: "T.ends", dim: "item", on: ["tick"], from: ["ending"], to: KEEP,
+    guard: (c) => (c.m.items[c.key]!.reason === "seen" ? "seen" : undefined),
+    run: (c) => {
+      c.m.items[c.key]!.reason = "seen";
+      if (c.key === "y") c.go("W10", "x", { to: "failed", reason: "ended by y" });
+    },
+  };
+  (ROWS as Row[]).push(test);
+  try {
+    const m = b.m;
+    const e: Event = { type: "tick" };
+    const res = b.ok(e);
+    expect(res.fired).toEqual(["T.ends(y)", "W10(x)", "T.ends(x)", "T.ends(z)"]);
+    sameAsScanningAll(m, e, b.now, res);
+  } finally {
+    (ROWS as Row[]).pop();
+  }
+});
 
 // A row that works out its state as it fires declares every state it may give (reaches), which the spec prints:
 // over the walks, each gives only states it declared, so the declaration can't drift from the code.
