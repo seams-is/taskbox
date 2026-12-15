@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Runner } from "../src/shell/run.ts";
 import type { Offers } from "../src/engine/index.ts";
-import { CLOCK_EVERY_MS, FDESETUP, heldUp, TAILSCALE_DOWN_READS, TAILSCALE_EVERY_MS, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
+import { CLOCK_EVERY_MS, FDESETUP, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS, realHost, SNTP, sntpOffsetMs, softnetReady, SYSCTL, timeServer } from "../src/shell/host.ts";
+import { heldUp, TAILSCALE_DOWN_READS, TAILSCALE_EVERY_MS, tailscaleNetwork } from "../src/shell/tailnet.ts";
 import { tmp } from "./tmpclean.ts";
 
 const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
@@ -20,8 +21,9 @@ function fakeMac() {
     if (argv[0] === "/usr/bin/sw_vers") return out("26.1");
     return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
   };
-  const host = realHost(run, tmpdir(), () => OFFERS, () => m.paired, () => m.now, () => m.softnet);
-  return { m, host };
+  const network = tailscaleNetwork({ run, now: () => m.now });
+  const host = realHost(run, tmpdir(), () => OFFERS, () => m.paired, () => m.now, () => m.softnet, undefined, network);
+  return { m, host, network };
 }
 
 test("memory pressure above normal for 10 min is reported as the memory check; back to normal clears it", async () => {
@@ -45,10 +47,10 @@ test("VM jobs without the pkg's Softnet is the softnet check; a file that isn't 
 });
 
 test("Macs talk only over the tailnet: without Tailscale up there is no address to answer on, and a paired Mac needs it", async () => {
-  const { m, host } = fakeMac();
+  const { m, host, network } = fakeMac();
   const f = await host.facts();
-  expect(host.tailnetAddress()).toBeUndefined();
-  expect(f.tailnet?.selfOnline).toBe(false);
+  expect(network.listen()).toBeUndefined();
+  expect(f.network?.selfOnline).toBe(false);
   expect(f.failing).not.toContain("tailscale");
   m.paired = 1;
   expect((await host.facts()).failing).toContain("tailscale");
@@ -71,17 +73,18 @@ test("Tailscale is read every 15 s; a failed read once it was up is read again e
     m.reads++;
     return m.up ? { code: 0, stdout: JSON.stringify({ BackendState: "Running", Self: { TailscaleIPs: ["100.64.0.1"] }, Peer: {} }), stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "not running", timedOut: false, tooBig: false };
   };
-  const host = realHost(run, tmpdir(), () => OFFERS, () => 1, () => m.now, () => true, undefined, { exists: () => true });
+  const network = tailscaleNetwork({ run, now: () => m.now, exists: () => true });
+  const host = realHost(run, tmpdir(), () => OFFERS, () => 1, () => m.now, () => true, undefined, network);
   const turn = async () => {
     const f = await host.facts();
     m.now += 5_000;
     return f;
   };
-  for (let i = 0; i < 3; i++) expect((await turn()).tailnet?.selfOnline).toBe(true);
-  expect([m.reads, host.tailnetReads(), host.tailnetAddress()]).toEqual([1, 1, "100.64.0.1"]);
+  for (let i = 0; i < 3; i++) expect((await turn()).network?.selfOnline).toBe(true);
+  expect([m.reads, network.reads(), network.listen()]).toEqual([1, 1, "100.64.0.1"]);
   m.up = false;
   expect((await turn()).failing).not.toContain("tailscale"); // read at 15 s: in doubt
-  expect(host.tailnetAddress()).toBeUndefined();
+  expect(network.listen()).toBeUndefined();
   for (let i = 2; i < TAILSCALE_DOWN_READS; i++) expect((await turn()).failing).not.toContain("tailscale");
   expect((await turn()).failing).toContain("tailscale"); // the last read in a row, 10 s after the first
   expect(m.reads).toBe(1 + TAILSCALE_DOWN_READS); // each turn while in doubt

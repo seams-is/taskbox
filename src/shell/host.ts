@@ -5,7 +5,8 @@ import { userInfo } from "node:os";
 import { say } from "../copy/copy.ts";
 import { realClock } from "./clock.ts";
 import type { Runner } from "./run.ts";
-import { namesIn, readTailnet, type StatusRead, type TailnetDeps, whoisIn } from "./tailnet.ts";
+import type { Network, NetworkRead } from "./network.ts";
+import { tailscaleNetwork } from "./tailnet.ts";
 import { type Account, type CheckId, type Facts, type Offers, SKEW_MS } from "../engine/index.ts";
 import type { Host } from "./agent.ts";
 
@@ -22,25 +23,6 @@ export const USERS_SETTINGS = "x-apple.systempreferences:com.apple.Users-Groups-
 export const SNTP = "/usr/bin/sntp";
 // The clock is read against the time server this often, not every turn: one UDP query.
 export const CLOCK_EVERY_MS = 30 * 60_000;
-// Tailscale's status is read this often (one tailscale status --json), not every turn: the turns between keep
-// the last read. While a failed read is in doubt (below) it is read every turn instead.
-export const TAILSCALE_EVERY_MS = 15_000;
-// One read of Tailscale that fails, times out or isn't Running isn't Tailscale down: once it was up, this Mac
-// says it's down (the tailscale check, the offline banner) only after this many reads in a row. The reads after
-// a failed one come each turn (TURN_MS, 5 s), so this is down after 10 s of failing reads, as when every turn
-// read it.
-export const TAILSCALE_DOWN_READS = 3;
-// doubt: the last read failed but it isn't down yet, so it is read again at the next turn.
-export function heldUp(reads = TAILSCALE_DOWN_READS): ((running: boolean) => boolean) & { doubt(): boolean } {
-  let down = 0; // reads in a row that found it not up
-  let seen = false; // up at some read since this process started
-  const up = (running: boolean) => {
-    down = running ? 0 : down + 1;
-    seen ||= running;
-    return running || (seen && down < reads);
-  };
-  return Object.assign(up, { doubt: () => seen && down > 0 && down < reads });
-}
 // FileVault rarely changes: read once an hour, and announced to peers (an unlock screen looks like Offline).
 export const FILEVAULT_EVERY_MS = 60 * 60_000;
 // Sleep settings and memory pressure move slowly (pressure only counts after PRESSURE_MS): read once a minute.
@@ -120,10 +102,12 @@ export interface SetupHost {
   accountGone(a: Account): Promise<boolean>;
   // This Mac's settings, read and never changed: each failed one with its fix, and each result to show plainly.
   checks(o: Offers): Promise<{ failed: string[]; shown: string[] }>;
+  // The network's setup step and check (network.ts health), as setup's tailscale step reads it.
   tailscale(): Promise<"up" | "no-app" | "not-up">;
-  // Tailscale's status, read now: the tailnet's machines, for Add a Mac (macs.ts).
-  tailnet?(): Promise<StatusRead>;
-  // Opens Tailscale, its checked installer or its App Store page, and says what the person does there.
+  // The network's machines, read now, for Add a Mac (macs.ts).
+  nearby?(): Promise<NetworkRead>;
+  // Opens what the network needs next (Tailscale, its checked installer or its App Store page), and says what the
+  // person does there.
   installTailscale?(): Promise<string>;
   tools(o: Offers): Promise<{ state: "done" | "failed"; detail: string }>;
   // GitHub read again; progress shows a read that's met while the runners download, so an old answer isn't left up.
@@ -137,19 +121,14 @@ export interface SetupHost {
 export interface SetupTools {
   tart(): Promise<{ ok: true; path: string; fetched: boolean } | { ok: false; why: string }>;
   github(progress?: (r: { state: "doing"; detail: string }) => void): Promise<{ state: "done" | "waiting-on-you" | "failed"; detail: string }>;
-  tailscale?: { open(): Promise<string>; up(): void }; // setup/tailscale.ts
 }
 
 export interface RealHost extends Host, SetupHost {
   name(): Promise<string>;
-  // This Mac's tailnet address at the last read: the only address taskbox answers other Macs on.
-  tailnetAddress(): string | undefined;
-  // How many times facts has read Tailscale: the listener follows each new read (service.ts).
-  tailnetReads(): number;
 }
 
-// tailscale: where the app is, for a test (tailnet.ts); the real one by default.
-export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, tailscale: Omit<TailnetDeps, "run"> = {}): RealHost {
+// network: how this Mac reaches others (network.ts): the facts' liveness, whois, and setup's step and check.
+export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, network: Network = tailscaleNetwork({ run, now })): RealHost {
   // The macOS version and the RAM can't change while this process runs: read once, when they answer.
   let version = 0;
   const macos = async () => {
@@ -177,20 +156,6 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     const s = Number.isFinite(bytes) && bytes > 0 ? undefined : statfsSync(home);
     space = { at: now(), free: Math.floor((s ? s.bavail * s.bsize : bytes) / 1e9) };
     return space.free;
-  };
-  const tailnet = () => readTailnet({ run, ...tailscale });
-  let address: string | undefined;
-  const tailnetUp = heldUp();
-  // Each turn's word from Tailscale: read again every TAILSCALE_EVERY_MS, or at once while a failure is in doubt.
-  let last: { at: number; t: StatusRead; up: boolean } | undefined;
-  let reads = 0;
-  const tailnetNow = async () => {
-    if (last && now() - last.at < TAILSCALE_EVERY_MS && !tailnetUp.doubt()) return last;
-    const t = await tailnet();
-    const running = t.ok && t.state.running;
-    address = running ? t.state.self : undefined;
-    reads++;
-    return (last = { at: now(), t, up: tailnetUp(running) });
   };
   let highSince: number | undefined;
   // The clock's last reading: off by more than SKEW_MS fails signed requests between Macs and Touch ID proofs.
@@ -220,20 +185,13 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     return highSince !== undefined && now() - highSince >= PRESSURE_MS;
   };
   const self: RealHost = {
-    tailnetAddress: () => address,
-    tailnetReads: () => reads,
     async name() {
       return (await read(run, [SCUTIL, "--get", "LocalHostName"])) ?? "this-mac";
     },
     async boot() {
       return (await read(run, [SYSCTL, "-n", "kern.boottime"])) ?? "";
     },
-    // A pairing ask's address, read fresh from Tailscale (asks are few: one per address at a time).
-    async whois(ip) {
-      const t = await tailnet();
-      if (!t.ok) throw new Error(`Tailscale: ${t.why}${t.detail ? `, ${t.detail}` : ""}`);
-      return whoisIn(t.state, ip);
-    },
+    ...(network.whois ? { whois: network.whois } : {}),
     async facts() {
       const o = offers();
       const failing: CheckId[] = [];
@@ -245,23 +203,20 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if ((o.vm || o.github) && !softnet()) failing.push("softnet");
       if ((o.vm || o.host || o.github) && (await pressureHigh())) failing.push("memory");
       if (await clockOff()) failing.push("clock");
-      const { t, up } = await tailnetNow();
-      const running = t.ok && t.state.running;
-      // Macs talk only over the tailnet: once this one is paired, it needs Tailscale up.
-      if (!up && paired() > 0) failing.push("tailscale");
+      const look = await network.look();
+      // Macs talk only over the network: once this one is paired, it needs the network up.
+      if (!look.up && paired() > 0) failing.push("tailscale");
       const sleeping = await sleeps();
       const ram = await ramGB();
-      const addresses: Record<string, boolean> = {};
-      if (t.ok) for (const p of t.state.peers) if (p.address) addresses[p.address] = p.online;
       const facts: Partial<Facts> & { addresses: Record<string, boolean>; names?: Record<string, string> } = {
         ...(free !== undefined && (o.vm || o.github) ? { disk: { free, need: DISK_VM_GB } } : {}),
         ramGB: Number.isFinite(ram) ? Math.floor(ram) : 0,
         failing,
         sleeps: sleeping,
         ...(await fileVault().then((on) => (on === undefined ? {} : { fileVault: on }))),
-        tailnet: { selfOnline: up, ...(running && t.state.linked === false ? { linked: false } : {}), peers: {} },
-        addresses,
-        ...(t.ok ? { names: namesIn(t.state) } : {}),
+        network: { selfOnline: look.up, ...(look.linked === false ? { linked: false } : {}), peers: {} },
+        addresses: look.online,
+        ...(look.names ? { names: look.names } : {}),
       };
       return facts;
     },
@@ -298,16 +253,13 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async openUsers() {
       await run([OPEN, USERS_SETTINGS], { limitMs: 10_000, maxBytes: 4_096 });
     },
-    tailnet,
+    nearby: network.nearby,
+    // taskbox about shows this word, so absent stays "no-app" here.
     async tailscale() {
-      const t = await tailnet();
-      const s = t.ok ? (t.state.running ? "up" : "not-up") : t.why === "no-app" ? "no-app" : "not-up";
-      if (s === "up") tools?.tailscale?.up();
-      return s;
+      const h = await network.health();
+      return h === "absent" ? "no-app" : h;
     },
-    async installTailscale() {
-      return tools?.tailscale ? tools.tailscale.open() : say("tailscale.install");
-    },
+    installTailscale: network.setup,
     // The pinned Tart, downloaded by hash into taskbox's own folder; Softnet is the pkg's.
     async tools() {
       if (!tools) return { state: "failed", detail: say("host.tart-unwired") };

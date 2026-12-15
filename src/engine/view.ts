@@ -291,7 +291,7 @@ export interface View {
 // old in time this Mac was awake and on the tailnet: "lost contact". None while this Mac is itself cut off: that
 // outage is its own, and its banner says so. Other Macs' work and GitHub jobs there are theirs to watch.
 export function lostContact(p: Peer, f: Facts, now: number, me: string): string[] {
-  if (p.pairing !== "paired" || !p.read || f.cut || !f.tailnet.selfOnline || awakeSince(f, p.read.at, now) < LOST_MS) return [];
+  if (p.pairing !== "paired" || !p.read || f.cut || !f.network.selfOnline || awakeSince(f, p.read.at, now) < LOST_MS) return [];
   return p.read.status.items.filter((i) => i.from === me && !isFinal(i.state)).map((i) => i.id);
 }
 
@@ -329,7 +329,7 @@ export function view(m: Model, now: number): View {
   for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: say("item.may-run-twice", { id, macs: macs.join(" and ") }) });
   if (mine.health === "failing") alarms.push({ kind: "failing", text: say("alarm.failing") });
   // This Mac's own outage, said as its own: Tailscale down here, or no working network under it.
-  const cut = m.facts.cut?.why ?? (!m.facts.tailnet.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired") ? "signed-out" : undefined);
+  const cut = m.facts.cut?.why ?? (!m.facts.network.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired") ? "signed-out" : undefined);
   const offline = cut && say(cut === "no-network" ? "alarm.no-network" : "alarm.offline");
   if (offline) alarms.push({ kind: "this-mac-offline", text: offline });
   return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: offline } : {}) };

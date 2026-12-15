@@ -17,7 +17,8 @@ import type { Plan } from "./remove-data.ts";
 import type { DeviceKey } from "./keys.ts";
 import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { type Envelope, type Message, seal } from "./wire.ts";
-import { host, Peers, type Reply, type Sent, unreachedWhy, type Whois } from "./peer.ts";
+import { host, Peers, type Reply, type Sent, unreachedWhy } from "./peer.ts";
+import type { Whois } from "./network.ts";
 import { needsPerson, type PersonAction, type Proof, proofProblem } from "./person.ts";
 import { type Handover, HANDOVER_FILES, handoverProblem } from "./handover.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
@@ -57,11 +58,11 @@ const sizeOf = (f: string) => {
 };
 
 // What the agent reads from this Mac. All of it read-only: taskbox changes no macOS setting.
-// addresses: each tailnet address Tailscale lists, online or not; names: each tailnet name's one address.
+// addresses: each address the network lists, online or not; names: each name's one address (network.ts Look).
 export interface Host {
   facts(): Promise<Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> }>;
   boot(): Promise<string>; // kern.boottime: tells a crash restart from a reboot
-  // Who Tailscale says is at a tailnet address: undefined if no machine there; throws if Tailscale can't say.
+  // Who the network says is at an address: undefined if no machine there; throws if it can't say (network.ts).
   whois?(address: string): Promise<Whois | undefined>;
 }
 
@@ -728,8 +729,8 @@ export class Agent {
     }
     const { addresses, names, ...facts } = f;
     if (addresses) this.peers.saw(addresses, names);
-    // The tailnet is read by address; the engine wants each paired Mac's name.
-    if (facts.tailnet && addresses) facts.tailnet = { ...facts.tailnet, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
+    // The network is read by address; the engine wants each paired Mac's name.
+    if (facts.network && addresses) facts.network = { ...facts.network, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
     // taskbox's own warnings (telemetry.ts): its memory or the app's past their lines, and a running job gone quiet.
     // Without the host's facts this turn, the checks it raised stand.
     const failing = facts.failing ? [...facts.failing] : this.model.facts.failing.filter((c) => !["taskbox-memory", "app-memory", "job-stuck"].includes(c));

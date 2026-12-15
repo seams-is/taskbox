@@ -15,7 +15,8 @@ import type { Proof } from "./person.ts";
 import { plain } from "./plain.ts";
 import { skKeyProblem } from "./sshsig.ts";
 import { hashFile } from "./work/order.ts";
-import { isTailscaleAddress } from "./tailnet.ts";
+import { isIP } from "node:net";
+import type { Whois } from "./network.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
 
 const PLACE_EVERY_MS = 5_000;
@@ -25,12 +26,6 @@ export const PENDING_MAX = 4; // pairings asked of this Mac at once, from differ
 export const BUCKET_SIZE = 6;
 export const BUCKET_EVERY_MS = 10_000;
 export const BUCKETS_MAX = 256;
-
-// What Tailscale says about the address a request came from: its machine name, and the account it's signed in as.
-export interface Whois {
-  name: string;
-  owner?: string;
-}
 
 // A refusal sent without a signature, to a request whose signature didn't check (or that this Mac wouldn't sign
 // for): words to show, and a code to pick the words by. Nothing that changes state is ever taken from one.
@@ -149,7 +144,9 @@ export class Peers {
     for (const peer of this.paired()) {
       const cur = this.a.shell.addresses[peer];
       const at = names[peer.toLowerCase()];
-      if (!cur || !at || !isTailscaleAddress(host(cur)) || online[host(cur)] !== undefined || host(cur) === at) continue;
+      // An address kept for a paired Mac is one the network allowed (net.ts urlOf, serve: IPv4 only), or a
+      // name: only an address can have moved.
+      if (!cur || !at || isIP(host(cur)) !== 4 || online[host(cur)] !== undefined || host(cur) === at) continue;
       void this.proveMove(peer, cur, at);
     }
   }

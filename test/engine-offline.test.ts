@@ -12,12 +12,12 @@ const job = (id: string, from: string, state: Row["state"] = "running", reason?:
 // A laptop (mac-c) paired with mac-b, which runs its work. Tailscale here is up and says mac-b is online.
 function laptop(): Box {
   const lap = paired(installed(undefined, undefined, MAC_C), [[MAC_B, KEY_B]]);
-  lap.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [MAC_B]: true } } } });
+  lap.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [MAC_B]: true } } } });
   return lap;
 }
 // One of the shell's turns: what Tailscale says, then a tick. linked false: up, with no working network under it.
 const turn = (b: Box, dt: number, linked = true) => {
-  b.at(dt).ok({ type: "facts", facts: { tailnet: { selfOnline: true, ...(linked ? {} : { linked: false }), peers: { [MAC_B]: true } } } });
+  b.at(dt).ok({ type: "facts", facts: { network: { selfOnline: true, ...(linked ? {} : { linked: false }), peers: { [MAC_B]: true } } } });
   return b.tick();
 };
 const lost = (b: Box) => view(b.m, b.now).alarms.filter((a) => a.kind === "lost-contact");
@@ -90,7 +90,7 @@ describe("lost contact", () => {
   test("signed out of Tailscale here: no lost contact either", () => {
     const lap = laptop();
     answer(lap, MAC_B, { items: [job("j", MAC_C)] });
-    for (let i = 0; i < 13; i++) lap.at(15 * S).ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
+    for (let i = 0; i < 13; i++) lap.at(15 * S).ok({ type: "facts", facts: { network: { selfOnline: false, peers: {} } } });
     expect(lost(lap)).toEqual([]);
     expect(view(lap.m, lap.now).banner).toBe("This Mac is offline: sign in to Tailscale");
   });

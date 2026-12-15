@@ -3,9 +3,7 @@
 import { dirname } from "node:path";
 import { networkInterfaces } from "node:os";
 import type { Child, Procs, RunOut, StartOpts } from "./proc.ts";
-
-// Once tailscaled runs the box routes it, and a VM must reach no tailnet address (loop.ts TAILNET_RANGE).
-export const TAILNET_RANGE = "100.64.0.0/10";
+import { VM_BLOCK } from "../network.ts";
 
 export interface TartConfig {
   bin: string; // the pinned tart, full path
@@ -26,14 +24,14 @@ export function boxAddresses(): string[] {
 
 // Softnet passes only a VM's IPv4 (and ARP): every IPv6 frame is dropped, so a VM has no ULA, link-local or
 // tailnet IPv6 to reach. Of IPv4 it passes only globally routable addresses unless a rule says otherwise, so the
-// LAN, link-local and 100.64/10 are out of reach already; the rules block them again by name, with the box's
-// own addresses and @host (the box both ways: an "out" rule makes Softnet stateful for every flow). DNS to
-// @host is blocked too: the box's resolver knows tailnet and VPN names. The guest asks PUBLIC_DNS instead
-// (vm.ts GUEST seal), over the internet like any other traffic.
+// LAN, link-local and 100.64/10 are out of reach already; the rules block them again by name (every network's
+// ranges, network.ts VM_BLOCK), with the box's own addresses and @host (the box both ways: an "out" rule makes
+// Softnet stateful for every flow). DNS to @host is blocked too: the box's resolver knows tailnet and VPN names.
+// The guest asks PUBLIC_DNS instead (vm.ts GUEST seal), over the internet like any other traffic.
 export const PUBLIC_DNS = ["1.1.1.1", "1.0.0.1"];
 export function netArgs(c: TartConfig, own = boxAddresses()): string[] {
   if (c.softnet === null) return [];
-  return ["--net-softnet", `--net-softnet-block=${[...own, TAILNET_RANGE, "@host"].join(",")}`];
+  return ["--net-softnet", `--net-softnet-block=${[...own, ...VM_BLOCK, "@host"].join(",")}`];
 }
 
 export interface TartVm {

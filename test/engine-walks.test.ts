@@ -53,7 +53,7 @@ describe("failure walks", () => {
     tick(41 * S);
     tick(3 * M);
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock the-box at its screen or through Screen Sharing" });
-    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
+    b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: true } } } });
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: unlock the-box at its screen or through Screen Sharing" });
     const other = pair2();
     other.box.ok({ type: "facts", facts: { fileVault: false } });
@@ -76,7 +76,7 @@ describe("failure walks", () => {
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake the-box, or turn its sleep off in System Settings" });
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
     // It boots to the login window: its Tailscale is up, taskbox isn't.
-    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: true } } } });
+    b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: true } } } });
     expect(word(b.m, b.now, BOX)?.word).toBe("Waiting for login");
     box.at(3 * M + 41 * S).ok({ type: "agent-started", version: "4.0.0", alive: [] });
     relay(box, b, BOX_KEY);
@@ -95,7 +95,7 @@ describe("failure walks", () => {
     answerBack(box, b);
     relay(box, b, BOX_KEY);
     // Two hours asleep: the box's clock jumps and it hears nothing; mac-b sees it go quiet.
-    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [BOX]: false } } } });
+    b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: false } } } });
     b.at(2 * H).ok({ type: "tick" });
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: expect.stringContaining("asleep") });
     const read = box.now;
@@ -310,12 +310,12 @@ describe("headlines of the combined states (section 6)", () => {
     expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update" });
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: -1, status: b.m.peers[BOX]!.read!.status });
     expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs an older version of taskbox than this Mac: check for updates on it (taskbox update the-box)", action: "Update" });
-    b.ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
+    b.ok({ type: "facts", facts: { network: { selfOnline: false, peers: {} } } });
     b.at(10 * M);
     const v = view(b.m, b.now);
     expect(v.banner).toBe("This Mac is offline: sign in to Tailscale");
     expect(v.peers[0]?.reach).toBe("stale");
-    b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: {} } } });
+    b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: {} } } });
     b.ok({ type: "peer-answered", peer: BOX, key: "a-new-key", protocol: 1, status: b.m.peers[BOX]!.read!.status });
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Needs you", detail: "the-box has a new key", action: "Pair again" });
     expect(view(b.m, b.now).alarms.map((a) => a.kind)).toContain("key-changed");

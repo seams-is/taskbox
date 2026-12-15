@@ -1,7 +1,8 @@
-// The Macs on this tailnet, to pick one to pair with: Tailscale's own list (tailnet.ts), macOS machines only,
-// never this Mac, each marked paired or not, and asked /v1/hello where it is online. Shown as Tailscale shows
-// them: two machines with one name (an old node and a new one) are two rows, never merged.
-import { isTailscaleAddress, type StatusRead } from "./tailnet.ts";
+// The Macs on this network, to pick one to pair with: the network's own list (network.ts nearby), macOS machines
+// only, never this Mac, each marked paired or not, and asked /v1/hello where it is online. Shown as the network
+// shows them: two machines with one name (an old node and a new one) are two rows, never merged.
+import { isIP } from "node:net";
+import type { NetworkRead } from "./network.ts";
 import { say } from "../copy/copy.ts";
 
 export interface MacRow {
@@ -30,25 +31,25 @@ export const EMPTY_HINT = say("app.add.empty");
 // "100.64.0.2:47821", a full MagicDNS name, or "mac-b" to what it names on the tailnet: an address or a first label.
 const label = (a: string): string => {
   const h = a.trim().toLowerCase().replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1").replace(/\.$/, "");
-  const ip: boolean = isTailscaleAddress(h);
+  const ip = isIP(h) !== 0;
   return ip ? h : h.split(".")[0]!;
 };
 
 const taskboxOf = (h: Hello): MacRow["taskbox"] => (h === undefined ? undefined : h.install === "installed" ? "installed" : h.install === "setting-up" ? "setting-up" : "not-set-up");
 
-// Tailscale's read to rows. Pure: hello answers come in by address.
-export function macsOf(t: StatusRead, known: Known, answers: Record<string, Hello> = {}): MacList {
+// The network's read to rows. Pure: hello answers come in by address.
+export function macsOf(t: NetworkRead, known: Known, answers: Record<string, Hello> = {}): MacList {
   if (!t.ok) {
-    if (t.why === "no-app") return { ok: false, why: say("macs.no-tailscale") };
+    if (t.why === "absent") return { ok: false, why: say("macs.no-tailscale") };
     return { ok: false, why: t.detail ? say("macs.unread-why", { why: t.detail }) : say("macs.unread") };
   }
-  if (!t.state.running) return { ok: false, why: t.state.backendState ? say("macs.not-connected-why", { state: t.state.backendState }) : say("macs.not-connected") };
+  if (!t.state.running) return { ok: false, why: t.state.state ? say("macs.not-connected-why", { state: t.state.state }) : say("macs.not-connected") };
   const addrs = new Set(known.addresses.map(label));
   const names = new Set(known.names.map((n) => n.toLowerCase()));
   const rows: MacRow[] = [];
-  for (const p of t.state.peers) {
+  for (const p of t.state.machines) {
     if (p.os !== "macOS" || !p.name) continue;
-    if (p.node === t.state.selfNode || (p.address && p.address === t.state.self)) continue;
+    if (p.id === t.state.selfId || (p.address && p.address === t.state.self)) continue;
     const said = p.address ? answers[p.address] : undefined;
     const paired = (p.address !== null && addrs.has(p.address)) || addrs.has(p.name.toLowerCase()) || (typeof said?.name === "string" && names.has(said.name.toLowerCase()));
     const taskbox = taskboxOf(said);
@@ -86,8 +87,8 @@ export function since(now: number, t: number): string {
   return say("time.d-ago", { n: Math.round(s / 86400) });
 }
 
-// The one read with side effects: Tailscale's list, then hello to each Mac that could be picked, at once and briefly.
-export async function listMacs(read: () => Promise<StatusRead>, hello: (address: string) => Promise<unknown>, known: Known): Promise<MacList> {
+// The one read with side effects: the network's list, then hello to each Mac that could be picked, at once and briefly.
+export async function listMacs(read: () => Promise<NetworkRead>, hello: (address: string) => Promise<unknown>, known: Known): Promise<MacList> {
   const t = await read();
   const first = macsOf(t, known);
   if (!first.ok) return first;

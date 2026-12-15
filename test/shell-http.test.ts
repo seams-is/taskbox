@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { realClock } from "../src/shell/clock.ts";
 import { DOWN_READS, httpTransport, peerListener, serve } from "../src/shell/net.ts";
+import { isTailscaleAddress } from "../src/shell/tailnet.ts";
 import { confirm, fakeApp, FakeClock, installed, mac, settle } from "./shell-kit.ts";
 
 
@@ -45,10 +46,10 @@ test("pair, read and pause over HTTP, every body signed", async () => {
 test("off the tailnet nothing is answered or sent: a request from outside it is refused, and so is a LAN address", async () => {
   const a = mac("mac-a", { clock: new FakeClock() });
   await a.agent.start({ loop: false });
-  const s = serve(a.agent, { port: 0, hostname: "127.0.0.1" });
+  const s = serve(a.agent, { port: 0, hostname: "127.0.0.1", allow: isTailscaleAddress });
   try {
     expect((await fetch(`http://127.0.0.1:${s.port}/v1/hello`)).status).toBe(403);
-    expect(httpTransport(realClock).hello(`127.0.0.1:${s.port}`, 5_000)).rejects.toThrow(/only over Tailscale/);
+    expect(httpTransport(realClock, isTailscaleAddress).hello(`127.0.0.1:${s.port}`, 5_000)).rejects.toThrow(/only over Tailscale/);
   } finally {
     void s.stop(true);
   }

@@ -3,7 +3,8 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { realRun, type Runner } from "../src/shell/run.ts";
-import { isTailscaleAddress, readTailnet } from "../src/shell/tailnet.ts";
+import { VM_BLOCK } from "../src/shell/network.ts";
+import { isTailscaleAddress, readTailnet, tailscaleNetwork } from "../src/shell/tailnet.ts";
 
 const APP = "/Applications/Tailscale.app";
 const ok = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
@@ -24,11 +25,11 @@ describe("reading Tailscale", () => {
   test("this Mac's address and its peers; a peer with an odd ID is dropped, and only Tailscale addresses count", async () => {
     const t = tailscale({ BackendState: "Running", Self: { ID: "nSelf01", TailscaleIPs: ["fd7a::2", "100.64.0.7"] }, Peer: { a: peer(), b: peer({ ID: "bad id!" }), c: peer({ ID: "nOther1", Online: false, TailscaleIPs: ["192.168.1.2", "100.128.0.1"], DNSName: "", HostName: "old\u202ename", OS: "linux", LastSeen: "2026-12-01T10:00:00Z" }) } });
     const r = await readTailnet({ run: t.run, app: APP, exists: () => true });
-    expect(r).toEqual({ ok: true, state: { running: true, backendState: "Running", self: "100.64.0.7", selfNode: "nSelf01", peers: [{ node: "nAbc123", online: true, address: "100.101.102.103", name: "mac-b", os: "macOS" }, { node: "nOther1", online: false, address: null, name: "old name", os: "linux", lastSeen: Date.parse("2026-12-01T10:00:00Z") }] } });
+    expect(r).toEqual({ ok: true, state: { running: true, state: "Running", self: "100.64.0.7", selfId: "nSelf01", machines: [{ id: "nAbc123", online: true, address: "100.101.102.103", name: "mac-b", os: "macOS" }, { id: "nOther1", online: false, address: null, name: "old name", os: "linux", lastSeen: Date.parse("2026-12-01T10:00:00Z") }] } });
   });
 
-  test("no app, a failed or odd answer, each says so", async () => {
-    expect(await readTailnet({ run: tailscale({}).run, app: APP, exists: () => false })).toEqual({ ok: false, why: "no-app", detail: "" });
+  test("no app is absent, not a failure; a failed or odd answer says so", async () => {
+    expect(await readTailnet({ run: tailscale({}).run, app: APP, exists: () => false })).toEqual({ ok: false, why: "absent", detail: "" });
     expect(await readTailnet({ run: async () => ({ ...ok(""), code: 1, stderr: "denied\u001b[31m" }), app: APP, exists: () => true })).toEqual({ ok: false, why: "unreadable", detail: "denied [31m" });
     expect(await readTailnet({ run: async () => ({ ...ok(""), code: null, timedOut: true }), app: APP, exists: () => true })).toEqual({ ok: false, why: "timeout", detail: "" });
     expect(await readTailnet({ run: async () => ok("[]"), app: APP, exists: () => true })).toEqual({ ok: false, why: "not-json", detail: "" });
@@ -58,6 +59,30 @@ describe("reading Tailscale", () => {
     const cli = join(app, "Contents", "MacOS", "Tailscale");
     writeFileSync(cli, `#!/bin/sh\n[ "$*" = "status --json" ] || exit 3\necho '{"BackendState":"Running","Peer":{}}'\n`);
     chmodSync(cli, 0o755);
-    expect(await readTailnet({ run: realRun, app })).toEqual({ ok: true, state: { running: true, backendState: "Running", peers: [] } });
+    expect(await readTailnet({ run: realRun, app })).toEqual({ ok: true, state: { running: true, state: "Running", machines: [] } });
+  });
+});
+
+describe("Tailscale as the network", () => {
+  test("encrypts, blocks the tailnet in VMs, and allows only tailnet addresses", () => {
+    const n = tailscaleNetwork({ run: tailscale({}).run, now: () => 0, app: APP, exists: () => true });
+    expect([n.provider, n.encrypts, n.vmBlock, VM_BLOCK]).toEqual(["tailscale", true, ["100.64.0.0/10"], ["100.64.0.0/10"]]);
+    expect([n.allows("100.64.0.2"), n.allows("192.168.1.2"), n.allows("127.0.0.1")]).toEqual([true, false, false]);
+  });
+
+  test("no app is absent, not an error: health says so and setup says what to do", async () => {
+    const n = tailscaleNetwork({ run: tailscale({}).run, now: () => 0, app: APP, exists: () => false });
+    expect(await n.health()).toBe("absent");
+    expect(await n.nearby()).toEqual({ ok: false, why: "absent", detail: "" });
+    expect(await n.setup()).toMatch(/Tailscale/);
+  });
+
+  test("a look: where this Mac listens, each address online or not, each name's one address, and who is at an address", async () => {
+    const t = tailscale({ BackendState: "Running", Self: { ID: "nSelf01", TailscaleIPs: ["100.64.0.7"] }, Peer: { a: peer(), b: peer({ ID: "nOff", Online: false, TailscaleIPs: ["100.64.0.9"], DNSName: "old." }) } });
+    const n = tailscaleNetwork({ run: t.run, now: () => 0, app: APP, exists: () => true });
+    expect(await n.look()).toEqual({ up: true, online: { "100.101.102.103": true, "100.64.0.9": false }, names: { "mac-b": "100.101.102.103", old: "100.64.0.9" } });
+    expect([n.listen(), n.reads(), await n.health()]).toEqual(["100.64.0.7", 1, "up"]);
+    expect(await n.whois!("100.101.102.103")).toEqual({ name: "mac-b" });
+    expect(await n.whois!("100.64.0.99")).toBeUndefined();
   });
 });
