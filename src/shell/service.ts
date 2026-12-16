@@ -18,7 +18,9 @@ import { CLI_LINK, LABEL, unregisterViaApp } from "./launchagent.ts";
 import { lifecycle } from "./lifecycle.ts";
 import type { DataDeps } from "./remove-data.ts";
 import { Tart } from "./work/tart.ts";
-import { type Allow, httpTransport, peerListener } from "./net.ts";
+import { httpTransport, peerListener } from "./net.ts";
+import type { Reach } from "./network.ts";
+import { tailscaleNetwork } from "./tailnet.ts";
 import { type Handler, listen } from "./socket.ts";
 import { type CallerCheck, callerCheck } from "./security.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
@@ -174,10 +176,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(a.answerAsk(String(req.id), proof, typeof req.why === "string" ? req.why : undefined));
         return end();
       case "macs": {
-        // The tailnet's Macs for Add a Mac and taskbox pair; a Mac without the read says why.
+        // The network's Macs for Add a Mac and taskbox pair; a Mac without the read says why.
         const paired = Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => p.name);
         const known = { names: paired, addresses: paired.flatMap((n) => (a.shell.addresses[n] ? [a.shell.addresses[n]!] : [])) };
-        const read = h.tailnet ? h.tailnet.bind(h) : async () => ({ ok: false as const, why: "unreadable" as const, detail: "" });
+        const read = h.nearby ? h.nearby.bind(h) : async () => ({ ok: false as const, why: "unreadable" as const, detail: "" });
         write(await listMacs(read, (address) => a.d.transport.hello(address, MAC_HELLO_MS), known));
         return end();
       }
@@ -379,15 +381,16 @@ export interface ShellParts {
   key: DeviceKey;
   person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
   handover?(): Handover | undefined; // the key from before rc.6's handover, until it is done (handover.ts)
-  // tailnetReads: how many times Tailscale has been read (host.ts): the listener counts a missing address in reads.
-  host: Host & SetupHost & { name(): Promise<string>; tailnetAddress(): string | undefined; tailnetReads?(): number };
+  host: Host & SetupHost & { name(): Promise<string> };
+  // Where this Mac answers other Macs, and whom (network.ts). reads: how many times the network has been read:
+  // the listener counts a missing address in reads.
+  network: Reach;
   executors: Executor[];
   transport: Transport;
   binding: Binding;
   unregister(): Promise<void>;
   log: Log;
   peerPort?: number;
-  allow?: Allow; // who may talk to this Mac: the tailnet, unless a test says otherwise
   version?: string;
   restarter?: Restarter; // the installed app's agent: it restarts once the app here holds a new version
   update?(): Promise<Record<string, unknown>>; // taskbox update here: Taskbox's Sparkle checks now
@@ -401,7 +404,7 @@ export interface ShellParts {
   exit?(): void;
 }
 
-// Starts the agent, the CLI's socket and the listener for other Macs, which follows the tailnet address.
+// Starts the agent, the CLI's socket and the listener for other Macs, which follows this Mac's address on the network.
 export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPort(): number | undefined; stop(): void }> {
   const notify = (t: string) => p.log(`notice: ${t}`);
   const version = p.version ?? SHELL_VERSION;
@@ -433,13 +436,14 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     });
   };
   const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u, quit), p.log, { needs: fromAppOnly, check: p.caller });
-  const peers = peerListener(agent, () => p.host.tailnetAddress(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), ...(p.allow ? { allow: p.allow } : {}), log: p.log });
-  // The listener follows each new read of Tailscale (every TAILSCALE_EVERY_MS, more often while a failure is in
-  // doubt: host.ts), so DOWN_READS counts reads; a host that doesn't count them is followed every turn.
-  let synced = p.host.tailnetReads?.();
+  const peers = peerListener(agent, () => p.network.listen(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), allow: p.network.allows, log: p.log });
+  // The listener follows each new read of the network (Tailscale's every TAILSCALE_EVERY_MS, more often while a
+  // failure is in doubt: tailnet.ts), so DOWN_READS counts reads; a network that doesn't count them is followed
+  // every turn.
+  let synced = p.network.reads?.();
   peers.sync();
   const unsync = agent.ticker.every(TURN_MS, () => {
-    const reads = p.host.tailnetReads?.();
+    const reads = p.network.reads?.();
     if (reads === undefined || reads !== synced) (synced = reads), peers.sync();
     void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(say("log.bug", { what: say("what.setup-steps"), why: (e as Error).message }), "bug"));
     void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message }), "bug"));
@@ -507,10 +511,11 @@ export async function runAgent(exe: string): Promise<never> {
       runnersHere = r.ok;
       return r.ok ? g : { state: "failed" as const, detail: r.why };
     },
-    tailscale: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) },
   };
+  // The network between Macs: Tailscale, its setup step opening the app, its checked installer or its store page.
+  const network = tailscaleNetwork({ run: realRun, now: realClock.now, setup: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) } });
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
-  const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools);
+  const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools, network);
   // Only ever the app the running engine is inside: never another Taskbox.app found in ~/Applications. A
   // release checks it is Taskbox signed by taskbox's team before it runs it; a dev build's app holds a stand-in key.
   const app = bundleOf(exe) ?? "";
@@ -556,7 +561,7 @@ export async function runAgent(exe: string): Promise<never> {
   const restarter = DEV || !app ? undefined : new Restarter({ run: realRun, app, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
-      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock), binding: fileBinding(paths.binding),
+      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock, network.allows), network, binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log, githubKey: realGithubSys.key,
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void ((agent = a), (live.secrets = () => a.liveSecrets())), exit: () => process.exit(0),
@@ -567,7 +572,7 @@ export async function runAgent(exe: string): Promise<never> {
         readMac({
           run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app, cli: DEV ? exe : CLI_LINK,
           ...(DEV ? {} : { pkgId: "is.seams.taskbox" }),
-          tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => base.tailnetAddress(),
+          tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => network.listen(),
         }),
     });
   } catch (e) {

@@ -40,7 +40,7 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
     warm: {},
     peers: {},
     settings: { offers: { vm: false, host: false, github: false, noSecrets: false, ask: false }, caps: { macos: 2, linux: 2, host: 1 }, needs: freshNeeds() },
-    facts: { vms: [], ramGB: 0, failing: [], tailnet: { selfOnline: true, peers: {} }, sleeps: false },
+    facts: { vms: [], ramGB: 0, failing: [], network: { selfOnline: true, peers: {} }, sleeps: false },
   };
 }
 

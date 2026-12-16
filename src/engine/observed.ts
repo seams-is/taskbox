@@ -27,8 +27,8 @@ export const awakeSince = (f: Facts, t: number, now: number) => now - t - [...(f
 export function cutOff(m: Pick<Model, "facts" | "peers">, now: number): Cut | undefined {
   const paired = Object.values(m.peers).filter((p) => p.pairing === "paired");
   if (!paired.length) return undefined;
-  if (!m.facts.tailnet.selfOnline) return "signed-out";
-  if (m.facts.tailnet.linked !== false) return undefined;
+  if (!m.facts.network.selfOnline) return "signed-out";
+  if (m.facts.network.linked !== false) return undefined;
   return paired.every((p) => now - (p.read?.at ?? p.watchingSince) >= STALE_MS) ? "no-network" : undefined;
 }
 
@@ -38,9 +38,9 @@ export function cutOff(m: Pick<Model, "facts" | "peers">, now: number): Cut | un
 // never makes a paired Mac look Offline before it had a chance to answer.
 export function reach(p: Peer, f: Facts, now: number): ReachState | undefined {
   if (p.pairing !== "paired") return undefined;
-  if (!f.tailnet.selfOnline || f.cut) return "stale";
+  if (!f.network.selfOnline || f.cut) return "stale";
   const since = p.read?.at ?? p.watchingSince;
   if (now - since < STALE_MS && p.read) return compatible(p.read.protocol, PROTOCOL) ? "fresh" : "version-mismatch";
   if (awakeSince(f, since, now) < LOST_MS) return "stale";
-  return f.tailnet.peers[p.name] ? "not-answering" : "offline";
+  return f.network.peers[p.name] ? "not-answering" : "offline";
 }

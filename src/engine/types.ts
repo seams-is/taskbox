@@ -316,7 +316,7 @@ export type CheckId = (typeof CHECKS)[number];
 
 export type Cut = "signed-out" | "no-network";
 
-// What this Mac observes about itself and the tailnet: replaced by each facts event, never stored.
+// What this Mac observes about itself and the network: replaced by each facts event, never stored.
 export interface Facts {
   vms: { name: string; os: "macos" | "linux"; taskbox: boolean; memoryGB: number }[];
   ramGB: number;
@@ -324,9 +324,10 @@ export interface Facts {
   stuck?: string[]; // the running jobs check job-stuck names
   beat?: { until: number };
   restarts?: { count: number; since: number };
-  // selfOnline: Tailscale is up here. linked: false while it is up with no working network under it (Wi-Fi down,
-  // a network that wants a browser sign-in); unknown is taken as linked.
-  tailnet: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean> };
+  // The network between Macs (shell network.ts; Tailscale today). selfOnline: this Mac is on it. linked: false while
+  // it is up with no working network under it (Wi-Fi down, a network that wants a browser sign-in); unknown is
+  // taken as linked. peers: each paired Mac's name to whether the network says it is online.
+  network: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean> };
   // This Mac is cut off from the tailnet, since when and why: Tailscale is down here, or it has no working network
   // and no paired Mac has answered for 40 s (observed.ts cutOff). Set and cleared by B.facts and P.read.
   cut?: { since: number; why: Cut };

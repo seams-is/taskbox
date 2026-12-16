@@ -5,20 +5,20 @@ import { listMacs, macsOf, pick } from "../src/shell/macs.ts";
 import { type Io, main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
-import type { Peer, StatusRead } from "../src/shell/tailnet.ts";
+import type { Machine, NetworkRead } from "../src/shell/network.ts";
 import { confirm, FakeClock, installed, mac, type Mac, Net, settle } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 const HOUR = 3_600_000;
 const TN = ["", "tail1234", "ts", "net"].join("."); // a MagicDNS suffix, built so the PR check's name search passes it
 const NOW = Date.parse("2026-12-08T12:00:00Z");
-const peer = (name: string, x: Partial<Peer> = {}): Peer => ({ node: `n${name.replace(/\W/g, "")}`, online: true, address: `100.64.0.${10 + name.length}`, name, os: "macOS", ...x });
-const up = (peers: Peer[]): StatusRead => ({ ok: true, state: { running: true, backendState: "Running", peers, self: "100.64.0.1", selfNode: "nself" } });
+const peer = (name: string, x: Partial<Machine> = {}): Machine => ({ id: `n${name.replace(/\W/g, "")}`, online: true, address: `100.64.0.${10 + name.length}`, name, os: "macOS", ...x });
+const up = (machines: Machine[]): NetworkRead => ({ ok: true, state: { running: true, state: "Running", machines, self: "100.64.0.1", selfId: "nself" } });
 const none = { names: [], addresses: [] };
 
 describe("the tailnet's Macs", () => {
   test("only macOS machines, never this Mac", () => {
-    const r = macsOf(up([peer("mac-b"), peer("linux-1", { os: "linux" }), peer("phone", { os: "iOS" }), peer("me-again", { node: "nself" }), peer("me-too", { address: "100.64.0.1" })]), none);
+    const r = macsOf(up([peer("mac-b"), peer("linux-1", { os: "linux" }), peer("phone", { os: "iOS" }), peer("me-again", { id: "nself" }), peer("me-too", { address: "100.64.0.1" })]), none);
     expect(r.ok && r.macs.map((m) => m.name)).toEqual(["mac-b"]);
   });
 
@@ -50,9 +50,9 @@ describe("the tailnet's Macs", () => {
 
   test("empty, Tailscale not connected, not installed or unreadable: each says what to do", () => {
     expect(macsOf(up([]), none)).toEqual({ ok: true, macs: [] });
-    const stopped = macsOf({ ok: true, state: { running: false, backendState: "NeedsLogin", peers: [] } }, none);
+    const stopped = macsOf({ ok: true, state: { running: false, state: "NeedsLogin", machines: [] } }, none);
     expect(stopped.ok === false && stopped.why).toContain("Open Tailscale and sign in");
-    const gone = macsOf({ ok: false, why: "no-app", detail: "" }, none);
+    const gone = macsOf({ ok: false, why: "absent", detail: "" }, none);
     expect(gone.ok === false && gone.why).toContain("Install Tailscale");
     const odd = macsOf({ ok: false, why: "unreadable", detail: "denied" }, none);
     expect(odd.ok === false && odd.why).toContain("(denied)");
@@ -75,7 +75,7 @@ describe("the tailnet's Macs", () => {
 });
 
 // Two Macs over the fake network, mac-b also reachable at its tailnet address; this Mac's Tailscale is faked.
-async function pairable(read: () => StatusRead) {
+async function pairable(read: () => NetworkRead) {
   const clock = new FakeClock();
   const net = new Net();
   const a = mac("mac-a", { clock, net });
@@ -85,9 +85,9 @@ async function pairable(read: () => StatusRead) {
   return { a, b, clock, net, read };
 }
 
-function cliOn(m: Mac, read: () => StatusRead, o: { tty?: boolean; answers?: string[] } = {}) {
+function cliOn(m: Mac, read: () => NetworkRead, o: { tty?: boolean; answers?: string[] } = {}) {
   const dir = tmp("cli-");
-  const h = { tailnet: async () => read() } as never;
+  const h = { nearby: async () => read() } as never;
   const handle = localHandler(m.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const out: string[] = [];
   const answers = [...(o.answers ?? [])];
@@ -102,7 +102,7 @@ function cliOn(m: Mac, read: () => StatusRead, o: { tty?: boolean; answers?: str
   return { out, go: (...argv: string[]) => main(argv, io, () => NOW) };
 }
 
-const tailnet = () => up([peer("mac-b", { address: "100.64.0.2" }), peer("mac-a", { address: "100.64.0.1", node: "nself" }), peer("old-mac", { address: "100.64.0.3", online: false, lastSeen: NOW - 2 * 24 * HOUR })]);
+const tailnet = () => up([peer("mac-b", { address: "100.64.0.2" }), peer("mac-a", { address: "100.64.0.1", id: "nself" }), peer("old-mac", { address: "100.64.0.3", online: false, lastSeen: NOW - 2 * 24 * HOUR })]);
 
 describe("taskbox pair", () => {
   test("with no Mac and no terminal: the list, and an error naming what to type", async () => {
@@ -144,7 +144,7 @@ describe("taskbox pair", () => {
   });
 
   test("Tailscale not running: no list says why, and a typed name is still tried as it is", async () => {
-    const stopped = (): StatusRead => ({ ok: true, state: { running: false, backendState: "Stopped", peers: [] } });
+    const stopped = (): NetworkRead => ({ ok: true, state: { running: false, state: "Stopped", machines: [] } });
     const { a, b } = await pairable(stopped);
     const c = cliOn(a, stopped);
     expect(await c.go("pair")).toBe(1);
@@ -160,7 +160,7 @@ describe("taskbox pair", () => {
     expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     await settle();
-    const fromB = (): StatusRead => ({ ok: true, state: { running: true, backendState: "Running", peers: [peer("mac-a", { address: "100.64.0.1" })], self: "100.64.0.2", selfNode: "nb" } });
+    const fromB = (): NetworkRead => ({ ok: true, state: { running: true, state: "Running", machines: [peer("mac-a", { address: "100.64.0.1" })], self: "100.64.0.2", selfId: "nb" } });
     const ca = cliOn(a, tailnet);
     const cb = cliOn(b, fromB);
     expect(await ca.go("pair", "mac-b")).toBe(1);

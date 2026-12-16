@@ -15,6 +15,7 @@ import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
 import { realProcs, Tart, workExecutors, type WorkOrder } from "../src/shell/work/index.ts";
 import { main } from "../src/shell/main.ts";
 import { httpTransport } from "../src/shell/net.ts";
+import { isTailscaleAddress } from "../src/shell/tailnet.ts";
 import { startShell } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { ask, request } from "../src/shell/socket.ts";
@@ -117,7 +118,6 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
     const x = workExecutors({ procs: realProcs(realClock), tart: { bin: BIN, home, softnet: null }, uid: userInfo().uid, state: join(paths.dir, "work"), noSecrets: () => false });
     const host = Object.assign(new FakeHost(), {
       name: async () => "real-box",
-      tailnetAddress: () => undefined,
       macos: async () => 26,
       account: async () => ({ uid: userInfo().uid, guid: "11111111-2222-3333-4444-555555555555", name: userInfo().username }),
       accountGone: async () => false,
@@ -130,7 +130,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
     });
     const person = personKey();
     const shell = await startShell({
-      paths, clock: realClock, uid: userInfo().uid, caller: () => undefined, key: testKey(), person: () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(realClock),
+      paths, clock: realClock, uid: userInfo().uid, caller: () => undefined, key: testKey(), person: () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(realClock, isTailscaleAddress), network: { allows: isTailscaleAddress, listen: () => undefined },
       binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l),
     });
     const app = fakeApp(paths.socket, person, await host.name(), () => realClock.now());

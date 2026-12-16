@@ -8,6 +8,7 @@ import { verify } from "../src/shell/keys.ts";
 import { ask, listen, peerUid, request } from "../src/shell/socket.ts";
 import { startViaApp, unregisterViaApp } from "../src/shell/launchagent.ts";
 import { urlOf } from "../src/shell/net.ts";
+import { tailscaleNetwork } from "../src/shell/tailnet.ts";
 import { FakeClock, testKey } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -148,12 +149,13 @@ describe("the LaunchAgent, registered only by the app", () => {
 });
 
 describe("addresses", () => {
+  const tailscale = tailscaleNetwork({ run: async () => ({ code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false }), now: () => 0 });
   test("only tailnet addresses: host and host:port become a URL on taskbox's port; anything else is refused", async () => {
-    expect(await urlOf("100.64.0.2")).toBe("http://100.64.0.2:47821");
-    expect(await urlOf("100.100.1.9:9000")).toBe("http://100.100.1.9:9000");
-    expect(urlOf("192.168.1.20")).rejects.toThrow(/only over Tailscale/);
-    expect(urlOf("127.0.0.1:9000")).rejects.toThrow(/isn't on the tailnet/);
-    expect(urlOf("[fd7a::5]:9000")).rejects.toThrow(/isn't a Mac's name/);
+    expect(await urlOf("100.64.0.2", tailscale.allows)).toBe("http://100.64.0.2:47821");
+    expect(await urlOf("100.100.1.9:9000", tailscale.allows)).toBe("http://100.100.1.9:9000");
+    expect(urlOf("192.168.1.20", tailscale.allows)).rejects.toThrow(/only over Tailscale/);
+    expect(urlOf("127.0.0.1:9000", tailscale.allows)).rejects.toThrow(/isn't on the tailnet/);
+    expect(urlOf("[fd7a::5]:9000", tailscale.allows)).rejects.toThrow(/isn't a Mac's name/);
     expect(await urlOf("127.0.0.1:9000", () => true)).toBe("http://127.0.0.1:9000");
   });
 });

@@ -113,7 +113,7 @@ export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; si
 export class FakeHost implements Host {
   bootId = "boot-1";
   whois?: Host["whois"]; // none: no Tailscale to ask, so a pairing ask's name isn't checked
-  f: Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> } = { ramGB: 64, failing: [], sleeps: false, tailnet: { selfOnline: true, peers: {} }, addresses: {} };
+  f: Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> } = { ramGB: 64, failing: [], sleeps: false, network: { selfOnline: true, peers: {} }, addresses: {} };
   reads = 0;
   async facts() {
     this.reads++;

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOG_WAIT_MS, scan, status, step, stepScanningAll, stored } from "../src/engine/index.ts";
 import { realHost } from "../src/shell/host.ts";
+import { tailscaleNetwork } from "../src/shell/tailnet.ts";
 import { appPersonKey, PersonReader, personFailing } from "../src/shell/keys.ts";
 import { CODESIGN } from "../src/shell/update/app.ts";
 import type { Runner } from "../src/shell/run.ts";
@@ -119,7 +120,8 @@ test.serial("count: an idle minute launches Tailscale 4 times and ps never", asy
     return out("1");
   };
   let now = 0;
-  const host = realHost(run, tmpdir(), () => ALL_OFFERS, () => 1, () => now, () => true, undefined, { exists: () => true });
+  const network = tailscaleNetwork({ run, now: () => now, exists: () => true });
+  const host = realHost(run, tmpdir(), () => ALL_OFFERS, () => 1, () => now, () => true, undefined, network);
   const r = rig();
   const turn = async () => {
     await host.facts();
@@ -135,7 +137,7 @@ test.serial("count: an idle minute launches Tailscale 4 times and ps never", asy
   console.log(`bench: an idle minute launches ${JSON.stringify(counts)} and ${JSON.stringify(work)}`);
   expect(counts).toEqual({ Tailscale: 4, osascript: 1, sysctl: 1, pmset: 1 });
   expect(work).toEqual(["tart list"]);
-  expect(host.tailnetReads()).toBe(1 + 4);
+  expect(network.reads()).toBe(1 + 4);
 }, LONG);
 
 // Two paired Macs, each the real background process (startShell), the box with the real work executors, left

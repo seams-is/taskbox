@@ -43,7 +43,6 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   const fake = new FakeHost();
   const host = Object.assign(fake, {
     name: async () => name,
-    tailnetAddress: () => "127.0.0.1",
     macos: async () => 26,
     account: async () => ({ uid: process.getuid!(), guid: "11111111-2222-3333-4444-555555555555", name: "builder" }),
     accountGone: async () => false,
@@ -60,7 +59,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   const shell = await startShell({
     // Every process here counts as Taskbox.app: the fake app below answers asks (the real check: security.ts).
     paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
-    binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, allow: loopback,
+    binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, network: { allows: loopback, listen: () => "127.0.0.1" },
     restart: () => void restarts.push(fm.now()),
     ...(update ? { update } : {}),
   });

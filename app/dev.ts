@@ -42,7 +42,6 @@ async function macAt(name: string, offers: string, app: boolean) {
   mkdirSync(paths.dir, { recursive: true });
   const host = Object.assign(new FakeHost(), {
     name: async () => name,
-    tailnetAddress: () => "127.0.0.1",
     macos: async () => 26,
     account: async () => ({ uid: process.getuid!(), guid: "11111111-2222-3333-4444-555555555555", name: "builder" }),
     accountGone: async () => false,
@@ -58,7 +57,7 @@ async function macAt(name: string, offers: string, app: boolean) {
   const shell = await startShell({
     // The app here is a dev build's or a checkout's: every caller counts as it (the release checks: security.ts).
     paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: app ? () => readAppKey(paths.socket) : () => person.key, host, executors: [x.host, x.vm], transport: httpTransport(fm, loopback),
-    binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => console.log(`${name}: ${l}`), peerPort: 0, allow: loopback,
+    binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => console.log(`${name}: ${l}`), peerPort: 0, network: { allows: loopback, listen: () => "127.0.0.1" },
   });
   stops.push(() => shell.stop());
   // Real time, a second at a time, on the fake Mac's clock.

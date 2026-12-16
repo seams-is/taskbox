@@ -789,7 +789,7 @@ describe("the computed and observed dimensions", () => {
       if (r !== last) seen.push(REACH_TRANSITIONS.find((t) => t.from === last && t.to === r)!.id);
       last = r;
     };
-    const online = (up: boolean) => b.ok({ type: "facts", facts: { tailnet: { selfOnline: true, peers: { [MAC_B]: up } } } });
+    const online = (up: boolean) => b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [MAC_B]: up } } } });
     answer(b), note(); // R2
     b.at(41 * S), note(); // R1
     b.at(3 * M), note(); // R3
@@ -805,7 +805,7 @@ describe("the computed and observed dimensions", () => {
     b.at(41 * S), note(); // R11
     answer(b), note(); // R2
     b.at(41 * S), note(); // R1
-    b.at(3 * M).ok({ type: "facts", facts: { tailnet: { selfOnline: false, peers: {} } } });
+    b.at(3 * M).ok({ type: "facts", facts: { network: { selfOnline: false, peers: {} } } });
     expect(reach(p(), b.m.facts, b.now)).toBe("stale");
     expect(seen).toEqual(["R2", "R1", "R3", "R7", "R6", "R1", "R4", "R8", "R5", "R9", "R10", "R9", "R11", "R2", "R1"]);
     expect(new Set(seen)).toEqual(new Set(REACH_TRANSITIONS.map((t) => t.id)));
