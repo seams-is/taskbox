@@ -276,18 +276,24 @@ describe("the sender", () => {
     const c = collector();
     const live = "live-token-abcdef";
     const e = exporter({ endpoint: c.url, known: [live] });
-    const stop = e.x.start();
+    // The timer is the clock's own, but each tick is run here, so the test waits for the whole send (the answers read
+    // too), not for the request to arrive: a clock advanced over a send still in flight would fire its timeout.
+    let every = 0;
+    const stop = e.x.start((ms) => ((every = ms), () => {}));
+    expect(every).toBe(60_000);
     // Written after this process started, before the first tick: sent with it. Lines from before aren't.
     appendFileSync(e.log, "2026-12-04T09:00:10.000Z taskbox started\n");
     await e.clock.advance(60_000);
-    await until(() => c.got.length === 2);
+    await e.x.tick();
+    expect(c.got).toHaveLength(2);
     expect(c.got.map((g) => [g.path, g.type])).toEqual([["/v1/metrics", "application/json"], ["/v1/logs", "application/json"]]);
     expect(JSON.stringify(c.got[1]!.body)).toContain("taskbox started");
     expect(e.x.status).toMatchObject({ endpoint: c.url, ok: T0 + 60_000, failures: 0, dropped: 0 });
     // New lines each minute, text and JSON alike.
     appendFileSync(e.log, `2026-12-04T09:01:30.000Z cloned with ${live}\n{"time":"2026-12-04T09:01:31.000Z","level":"warn","msg":"disk low","token":"${live}"}\n`);
     await e.clock.advance(60_000);
-    await until(() => c.got.length === 4);
+    await e.x.tick();
+    expect(c.got).toHaveLength(4);
     stop();
     expect(c.got.map((g) => g.path)).toEqual(["/v1/metrics", "/v1/logs", "/v1/metrics", "/v1/logs"]);
     const text = JSON.stringify(c.got[3]!.body);

@@ -191,7 +191,12 @@ export const SHELL = {
   // This Mac's key, in its Secure Enclave (keys.ts).
   "key.locked": { kind: "progress", text: "this Mac is locked, and its key can only be made while it's unlocked: taskbox starts when it's unlocked" },
   "key.not-enclave": { kind: "bug", text: "{handle}.pub isn't a Secure Enclave key. This is {BUG}." },
-  "key.didnt-sign": { kind: "bug", text: "this Mac's key didn't sign (ssh-keygen exit {code}): {BUG}" },
+  "key.didnt-sign": { kind: "bug", text: "this Mac's key didn't sign ({what}): {BUG}" },
+  "key.signed-again": { kind: "progress", text: "this Mac's key didn't sign ({what}), so it signed again" },
+  "key.sign-timeout": { kind: "label", text: "ssh-keygen gave no signature within {s} s" },
+  "key.sign-exit": { kind: "label", text: "ssh-keygen exit {code}: {said}" },
+  "key.sign-unchecked": { kind: "label", text: "ssh-keygen exit 0, but the signature didn't check: flags {flags}, counter {counter}" },
+  "key.sign-unreadable": { kind: "label", text: "ssh-keygen exit 0, but its {bytes} characters weren't a signature" },
   "key.left": { kind: "label", text: "{why}; the key it made may be left: sc_auth list-ctk-identities shows it, labelled {label}" },
   "key.left-delete": { kind: "label", text: "{why}; sc_auth couldn't delete the key it made: {commands} deletes it" },
   "key.delete-command": { kind: "label", text: "sc_auth delete-ctk-identity -h {hash}" },
