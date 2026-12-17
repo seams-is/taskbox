@@ -311,7 +311,7 @@ export interface Settings {
 }
 
 // Each one has a raiser in src/shell (test/checks.test.ts): a check nothing raises is never declared.
-export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck"] as const;
+export const CHECKS = ["tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck", "tls-key"] as const;
 export type CheckId = (typeof CHECKS)[number];
 
 export type Cut = "signed-out" | "no-network";
@@ -324,9 +324,10 @@ export interface Facts {
   stuck?: string[]; // the running jobs check job-stuck names
   beat?: { until: number };
   restarts?: { count: number; since: number };
-  // The network between Macs (shell network.ts; Tailscale today). selfOnline: this Mac is on it. linked: false while
-  // it is up with no working network under it (Wi-Fi down, a network that wants a browser sign-in); unknown is
-  // taken as linked. peers: each paired Mac's name to whether the network says it is online.
+  // The network between Macs (shell network.ts: Tailscale, and the direct path). selfOnline: this Mac is on a network
+  // its paired Macs use (the direct path always is). linked: false while it is up with no working network under it
+  // (Wi-Fi down, a network that wants a browser sign-in, no address); unknown is taken as linked. peers: each
+  // paired Mac's name to whether the network says it is online (the direct path can't say: false).
   network: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean> };
   // This Mac is cut off from the tailnet, since when and why: Tailscale is down here, or it has no working network
   // and no paired Mac has answered for 40 s (observed.ts cutOff). Set and cleared by B.facts and P.read.

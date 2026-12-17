@@ -5,7 +5,7 @@ import { userInfo } from "node:os";
 import { say } from "../copy/copy.ts";
 import { realClock } from "./clock.ts";
 import type { Runner } from "./run.ts";
-import type { Network, NetworkRead } from "./network.ts";
+import { type Look, type Network, networkOf, type NetworkRead } from "./network.ts";
 import { tailscaleNetwork } from "./tailnet.ts";
 import { type Account, type CheckId, type Facts, type Offers, SKEW_MS } from "../engine/index.ts";
 import type { Host } from "./agent.ts";
@@ -104,8 +104,13 @@ export interface SetupHost {
   checks(o: Offers): Promise<{ failed: string[]; shown: string[] }>;
   // The network's setup step and check (network.ts health), as setup's tailscale step reads it.
   tailscale(): Promise<"up" | "no-app" | "not-up">;
-  // The network's machines, read now, for Add a Mac (macs.ts).
+  // The network's machines, read now, for Add a Mac (macs.ts): Tailscale's while it runs, else the direct path's
+  // (nobody found: the person types an address).
   nearby?(): Promise<NetworkRead>;
+  // This Mac's address on the direct path, to type on another Mac: its first LAN address.
+  directAddress?(): string | undefined;
+  // The direct path's TLS key file couldn't be read (check tls-key): set it aside and start again with a new one.
+  newTlsKey?(): { ok: true; said: string } | { ok: false; why: string };
   // Opens what the network needs next (Tailscale, its checked installer or its App Store page), and says what the
   // person does there.
   installTailscale?(): Promise<string>;
@@ -127,8 +132,12 @@ export interface RealHost extends Host, SetupHost {
   name(): Promise<string>;
 }
 
-// network: how this Mac reaches others (network.ts): the facts' liveness, whois, and setup's step and check.
-export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => number, now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, network: Network = tailscaleNetwork({ run, now })): RealHost {
+// paired: where each paired machine answers (service.ts shell addresses), and whether it was paired on the direct
+// path (its certificate pinned).
+// networks: how this machine reaches others (network.ts), Tailscale first: the facts' liveness, whois, and
+// setup's step and check. The first is the one setup's step sets up.
+export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => PairedAt[], now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, networks: Network[] = [tailscaleNetwork({ run, now })]): RealHost {
+  const network = networks[0]!;
   // The macOS version and the RAM can't change while this process runs: read once, when they answer.
   let version = 0;
   const macos = async () => {
@@ -203,9 +212,9 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
       if ((o.vm || o.github) && !softnet()) failing.push("softnet");
       if ((o.vm || o.host || o.github) && (await pressureHigh())) failing.push("memory");
       if (await clockOff()) failing.push("clock");
-      const look = await network.look();
-      // Macs talk only over the network: once this one is paired, it needs the network up.
-      if (!look.up && paired() > 0) failing.push("tailscale");
+      const look = merged(networks, await Promise.all(networks.map((n) => n.look())), paired());
+      // Machines talk only over a network: once one is paired over Tailscale, this one needs Tailscale up.
+      if (look.tailscaleDown) failing.push("tailscale");
       const sleeping = await sleeps();
       const ram = await ramGB();
       const facts: Partial<Facts> & { addresses: Record<string, boolean>; names?: Record<string, string> } = {
@@ -253,7 +262,13 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async openUsers() {
       await run([OPEN, USERS_SETTINGS], { limitMs: 10_000, maxBytes: 4_096 });
     },
-    nearby: network.nearby,
+    // The first network that is there: Tailscale's read whenever it is installed, running or not, so Add a Mac
+    // says when it isn't connected; else the direct path's (nobody, till Bonjour or the like).
+    async nearby() {
+      let r: NetworkRead = { ok: false, why: "absent", detail: "" };
+      for (const n of networks) if ((r = await n.nearby()).ok || r.why !== "absent") return r;
+      return r;
+    },
     // taskbox about shows this word, so absent stays "no-app" here.
     async tailscale() {
       const h = await network.health();
@@ -273,4 +288,38 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     },
   };
   return self;
+}
+
+// Each network's look as one: this machine is on the network while one its paired machines use is up (any, with
+// none paired), and linked unless every such one that is up says it isn't. Which network a paired machine is on
+// was settled at pairing: one with a pinned certificate is on the direct path, whatever its address; one without
+// is on the network its address is in, and one kept by name without a certificate (a MagicDNS name) on Tailscale.
+// Tailscale is down for the check only while a paired machine is on it, so a machine paired only directly never
+// asks for Tailscale.
+export interface PairedAt {
+  address: string;
+  direct: boolean;
+}
+// "100.64.0.2:47821" to its host part (peer.ts host).
+const hostOf = (address: string): string => address.replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1");
+
+export function merged(networks: Network[], looks: Look[], paired: PairedAt[]): Look & { tailscaleDown: boolean } {
+  const ts = networks.findIndex((n) => n.provider === "tailscale");
+  const used = new Set(
+    paired
+      .map((p) => (p.direct ? networks.findIndex((n) => n.tls) : networks.indexOf(networkOf(networks.filter((n) => !n.tls), hostOf(p.address))!)))
+      .map((i, k) => (i >= 0 ? i : paired[k]!.direct ? -1 : ts))
+      .filter((i) => i >= 0),
+  );
+  const on = (used.size ? [...used] : looks.map((_, i) => i)).map((i) => looks[i]!);
+  const up = on.some((l) => l.up);
+  const linked = on.filter((l) => l.up).some((l) => l.linked !== false);
+  const names = looks.find((l) => l.names)?.names;
+  return {
+    up,
+    ...(up && !linked ? { linked: false as const } : {}),
+    online: Object.assign({}, ...looks.map((l) => l.online)),
+    ...(names ? { names } : {}),
+    tailscaleDown: ts >= 0 && used.has(ts) && !looks[ts]!.up,
+  };
 }

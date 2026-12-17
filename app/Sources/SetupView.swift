@@ -187,7 +187,8 @@ let stepNames = [
 ]
 
 // Adding a Mac: pick it from the Macs on this tailnet (Tailscale's own list, refreshed while this is open) or
-// type its tailnet name; wait for taskbox's setup on it, then pair. Once the pairing starts this closes, and both
+// type its name or address (without Tailscale the list is empty and the address is how: the direct path); wait for
+// taskbox's setup on it, then pair. Once the pairing starts this closes, and both
 // Macs pop up with one code to compare and approve (Pairing.swift). Either Mac can add the other: once paired,
 // the two are equal peers.
 struct AddMacView: View {
@@ -257,9 +258,12 @@ struct AddMacView: View {
     TextField(Copy.appAddType, text: $host).textFieldStyle(.roundedBorder)
       .onChange(of: host) { if !host.isEmpty { chosen = nil } }
       .onSubmit(pairChosen)
+    if let h = list?.here {
+      Text(Copy.appAddHere(address: h)).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
   }
 
-  // What Pair goes to: the row picked (its tailnet address), else the name typed.
+  // What Pair goes to: the row picked (its tailnet address), else the name or address typed.
   private var target: (address: String, name: String)? {
     if let c = chosen, let m = list?.macs?.first(where: { $0.id == c && $0.pickable }), let a = m.address { return (a, m.name) }
     let typed = host.trimmingCharacters(in: .whitespaces)

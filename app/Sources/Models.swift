@@ -166,6 +166,7 @@ struct Reply: Decodable {
   var person: String? // needs-person: the yes it needs (set-whole-mac, set-up-again, ...), when the agent says
   var hello: Hello?
   var macs: [TailnetMac]? // the tailnet's Macs, for Add a Mac (src/shell/macs.ts)
+  var here: String? // this Mac's address on the direct path, to type on the other Mac (src/shell/service.ts macs)
   // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).
   var confirm: Bool?
   var ends: [String]?

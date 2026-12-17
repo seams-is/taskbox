@@ -161,6 +161,8 @@ export const COPY = {
   "app.accept-key": { kind: "label", text: "Accept new key", app: true },
   "app.person-accept-key": { kind: "label", text: "accept this Mac's new approval key", app: true },
   "app.hand-over-key": { kind: "label", text: "Hand over key", app: true },
+  "app.new-tls-key": { kind: "label", text: "Make a new TLS key", app: true },
+  "cli.new-tls-key": { kind: "fix", text: "taskbox tls reset (or Make a new TLS key in Taskbox's menu)" },
   "app.person-hand-over": { kind: "label", text: "hand this Mac's approvals over to its new key, so paired Macs keep trusting them", app: true },
   "cli.hand-over-key": { kind: "fix", text: "in Taskbox's menu on this Mac, Hand over key, with Touch ID or the Mac's password" },
   "handover.bad-sig": { kind: "fix", text: "{mac}'s approval key handover doesn't check against its old key, so it wasn't taken: unpair {mac}, then pair again" },

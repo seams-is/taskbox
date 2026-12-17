@@ -67,13 +67,18 @@ export interface Host {
 }
 
 // How Macs reach each other: a signed envelope out, the signed reply back. Throws when the Mac isn't reached.
+// cert: the certificate pinned for the machine at address, which the direct path needs (net.ts httpTransport).
 export interface Transport {
-  post(address: string, e: Envelope, timeoutMs: number): Promise<unknown>;
-  hello(address: string, timeoutMs: number): Promise<unknown>;
+  post(address: string, e: Envelope, timeoutMs: number, cert?: string): Promise<unknown>;
+  // What any machine may read. saw: the address it resolved to, and on the direct path the certificate it
+  // presented, unchecked.
+  hello(address: string, timeoutMs: number, saw?: (cert: string | undefined, at: string) => void): Promise<unknown>;
   // A file's bytes beside a signed message naming them; the signed reply back.
-  upload(address: string, e: Envelope, file: string, timeoutMs: number): Promise<unknown>;
+  upload(address: string, e: Envelope, file: string, timeoutMs: number, cert?: string): Promise<unknown>;
   // A signed message asking for bytes: they go to file, and the signed reply naming them comes back.
-  download(address: string, e: Envelope, file: string, timeoutMs: number): Promise<unknown>;
+  download(address: string, e: Envelope, file: string, timeoutMs: number, cert?: string): Promise<unknown>;
+  // Whether an address is on the direct path, so pairing there binds and pins its certificate. None: never.
+  tls?(address: string): boolean;
 }
 
 // How long bytes may take between Macs: a minute, and a second per 4 MB.
@@ -879,7 +884,7 @@ export class Agent {
       const env = await seal(this.d.key, { kind: "upload", from: this.model.self.name, to: peer, at: this.now, body: { size, sha256: sha } });
       let raw: unknown;
       try {
-        raw = await this.d.transport.upload(address, env, file, bytesMs(size));
+        raw = await this.d.transport.upload(address, env, file, bytesMs(size), this.shell.certs?.[peer]);
       } catch (x) {
         return { ok: false, unreached: true, why: say("submit.not-taken", { peer, why: unreachedWhy(peer, x) }) };
       }
@@ -1015,7 +1020,7 @@ export class Agent {
     const env = await seal(this.d.key, { kind: "outputs", from: this.model.self.name, to: peer, at: this.now, body: { id } });
     let raw: unknown;
     try {
-      raw = await this.d.transport.download(address, env, file, bytesMs(2 * 1024 ** 3));
+      raw = await this.d.transport.download(address, env, file, bytesMs(2 * 1024 ** 3), this.shell.certs?.[peer]);
     } catch (x) {
       rmSync(file, { force: true });
       return { ok: false, unreached: true, why: say("outputs.not-sent", { peer, id, why: unreachedWhy(peer, x) }) };
@@ -1054,7 +1059,7 @@ export class Agent {
   // --- Between Macs: peer.ts ----------------------------------------------------------------------------
 
   readonly peers: Peers = new Peers(this);
-  hello = (): Record<string, unknown> => this.peers.hello();
+  hello = (direct = false): Record<string, unknown> => this.peers.hello(direct);
   receive = (raw: unknown, from: string): Promise<Reply> => this.peers.receive(raw, from);
   receiveUpload = (raw: unknown, body: AsyncIterable<Uint8Array>): Promise<Reply> => this.peers.receiveUpload(raw, body);
   receiveDownload = (raw: unknown) => this.peers.receiveDownload(raw);

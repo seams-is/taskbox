@@ -53,6 +53,7 @@ export interface MacPart {
   // vmsGB, what running VMs and host work take of it, is the agent's own count (agent.ts about).
   memory: { totalGB?: number; vmBudgetGB?: number; vmsGB?: number; pressure?: Pressure };
   tailscale: { state: string; address?: string };
+  direct?: string[]; // where other Macs reach this one directly, by address (direct.ts)
 }
 
 export type About = AgentPart & MacPart;
@@ -70,6 +71,7 @@ export interface AboutReads {
   softnet(): boolean;
   tailscale(): Promise<string>;
   address(): string | undefined;
+  direct?(): string[];
 }
 
 const LIMIT = { limitMs: 10_000, maxBytes: 256_000 };
@@ -148,6 +150,7 @@ export async function readMac(r: AboutReads): Promise<MacPart> {
     disk: Number.isFinite(free) && free > 0 ? { freeGB: gb(free) } : {},
     memory: { ...(total > 0 ? { totalGB: gb(total) } : {}), ...(ramGB > 0 ? { vmBudgetGB: vmBudgetGB(ramGB) } : {}), ...(p ? { pressure: p } : {}) },
     tailscale: { state: tailscale, ...(address ? { address } : {}) },
+    ...(r.direct ? { direct: r.direct() } : {}),
   };
 }
 
@@ -187,6 +190,7 @@ export function aboutLines(a: About): string[] {
     row("about.label-disk", a.disk.freeGB !== undefined ? say("about.disk-free", { n: a.disk.freeGB }) : unread),
     row("about.label-memory", a.memory.totalGB !== undefined ? say("unit.gb", { n: a.memory.totalGB }) : unread, a.memory.vmBudgetGB !== undefined && say("about.vm-budget", { total: a.memory.vmBudgetGB, used: Math.round((a.memory.vmsGB ?? 0) * 10) / 10 }), a.memory.pressure && say("about.pressure", { pressure: a.memory.pressure })),
     row("about.label-tailscale", a.tailscale.state, a.tailscale.address),
+    ...(a.direct ? [row("about.label-direct", a.direct.length ? a.direct.join(", ") : say("about.no-address"))] : []),
     ...(a.shares !== undefined ? [row("about.label-sharing", say(a.shares ? "about.shared" : "about.not-shared"))] : []),
     ...(a.telemetry ? telemetryLines(a.telemetry).map(([label, text]) => row(label, text)) : []),
     ...(a.updates ? [row("about.label-updates", !a.updates.open ? say("update.about-closed") : a.updates.said ? updateSaidText(a.updates.said, when(a.updates.said.at)) : say("update.about-none"))] : []),

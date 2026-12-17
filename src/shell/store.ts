@@ -34,6 +34,7 @@ export const pathsFor = (home: string, dir = join(home, "Library", "Application 
 // The shell's own records beside the model: where each paired Mac answers, and the agent's past starts.
 export interface ShellRecord {
   addresses: Record<string, string>; // peer name: host or host:port it answers at
+  certs?: Record<string, string>; // peer name: its TLS certificate (DER, base64), pinned at pairing on the direct path
   starts: number[]; // starts that followed a crash, not a clean stop or a reboot (Health: restart loop)
   running: boolean; // set while the agent runs; still set at the next start means it crashed
   boot: string; // the boot it ran in (kern.boottime), so a reboot isn't counted as a crash

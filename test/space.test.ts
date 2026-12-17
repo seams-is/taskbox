@@ -31,7 +31,7 @@ function fakeMac(free = 22e9, offers: Offers = ALL_OFFERS) {
     if (argv[0] === "/usr/bin/fdesetup") return ok("FileVault is On.");
     return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
   };
-  return { m, host: realHost(run, tmpdir(), () => offers, () => 0, () => m.now, () => true) };
+  return { m, host: realHost(run, tmpdir(), () => offers, () => [], () => m.now, () => true) };
 }
 
 describe("what this Mac reads of its free space", () => {

@@ -1,7 +1,7 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
 import { say } from "../copy/copy.ts";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock, Ticker } from "./clock.ts";
@@ -21,6 +21,8 @@ import { Tart } from "./work/tart.ts";
 import { httpTransport, peerListener } from "./net.ts";
 import type { Reach } from "./network.ts";
 import { tailscaleNetwork } from "./tailnet.ts";
+import { directNetwork } from "./direct.ts";
+import { statementOf, TLS_FILE, tlsIdentity, type TlsIdentity } from "./tls.ts";
 import { type Handler, listen } from "./socket.ts";
 import { type CallerCheck, callerCheck } from "./security.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
@@ -180,9 +182,17 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         const paired = Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => p.name);
         const known = { names: paired, addresses: paired.flatMap((n) => (a.shell.addresses[n] ? [a.shell.addresses[n]!] : [])) };
         const read = h.nearby ? h.nearby.bind(h) : async () => ({ ok: false as const, why: "unreadable" as const, detail: "" });
-        write(await listMacs(read, (address) => a.d.transport.hello(address, MAC_HELLO_MS), known));
+        // Add a Mac (or taskbox pair) is open: this Mac takes direct asks for a while, and shows what to type on
+        // the other Mac to reach it.
+        a.peers.openToPairing();
+        const here = a.peers.tls ? h.directAddress?.() : undefined;
+        write({ ...(await listMacs(read, (address) => a.d.transport.hello(address, MAC_HELLO_MS), known)), ...(here ? { here } : {}) });
         return end();
       }
+      // Check tls-key's fix, from its button in Taskbox or taskbox tls reset.
+      case "new-tls-key":
+        write(h.newTlsKey ? h.newTlsKey() : { ok: false, why: say("tls.key-fine") });
+        return end();
       case "hello":
         try {
           write({ ok: true, hello: await a.d.transport.hello(String(req.address), 10_000) });
@@ -382,9 +392,11 @@ export interface ShellParts {
   person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
   handover?(): Handover | undefined; // the key from before rc.6's handover, until it is done (handover.ts)
   host: Host & SetupHost & { name(): Promise<string> };
-  // Where this Mac answers other Macs, and whom (network.ts). reads: how many times the network has been read:
-  // the listener counts a missing address in reads.
-  network: Reach;
+  // Where this machine answers others, and whom: each network (network.ts), Tailscale's then the direct path's.
+  // reads: how many times a network has been read: its listener counts a missing address in reads. tls: the
+  // direct path's listeners answer over TLS with this identity (tls.ts), and its statement goes in hello.
+  networks: Reach[];
+  tls?: TlsIdentity; // none: the direct path is off (its key file couldn't be read: tls.ts tlsIdentity)
   executors: Executor[];
   transport: Transport;
   binding: Binding;
@@ -436,15 +448,47 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     });
   };
   const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u, quit), p.log, { needs: fromAppOnly, check: p.caller });
-  const peers = peerListener(agent, () => p.network.listen(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), allow: p.network.allows, log: p.log });
-  // The listener follows each new read of the network (Tailscale's every TAILSCALE_EVERY_MS, more often while a
-  // failure is in doubt: tailnet.ts), so DOWN_READS counts reads; a network that doesn't count them is followed
-  // every turn.
-  let synced = p.network.reads?.();
-  peers.sync();
+  // The direct path's certificate, bound to the device key by a signed statement (tls.ts): signed once, and while
+  // it couldn't be (the device key didn't answer), tried again at most once a minute, one at a time.
+  const tls = p.tls;
+  let tried: number | undefined;
+  const bind = async () => {
+    if (!tls || agent.peers.tls || (tried !== undefined && (tried < 0 || p.clock.now() - tried < 60_000))) return;
+    tried = -1; // under way
+    try {
+      agent.peers.tls = await statementOf(p.key, agent.model.self.name, tls.der, p.clock.now());
+    } catch (e) {
+      p.log(say("tls.unsigned", { why: (e as Error).message }), "warn");
+    }
+    tried = p.clock.now();
+  };
+  await bind();
+  // One listener per network: a network whose wire is TLS answers only once this machine can say its certificate
+  // is its own.
+  // The direct path's listens only while it is in use (a Mac paired directly, or Add a Mac open here: peer.ts
+  // directInUse), and answers only machines on a network this one is directly on (direct.ts answersIn).
+  const inUse = (n: Reach) => !n.tls || (tls !== undefined && agent.peers.tls !== undefined && agent.peers.directInUse());
+  const listeners = p.networks.map((n) => ({ n, synced: undefined as unknown, l: peerListener(agent, () => n.listen(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), allow: n.answers ?? n.allows, log: p.log, ...(n.tls && tls ? { tls } : {}) }) }));
+  const syncAll = () => {
+    for (const x of listeners) {
+      if (!inUse(x.n)) {
+        // Out of use: stopped at once, not after DOWN_READS (that is for a network that may come back).
+        if (x.synced !== "off" && x.l.port !== undefined) x.l.stop(), p.log(say("net.direct-off"));
+        x.synced = "off";
+        continue;
+      }
+      const now = x.n.reads?.() ?? NaN;
+      if (!Object.is(now, x.synced) || Number.isNaN(now)) (x.synced = now), x.l.sync();
+    }
+  };
+  syncAll();
+  agent.peers.onWindow = syncAll;
   const unsync = agent.ticker.every(TURN_MS, () => {
-    const reads = p.network.reads?.();
-    if (reads === undefined || reads !== synced) (synced = reads), peers.sync();
+    if (tls && !agent.peers.tls) void bind();
+    // Each listener follows each new read of its network (Tailscale's every TAILSCALE_EVERY_MS, more often while
+    // a failure is in doubt: tailnet.ts), so DOWN_READS counts reads; a network that doesn't count them is
+    // followed every turn, and the direct path's when it comes into use or goes out of it.
+    syncAll();
     void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(say("log.bug", { what: say("what.setup-steps"), why: (e as Error).message }), "bug"));
     void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message }), "bug"));
   });
@@ -453,9 +497,9 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     unsync();
     agent.stop();
     local.stop(true);
-    peers.stop();
+    for (const x of listeners) x.l.stop();
   };
-  return { agent, peerPort: () => peers.port, stop };
+  return { agent, peerPort: () => listeners.map((x) => x.l.port).find((port) => port !== undefined), stop };
 }
 
 // A promise that failed with nothing waiting for it would end Bun, and with it every job running here: it is
@@ -496,7 +540,7 @@ export async function runAgent(exe: string): Promise<never> {
   if (!DEV) dropOldUpdater(store, paths.marker);
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
-  const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
+  const paired = () => Object.values(agent?.model.peers ?? {}).flatMap((x) => (x.pairing === "paired" && agent!.shell.addresses[x.name] ? [{ address: agent!.shell.addresses[x.name]!, direct: agent!.shell.certs?.[x.name] !== undefined }] : []));
   let runnersHere = false;
   const tools = {
     tart: () => ensureTart({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }),
@@ -512,18 +556,38 @@ export async function runAgent(exe: string): Promise<never> {
       return r.ok ? g : { state: "failed" as const, detail: r.why };
     },
   };
-  // The network between Macs: Tailscale, its setup step opening the app, its checked installer or its store page.
+  // The networks between machines: Tailscale, recommended, when it is installed (its setup step opening the app,
+  // its checked installer or its store page), and the direct path, always: TLS with pinned keys to an address.
   const network = tailscaleNetwork({ run: realRun, now: realClock.now, setup: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) } });
+  const direct = directNetwork({ now: realClock.now });
+  const networks = [network, direct];
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
-  const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools, network);
+  const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools, networks);
   // Only ever the app the running engine is inside: never another Taskbox.app found in ~/Applications. A
   // release checks it is Taskbox signed by taskbox's team before it runs it; a dev build's app holds a stand-in key.
   const app = bundleOf(exe) ?? "";
   const trust: AppTrust = DEV ? "stand-in" : "release";
-  const host = { ...base, facts: async () => {
+  // Check tls-key's one-step fix: the unreadable file is set aside (kept, never deleted), and taskbox restarts
+  // once no work runs, making a new one. Macs paired directly pinned the old certificate: they are named.
+  const newTlsKey = () => {
+    if (!tlsWhy) return { ok: false as const, why: say("tls.key-fine") };
+    const file = join(paths.key, TLS_FILE);
+    const aside = `${file}.damaged-${new Date(realClock.now()).toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      if (existsSync(file)) renameSync(file, aside);
+    } catch (e) {
+      return { ok: false as const, why: say("tls.cant-set-aside", { file, why: (e as Error).message }) };
+    }
+    const a = agent!;
+    const redo = Object.values(a.model.peers).filter((x) => x.pairing === "paired" && a.shell.certs?.[x.name] !== undefined).map((x) => x.name);
+    const r = a.restart(a.model.self.name, false);
+    const then = redo.length ? say("tls.pair-again", { macs: redo.join(", ") }) : say("tls.none-to-redo");
+    return r.ok ? { ok: true as const, said: say("tls.new-key", { aside, then, restart: r.said }) } : { ok: false as const, why: r.why };
+  };
+  const host = { ...base, directAddress: () => direct.listen()[0], newTlsKey, facts: async () => {
     const f = await base.facts();
     const signing = handover()?.state === "due" && Object.values(agent?.model.peers ?? {}).some((p) => p.pairing === "paired");
-    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing)] };
+    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing), ...(tlsWhy ? ["tls-key" as const] : [])] };
   }, recheckPerson: () => {
     const k = reader.now;
     if (!k || k.changed || k.handover?.state === "due") void reader.again(true);
@@ -558,10 +622,20 @@ export async function runAgent(exe: string): Promise<never> {
     shell?.stop();
     process.exit(RESTART_EXIT);
   };
+  // The direct path's TLS identity. One that can't be read turns off only the direct path, said in the log and in
+  // Needs you; Tailscale and everything else run as ever.
+  let tls: TlsIdentity | undefined;
+  let tlsWhy: string | undefined;
+  try {
+    tls = tlsIdentity(join(paths.key, TLS_FILE), realClock.now());
+  } catch (e) {
+    tlsWhy = (e as Error).message;
+    log(tlsWhy, "warn");
+  }
   const restarter = DEV || !app ? undefined : new Restarter({ run: realRun, app, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
-      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock, network.allows), network, binding: fileBinding(paths.binding),
+      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock, (ip) => networks.some((n) => n.allows(ip)), direct.allows, (ip) => network.carries?.(ip) === true), networks, ...(tls ? { tls } : {}), binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log, githubKey: realGithubSys.key,
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void ((agent = a), (live.secrets = () => a.liveSecrets())), exit: () => process.exit(0),
@@ -572,7 +646,7 @@ export async function runAgent(exe: string): Promise<never> {
         readMac({
           run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app, cli: DEV ? exe : CLI_LINK,
           ...(DEV ? {} : { pkgId: "is.seams.taskbox" }),
-          tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => network.listen(),
+          tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => network.listen()[0], direct: () => direct.listen(),
         }),
     });
   } catch (e) {

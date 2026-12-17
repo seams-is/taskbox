@@ -14,9 +14,10 @@ export interface TartConfig {
   tartHome?: string;
 }
 
-// The box's own addresses, so a VM can't reach them by any route (loop.ts netFor).
-export function boxAddresses(): string[] {
-  return Object.values(networkInterfaces())
+// The box's own addresses, so a VM can't reach them by any route (loop.ts netFor): the direct path's listeners
+// among them (direct.ts listen).
+export function boxAddresses(ifs = networkInterfaces()): string[] {
+  return Object.values(ifs)
     .flat()
     .filter((a) => a && a.family === "IPv4" && !a.internal)
     .map((a) => `${a!.address}/32`);

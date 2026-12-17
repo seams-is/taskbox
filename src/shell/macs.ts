@@ -16,7 +16,8 @@ export interface MacRow {
   why?: string; // why it can't be picked
 }
 
-export type MacList = { ok: true; macs: MacRow[] } | { ok: false; why: string };
+// here: this Mac's address on the direct path, to type on the other Mac (service.ts macs).
+export type MacList = ({ ok: true; macs: MacRow[] } | { ok: false; why: string }) & { here?: string };
 
 // What this Mac knows of its paired Macs: their names, and the addresses (or names) they answer at.
 export interface Known {
@@ -34,6 +35,9 @@ const label = (a: string): string => {
   const ip = isIP(h) !== 0;
   return ip ? h : h.split(".")[0]!;
 };
+
+// A typed address ("192.168.1.20", "192.168.1.20:47821"), not a name: tried as it is when no row has it.
+export const isAddress = (typed: string): boolean => isIP(label(typed)) !== 0;
 
 const taskboxOf = (h: Hello): MacRow["taskbox"] => (h === undefined ? undefined : h.install === "installed" ? "installed" : h.install === "setting-up" ? "setting-up" : "not-set-up");
 
