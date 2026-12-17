@@ -45,7 +45,7 @@ const time = (d: Date): Buffer => {
 };
 
 // A P-256 key and a certificate for it, valid from a day back (a peer's clock may be behind) for 100 years.
-export function makeIdentity(now = Date.now()): TlsIdentity {
+export function makeIdentity(now: number): TlsIdentity {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const serial = randomBytes(16);
   serial[0] = (serial[0]! & 0x7f) | 0x01; // positive and not zero-led
@@ -73,7 +73,7 @@ export const pemOf = (der: string): string => `-----BEGIN CERTIFICATE-----\n${de
 
 // The identity in file, or a new one made there (0600, written whole by a rename). One that doesn't read back as a
 // key and its certificate is replaced: peers paired over the direct path then need pairing again.
-export function tlsIdentity(file: string, log: (line: string) => void = () => {}): TlsIdentity {
+export function tlsIdentity(file: string, now: number, log: (line: string) => void = () => {}): TlsIdentity {
   if (existsSync(file)) {
     try {
       const text = readFileSync(file, "utf8");
@@ -86,7 +86,7 @@ export function tlsIdentity(file: string, log: (line: string) => void = () => {}
     } catch {}
     log(say("tls.remade", { file }));
   }
-  const made = makeIdentity();
+  const made = makeIdentity(now);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${made.key}${made.cert}`, { mode: 0o600 });
@@ -166,14 +166,16 @@ const fingerprint = (der: string | Buffer) => createHash("sha256").update(typeof
 // (checkServerIdentity on the session; on a request it would open and close a connection each time), then reuses
 // the connection. Bounded: past SESSIONS_MAX the oldest is closed.
 export const SESSIONS_MAX = 64;
+const FetchSession = Bun.FetchSession;
+type Session = InstanceType<typeof FetchSession>;
 export class Pinned {
-  private sessions = new Map<string, Bun.FetchSession>();
-  session(der: string): Bun.FetchSession {
+  private sessions = new Map<string, Session>();
+  session(der: string): Session {
     const k = fingerprint(der);
     const had = this.sessions.get(k);
     if (had) return had;
     const want = Buffer.from(der, "base64");
-    const s = new Bun.FetchSession({
+    const s = new FetchSession({
       tls: {
         ca: pemOf(der),
         // Replaces the name check (the certificate names no host): only the pinned certificate passes.

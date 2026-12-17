@@ -101,12 +101,12 @@ describe("TLS bound to the device key", () => {
     const dir = mkdtempSync("/tmp/tb-tls-");
     try {
       const file = join(dir, "key", "tls.pem");
-      const a = tlsIdentity(file);
+      const a = tlsIdentity(file, Date.now());
       expect(statSync(file).mode & 0o777).toBe(0o600);
-      expect(tlsIdentity(file)).toEqual(a);
+      expect(tlsIdentity(file, Date.now())).toEqual(a);
       writeFileSync(file, readFileSync(file, "utf8").replace(/BEGIN CERTIFICATE-----\n.{8}/, "BEGIN CERTIFICATE-----\nAAAAAAAA"));
       const logs: string[] = [];
-      const b = tlsIdentity(file, (l) => void logs.push(l));
+      const b = tlsIdentity(file, Date.now(), (l) => void logs.push(l));
       expect([b.der !== a.der, logs.length, existsSync(`${file}.${process.pid}.tmp`)]).toEqual([true, 1, false]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -115,11 +115,11 @@ describe("TLS bound to the device key", () => {
 
   test("the statement names this machine and exactly this certificate, under its own namespace", async () => {
     const key = testKey();
-    const id = makeIdentity();
+    const id = makeIdentity(Date.now());
     const st = await statementOf(key, "mac-b", id.der, 1);
     expect(boundKey(st, "mac-b", id.der)).toBe(key.key);
     expect(boundKey(st, "mac-c", id.der)).toBeUndefined();
-    expect(boundKey(st, "mac-b", makeIdentity().der)).toBeUndefined();
+    expect(boundKey(st, "mac-b", makeIdentity(Date.now()).der)).toBeUndefined();
     // The same words signed as a message between machines don't count: one signature never serves both.
     expect(boundKey({ m: st.m, s: key.signNow(st.m, PEER_NS) }, "mac-b", id.der)).toBeUndefined();
     expect(boundKey({ m: st.m.replace('"at":1', '"at":2'), s: st.s }, "mac-b", id.der)).toBeUndefined();
@@ -128,8 +128,8 @@ describe("TLS bound to the device key", () => {
   });
 
   test("a session trusts only the pinned certificate; first contact reads what is presented", async () => {
-    const a = makeIdentity();
-    const b = makeIdentity();
+    const a = makeIdentity(Date.now());
+    const b = makeIdentity(Date.now());
     const s = Bun.serve({ hostname: "127.0.0.1", port: 0, tls: { key: a.key, cert: a.cert }, fetch: () => new Response("hi") });
     const p = new Pinned();
     try {
@@ -151,7 +151,7 @@ describe("pairing over the direct path", () => {
     const clock = new FakeClock();
     const a = mac("mac-a", { clock });
     const b = mac("mac-b", { clock });
-    const ids = { a: makeIdentity(), b: makeIdentity() };
+    const ids = { a: makeIdentity(Date.now()), b: makeIdentity(Date.now()) };
     for (const [m, id] of [[a, ids.a], [b, ids.b]] as const) {
       (m.agent.d as { transport: unknown }).transport = httpTransport(realClock, loopback, loopback);
       await m.agent.start({ loop: false });
@@ -184,7 +184,7 @@ describe("pairing over the direct path", () => {
 
   test("a machine relaying the real hello under its own certificate is refused before anything is asked", async () => {
     const { a, b, sb } = await two();
-    const other = makeIdentity();
+    const other = makeIdentity(Date.now());
     const relay = Bun.serve({ hostname: "127.0.0.1", port: 0, tls: { key: other.key, cert: other.cert }, fetch: () => Response.json(b.agent.hello()) });
     try {
       const r = await a.agent.pair(`127.0.0.1:${relay.port}`);
@@ -199,7 +199,7 @@ describe("pairing over the direct path", () => {
   test("an ask over TLS whose sender doesn't vouch for its certificate isn't taken", async () => {
     const { a, b, sb, at } = await two();
     try {
-      a.agent.peers.tls = await statementOf(testKey(), "mac-a", makeIdentity().der, 0); // signed by another key
+      a.agent.peers.tls = await statementOf(testKey(), "mac-a", makeIdentity(Date.now()).der, 0); // signed by another key
       const r = await a.agent.pair(at);
       expect(r.ok).toBe(false);
       expect(b.agent.pairing()).toEqual([]);

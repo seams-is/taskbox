@@ -12,7 +12,7 @@ const REPO = join(import.meta.dir, "..");
 const OPENERS = new Set(["readdirSync", "readFileSync", "readdir", "readFile", "existsSync", "statSync", "lstatSync", "opendirSync", "openSync", "open", "createReadStream", "realpathSync", "readlinkSync", "accessSync", "file"]);
 const REPO_PATH = /^(\.\.?\/|src\/|templates\/|signers\/|test\/|versions\.json)/;
 const PROCESS_OK = new Set(["arch", "env", "exit", "exitCode", "getuid", "getgid", "kill", "on", "once", "off", "pid", "platform", "stdin", "stdout", "stderr", "hrtime", "umask", "uptime", "nextTick", "cpuUsage", "memoryUsage"]);
-const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "listen", "connect", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher"]);
+const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "listen", "connect", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher", "FetchSession"]);
 // The entries bun runs, which read their own words as process.argv.slice(2) and nothing else of argv.
 export const ENTRIES = ["src/shell/bin.ts"];
 // Modules a named file may import beyond node's and relative ones. bun:ffi only for macOS's own libraries, by their
