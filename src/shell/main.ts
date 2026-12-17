@@ -1184,6 +1184,7 @@ async function pairPicked(io: Io, now: () => number, typed?: string): Promise<nu
   if (!list.ok) return fail(say("cli.pair.list-failed", { why: whyOf(r) }));
   io.out(say("cli.pair.listing"));
   for (const l of listing()) io.out(l);
+  if (list.here) io.out(indent(say("app.add.here", { address: list.here })));
   if (!available().length) return macs.length ? fail(say("cli.pair.none-now")) : 1;
   if (!io.tty) return fail(say("cli.pair.name-one"));
   const a = (await io.prompt(`${say("cli.pair.which")} `)).trim();

@@ -62,6 +62,8 @@ export interface Network {
   // Reach: the only addresses dialled (net.ts urlOf) and answered (net.ts serve), and where this machine listens:
   // its addresses on the network now, none while it isn't on it. No two providers allow the same address.
   allows(ip: string): boolean;
+  // Whom its listener answers, where narrower than allows (the direct path: its own subnets only).
+  answers?(ip: string): boolean;
   listen(): string[];
   // Liveness: look() each turn; reads() counts the reads it made, so the listener follows each new one.
   look(): Promise<Look>;
@@ -80,7 +82,7 @@ export interface Network {
 }
 
 // What startShell needs of the network: where to listen and whom to answer.
-export type Reach = Pick<Network, "allows" | "listen"> & Partial<Pick<Network, "reads" | "tls">>;
+export type Reach = Pick<Network, "allows" | "listen"> & Partial<Pick<Network, "reads" | "tls" | "answers">>;
 
 // Every provider's ranges, blocked in every VM whichever network is in use: one installed later is still kept out.
 export const VM_BLOCK: readonly string[] = [...TAILSCALE_VM_BLOCK, ...DIRECT_VM_BLOCK];

@@ -138,7 +138,7 @@ describe("taskbox pair", () => {
     const { a, b } = await pairable(empty);
     const c = cliOn(a, empty);
     expect(await c.go("pair")).toBe(1);
-    expect(c.out.join("\n")).toContain("Pair by the other Mac's address: taskbox about shows it on that Mac, as Address.");
+    expect(c.out.join("\n")).toContain("No other Macs found. Open Add a Mac on the other Mac too, and type the address it shows there.");
     expect(await c.go("pair", "mac-b")).toBe(0);
     expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
   });

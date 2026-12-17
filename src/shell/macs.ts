@@ -16,7 +16,8 @@ export interface MacRow {
   why?: string; // why it can't be picked
 }
 
-export type MacList = { ok: true; macs: MacRow[] } | { ok: false; why: string };
+// here: this Mac's address on the direct path, to type on the other Mac (service.ts macs).
+export type MacList = ({ ok: true; macs: MacRow[] } | { ok: false; why: string }) & { here?: string };
 
 // What this Mac knows of its paired Macs: their names, and the addresses (or names) they answer at.
 export interface Known {

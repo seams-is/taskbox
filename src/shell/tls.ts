@@ -7,8 +7,8 @@
 // device key) matches on both screens, so a machine in the middle with its own certificate shows another code.
 // After pairing, the certificate is the only trust anchor for that peer (ca), and checkServerIdentity refuses any
 // other, so no name or IP is checked or needed in it.
-import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from "node:crypto";
+import { chmodSync, closeSync, constants, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { connect, type PeerCertificate } from "node:tls";
 import { say } from "../copy/copy.ts";
@@ -45,8 +45,10 @@ const time = (d: Date): Buffer => {
 };
 
 // A P-256 key and a certificate for it, valid from a day back (a peer's clock may be behind) for 100 years.
-export function makeIdentity(now: number): TlsIdentity {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+// key: a key of its own to certify (tests: a second certificate for one key), else a new one.
+export function makeIdentity(now: number, key?: string): TlsIdentity {
+  const privateKey = key ? createPrivateKey(key) : generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+  const publicKey = createPublicKey(privateKey);
   const serial = randomBytes(16);
   serial[0] = (serial[0]! & 0x7f) | 0x01; // positive and not zero-led
   const name = seq(tlv(0x31, seq(oid(COMMON_NAME), tlv(0x0c, Buffer.from("taskbox")))));
@@ -71,27 +73,50 @@ export function makeIdentity(now: number): TlsIdentity {
 // not copy: PEM armour
 export const pemOf = (der: string): string => `-----BEGIN CERTIFICATE-----\n${der.match(/.{1,64}/g)!.join("\n")}\n-----END CERTIFICATE-----\n`;
 
-// The identity in file, or a new one made there (0600, written whole by a rename). One that doesn't read back as a
-// key and its certificate is replaced: peers paired over the direct path then need pairing again.
-export function tlsIdentity(file: string, now: number, log: (line: string) => void = () => {}): TlsIdentity {
-  if (existsSync(file)) {
-    try {
-      const text = readFileSync(file, "utf8");
-      const key = /-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----\n/.exec(text)?.[0];
-      const cert = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----\n/.exec(text)?.[0];
-      if (key && cert) {
-        const x = new X509Certificate(cert);
-        if (createPublicKey(key).export({ type: "spki", format: "der" }).equals(x.publicKey.export({ type: "spki", format: "der" }))) return { key, cert, der: x.raw.toString("base64") };
-      }
-    } catch {}
-    log(say("tls.remade", { file }));
+// The identity in file, or a new one made there when there is no file. Only a missing file makes one: a file that
+// can't be read, or doesn't hold a key and its certificate, is an error to report (TlsUnreadable), never replaced,
+// since peers pinned its certificate. A new one is written whole: a fresh temp file (never through a link), fsynced,
+// renamed over, and the folder fsynced.
+export class TlsUnreadable extends Error {}
+export function tlsIdentity(file: string, now: number): TlsIdentity {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new TlsUnreadable(say("tls.unreadable", { file, why: (e as Error).message }));
+    return writeIdentity(file, makeIdentity(now));
   }
-  const made = makeIdentity(now);
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    const key = /-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----\n/.exec(text)?.[0];
+    const cert = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----\n/.exec(text)?.[0];
+    if (key && cert) {
+      const x = new X509Certificate(cert);
+      if (createPublicKey(key).export({ type: "spki", format: "der" }).equals(x.publicKey.export({ type: "spki", format: "der" }))) return { key, cert, der: x.raw.toString("base64") };
+    }
+  } catch {}
+  throw new TlsUnreadable(say("tls.damaged", { file }));
+}
+
+function writeIdentity(file: string, made: TlsIdentity): TlsIdentity {
+  const dir = dirname(file);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${made.key}${made.cert}`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
+  rmSync(tmp, { force: true });
+  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeSync(fd, `${made.key}${made.cert}`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(tmp, file);
+  const d = openSync(dir, "r");
+  try {
+    fsyncSync(d);
+  } finally {
+    closeSync(d);
+  }
   return made;
 }
 
@@ -168,20 +193,26 @@ const fingerprint = (der: string | Buffer) => createHash("sha256").update(typeof
 export const SESSIONS_MAX = 64;
 const FetchSession = Bun.FetchSession;
 type Session = InstanceType<typeof FetchSession>;
+// A session trusting ca as its one anchor, and then only the certificate want: Pinned gives both the one pinned.
+// Apart for tests, which show the second check runs by trusting one certificate and wanting another.
+export function pinnedSession(ca: string, want: string): Session {
+  const w = Buffer.from(want, "base64");
+  return new FetchSession({
+    tls: {
+      ca: pemOf(ca),
+      // Replaces the name check (the certificate names no host): only the pinned certificate passes.
+      checkServerIdentity: (_host, cert) => (raw(cert)?.equals(w) ? undefined : new Error(say("tls.not-pinned"))),
+    },
+  });
+}
+
 export class Pinned {
   private sessions = new Map<string, Session>();
   session(der: string): Session {
     const k = fingerprint(der);
     const had = this.sessions.get(k);
     if (had) return had;
-    const want = Buffer.from(der, "base64");
-    const s = new FetchSession({
-      tls: {
-        ca: pemOf(der),
-        // Replaces the name check (the certificate names no host): only the pinned certificate passes.
-        checkServerIdentity: (_host, cert) => (raw(cert)?.equals(want) ? undefined : new Error(say("tls.not-pinned"))),
-      },
-    });
+    const s = pinnedSession(der, der);
     this.sessions.set(k, s);
     if (this.sessions.size > SESSIONS_MAX) {
       const [oldest, o] = this.sessions.entries().next().value!;

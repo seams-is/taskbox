@@ -125,7 +125,7 @@ async function idleMinute(o: { tailscale: boolean; paired: string }) {
   let now = 0;
   const network = tailscaleNetwork({ run, now: () => now, exists: () => o.tailscale });
   const direct = directNetwork({ interfaces: () => LAN });
-  const host = realHost(run, tmpdir(), () => ALL_OFFERS, () => [o.paired], () => now, () => true, undefined, [network, direct]);
+  const host = realHost(run, tmpdir(), () => ALL_OFFERS, () => [{ address: o.paired, direct: !o.tailscale }], () => now, () => true, undefined, [network, direct]);
   const r = rig();
   let f = await host.facts();
   const turn = async () => {

@@ -89,7 +89,8 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
   const confirm = async (peer: string, code: string) =>
     ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
-  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, err, restarts, cli, confirm, stop };
+  // Its port as it is now: on the direct path the listener runs only while that path is in use (service.ts).
+  return { name, shell, agent: shell.agent, get port() { return shell.peerPort()!; }, logs, out, err, restarts, cli, confirm, stop };
 }
 
 // Fake time moves a second at a time while real HTTP runs between the two.
@@ -106,6 +107,8 @@ type Mac = Awaited<ReturnType<typeof macAt>>;
 // Pairs two Macs through the CLI, each side's person typing the code the other shows, then waits for each
 // to read the other.
 export async function pairUp(fm: FakeMac, here: Mac, box: Mac): Promise<void> {
+  // The box's person opens Add a Mac (or taskbox pair) there: on the direct path, only then does it take an ask.
+  await ask(box.agent.d.paths.socket, { op: "macs" });
   const boxShows = async () => ((await ask(box.agent.d.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === here.name)!.code;
   if ((await here.cli(["pair", `127.0.0.1:${box.port}`])) !== 0) throw new Error(`pairing didn't start: ${here.out.join("\n")}`);
   const mine = /Code (\d{3}) (\d{3})/.exec(here.out.join("\n"))!.slice(1).join("");

@@ -37,16 +37,25 @@ export function isDirectAddress(ip: unknown): ip is string {
 }
 
 // This machine's addresses on its networks, and the VM bridges' subnets, as the OS lists them now.
-export function lanOf(ifs: NodeJS.Dict<NetworkInterfaceInfo[]>): { addresses: string[]; bridges: { address: string; netmask: string }[] } {
+// lans: the subnets those addresses are on, the only ones answered.
+type Net = { address: string; netmask: string };
+export function lanOf(ifs: NodeJS.Dict<NetworkInterfaceInfo[]>): { addresses: string[]; lans: Net[]; bridges: Net[] } {
   const addresses: string[] = [];
-  const bridges: { address: string; netmask: string }[] = [];
+  const lans: Net[] = [];
+  const bridges: Net[] = [];
   for (const [name, list] of Object.entries(ifs))
     for (const a of list ?? []) {
       if (a.family !== "IPv4" || a.internal) continue;
       if (VM_BRIDGE.test(name)) bridges.push({ address: a.address, netmask: a.netmask });
-      else if (!NOT_LAN.test(name) && isDirectAddress(a.address) && !addresses.includes(a.address)) addresses.push(a.address);
+      else if (!NOT_LAN.test(name) && isDirectAddress(a.address) && !addresses.includes(a.address)) addresses.push(a.address), lans.push({ address: a.address, netmask: a.netmask });
     }
-  return { addresses, bridges };
+  return { addresses, lans, bridges };
+}
+
+// Whom the listener answers: another machine on a network this one is directly on, read now. Never this Mac
+// itself (a job or app here reaching its own address), never a VM bridge, never a routed or public source.
+export function answersIn(lan: ReturnType<typeof lanOf>, ip: string): boolean {
+  return isDirectAddress(ip) && !lan.addresses.includes(ip) && !lan.bridges.some((b) => within(ip, b)) && lan.lans.some((n) => within(ip, n));
 }
 
 export interface DirectDeps {
@@ -64,8 +73,10 @@ export function directNetwork(d: DirectDeps = {}): Network {
     encrypts: true,
     tls: true,
     vmBlock: DIRECT_VM_BLOCK,
-    // Any direct address but one behind a VM bridge, as the interfaces were at the last read.
+    // Dialled: any direct address but one behind a VM bridge, as the interfaces were at the last read.
     allows: (ip) => isDirectAddress(ip) && !(last ?? read()).bridges.some((b) => within(ip, b)),
+    // Answered: only the networks this machine is directly on, read fresh for each request.
+    answers: (ip) => answersIn(lanOf(ifs()), ip),
     // Read each time the listener follows it (each turn): the OS's own list, in process.
     listen: () => read().addresses,
     reads: () => reads,

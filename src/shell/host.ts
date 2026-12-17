@@ -107,6 +107,8 @@ export interface SetupHost {
   // The network's machines, read now, for Add a Mac (macs.ts): Tailscale's while it runs, else the direct path's
   // (nobody found: the person types an address).
   nearby?(): Promise<NetworkRead>;
+  // This Mac's address on the direct path, to type on another Mac: its first LAN address.
+  directAddress?(): string | undefined;
   // Opens what the network needs next (Tailscale, its checked installer or its App Store page), and says what the
   // person does there.
   installTailscale?(): Promise<string>;
@@ -128,10 +130,11 @@ export interface RealHost extends Host, SetupHost {
   name(): Promise<string>;
 }
 
-// paired: where each paired machine answers (service.ts shell addresses).
+// paired: where each paired machine answers (service.ts shell addresses), and whether it was paired on the direct
+// path (its certificate pinned).
 // networks: how this machine reaches others (network.ts), Tailscale first: the facts' liveness, whois, and
 // setup's step and check. The first is the one setup's step sets up.
-export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => string[], now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, networks: Network[] = [tailscaleNetwork({ run, now })]): RealHost {
+export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => PairedAt[], now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, networks: Network[] = [tailscaleNetwork({ run, now })]): RealHost {
   const network = networks[0]!;
   // The macOS version and the RAM can't change while this process runs: read once, when they answer.
   let version = 0;
@@ -257,9 +260,11 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async openUsers() {
       await run([OPEN, USERS_SETTINGS], { limitMs: 10_000, maxBytes: 4_096 });
     },
+    // The first network that is there: Tailscale's read whenever it is installed, running or not, so Add a Mac
+    // says when it isn't connected; else the direct path's (nobody, till Bonjour or the like).
     async nearby() {
       let r: NetworkRead = { ok: false, why: "absent", detail: "" };
-      for (const n of networks) if ((r = await n.nearby()).ok && r.state.running) return r;
+      for (const n of networks) if ((r = await n.nearby()).ok || r.why !== "absent") return r;
       return r;
     },
     // taskbox about shows this word, so absent stays "no-app" here.
@@ -284,18 +289,29 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
 }
 
 // Each network's look as one: this machine is on the network while one its paired machines use is up (any, with
-// none paired), and linked unless every such one that is up says it isn't. A paired machine kept by name (a
-// MagicDNS name) counts as Tailscale's, the first network's. Tailscale is down for the check only while a paired
-// machine is on it, so a machine paired only directly never asks for Tailscale.
+// none paired), and linked unless every such one that is up says it isn't. Which network a paired machine is on
+// was settled at pairing: one with a pinned certificate is on the direct path, whatever its address; one without
+// is on the network its address is in, and one kept by name without a certificate (a MagicDNS name) on Tailscale.
+// Tailscale is down for the check only while a paired machine is on it, so a machine paired only directly never
+// asks for Tailscale.
+export interface PairedAt {
+  address: string;
+  direct: boolean;
+}
 // "100.64.0.2:47821" to its host part (peer.ts host).
 const hostOf = (address: string): string => address.replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1");
 
-export function merged(networks: Network[], looks: Look[], paired: string[]): Look & { tailscaleDown: boolean } {
-  const used = new Set(paired.map((a) => Math.max(0, networks.indexOf(networkOf(networks, hostOf(a))!))));
+export function merged(networks: Network[], looks: Look[], paired: PairedAt[]): Look & { tailscaleDown: boolean } {
+  const ts = networks.findIndex((n) => n.provider === "tailscale");
+  const used = new Set(
+    paired
+      .map((p) => (p.direct ? networks.findIndex((n) => n.tls) : networks.indexOf(networkOf(networks.filter((n) => !n.tls), hostOf(p.address))!)))
+      .map((i, k) => (i >= 0 ? i : paired[k]!.direct ? -1 : ts))
+      .filter((i) => i >= 0),
+  );
   const on = (used.size ? [...used] : looks.map((_, i) => i)).map((i) => looks[i]!);
   const up = on.some((l) => l.up);
   const linked = on.filter((l) => l.up).some((l) => l.linked !== false);
-  const ts = networks.findIndex((n) => n.provider === "tailscale");
   const names = looks.find((l) => l.names)?.names;
   return {
     up,

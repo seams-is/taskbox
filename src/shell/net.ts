@@ -72,19 +72,28 @@ async function capped(r: Response): Promise<unknown> {
   return JSON.parse(text);
 }
 
-// allow: every network's addresses; tls: those on the direct path, reached over HTTPS to the certificate pinned
-// for the machine there (cert), and never without one, but for hello: first contact reads the certificate it
-// presents (tls.ts peek) and hands it to saw, then reads hello pinned to it. Pairing then checks that the device
-// key signed it (tls.ts boundKey) before it sends anything that matters.
+// allow: every network's addresses; tls: those on the direct path. A machine with a pinned certificate (cert) is
+// always reached over HTTPS pinned to it, wherever its address now points: never plain HTTP, whatever the address
+// resolved to. One without is reached over HTTPS only on the direct path, and there only for hello: first contact
+// reads the certificate the address presents (tls.ts peek), hands it to saw with the address it resolved to, then
+// reads hello pinned to it. Pairing then checks that the device key signed it (tls.ts boundKey) before it sends
+// anything that matters, and keeps that address, not a name that could later resolve elsewhere.
 export function httpTransport(clock: Pick<Clock, "timeout">, allow: Allow, tls: Allow = () => false): Transport {
   const pinned = new Pinned();
-  const at = async (address: string, path: string, cert: string | undefined, init: RequestInit, saw?: (cert: string) => void): Promise<Response> => {
+  const at = async (address: string, path: string, cert: string | undefined, init: RequestInit, saw?: (cert: string, at: string) => void): Promise<Response> => {
     const { ip, port } = await placeOf(address, allow);
-    if (!tls(ip)) return fetch(`http://${ip}:${port}${path}`, { ...init, redirect: "error" });
     let pin = cert;
-    if (!pin && saw) saw((pin = await peek(ip, port, init.signal!)));
-    if (!pin) throw new Error(say("net.no-pin", { address }));
-    return fetch(`https://${ip}:${port}${path}`, { ...init, redirect: "error", session: pinned.session(pin) });
+    if (!pin && !tls(ip)) return fetch(`http://${ip}:${port}${path}`, { ...init, redirect: "error" });
+    // A failure on the direct path says so (peer.ts unreachedWhy): there a refusal is often Local Network or a
+    // firewall, not Taskbox being quit.
+    try {
+      if (!pin && saw) saw((pin = await peek(ip, port, init.signal!)), port === PEER_PORT ? ip : `${ip}:${port}`);
+      if (!pin) throw new Error(say("net.no-pin", { address }));
+      return await fetch(`https://${ip}:${port}${path}`, { ...init, redirect: "error", session: pinned.session(pin) });
+    } catch (e) {
+      if (e && typeof e === "object") Object.assign(e, { direct: true });
+      throw e;
+    }
   };
   return {
     tls: (address) => tls(address),
@@ -129,7 +138,7 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow:
       const from = (server.requestIP(req)?.address ?? "").replace(/^::ffff:/, "");
       if (!allow(from)) return new Response(say("net.tailnet-only"), { status: 403 });
       const path = new URL(req.url).pathname;
-      if (req.method === "GET" && path === "/v1/hello") return Response.json(agent.hello());
+      if (req.method === "GET" && path === "/v1/hello") return Response.json(agent.hello(o.tls !== undefined));
       if (req.method === "POST" && path === "/v1/upload") {
         const e = fromHeader(req.headers.get(ENVELOPE_HEADER));
         if (e === undefined || !req.body) return new Response(say("net.unsigned"), { status: 400 });

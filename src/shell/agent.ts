@@ -70,8 +70,9 @@ export interface Host {
 // cert: the certificate pinned for the machine at address, which the direct path needs (net.ts httpTransport).
 export interface Transport {
   post(address: string, e: Envelope, timeoutMs: number, cert?: string): Promise<unknown>;
-  // What any machine may read. saw: on the direct path, the certificate the address presented, unchecked.
-  hello(address: string, timeoutMs: number, saw?: (cert: string) => void): Promise<unknown>;
+  // What any machine may read. saw: on the direct path, the certificate the address presented, unchecked, and the
+  // address it resolved to.
+  hello(address: string, timeoutMs: number, saw?: (cert: string, at: string) => void): Promise<unknown>;
   // A file's bytes beside a signed message naming them; the signed reply back.
   upload(address: string, e: Envelope, file: string, timeoutMs: number, cert?: string): Promise<unknown>;
   // A signed message asking for bytes: they go to file, and the signed reply naming them comes back.
@@ -1058,7 +1059,7 @@ export class Agent {
   // --- Between Macs: peer.ts ----------------------------------------------------------------------------
 
   readonly peers: Peers = new Peers(this);
-  hello = (): Record<string, unknown> => this.peers.hello();
+  hello = (direct = false): Record<string, unknown> => this.peers.hello(direct);
   receive = (raw: unknown, from: string): Promise<Reply> => this.peers.receive(raw, from);
   receiveUpload = (raw: unknown, body: AsyncIterable<Uint8Array>): Promise<Reply> => this.peers.receiveUpload(raw, body);
   receiveDownload = (raw: unknown) => this.peers.receiveDownload(raw);

@@ -258,6 +258,9 @@ struct AddMacView: View {
     TextField(Copy.appAddType, text: $host).textFieldStyle(.roundedBorder)
       .onChange(of: host) { if !host.isEmpty { chosen = nil } }
       .onSubmit(pairChosen)
+    if let h = list?.here {
+      Text(Copy.appAddHere(address: h)).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
   }
 
   // What Pair goes to: the row picked (its tailnet address), else the name or address typed.

@@ -228,6 +228,7 @@ export const ENGINE = {
   "check.memory": { kind: "progress", text: "memory is short: new work waits" },
   "check.macos": { kind: "fix", text: "needs macOS 26 or later" },
   "check.clock": { kind: "fix", text: "a clock is off by more than 5 min: on the Mac whose clock is wrong, open System Settings, General, Date & Time, and turn on Set time and date automatically" },
+  "check.tls-key": { kind: "fix", text: "this Mac's TLS key couldn't be read, so pairing and talking directly by address are off; Tailscale is unaffected. taskbox's log says why and what to do" },
   "check.person-handover": { kind: "fix", text: "this Mac's approval key moved into Taskbox's protected keychain, and paired Macs still trust the old one: hand it over in Taskbox's menu, with Touch ID or the Mac's password, so they take approvals from here again" },
   "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one paired Macs know. If you didn't reset Taskbox's keys, don't accept it: unpair, then pair again. If you did, choose Accept new key in Taskbox's menu, with Touch ID or the Mac's password" },
   // taskbox's own warnings (src/shell/telemetry.ts): neither holds any work.

@@ -13,7 +13,7 @@ import { tmp } from "./tmpclean.ts";
 const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
 
 function fakeMac() {
-  const m = { pressure: "1", now: 0, softnet: true, paired: [] as string[] };
+  const m = { pressure: "1", now: 0, softnet: true, paired: [] as { address: string; direct: boolean }[] };
   const run: Runner = async (argv) => {
     const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
     if (argv[0] === SYSCTL && argv[2] === "kern.memorystatus_vm_pressure_level") return out(m.pressure);
@@ -52,7 +52,7 @@ test("Macs talk only over the tailnet: without Tailscale up there is no address 
   expect(network.listen()).toEqual([]);
   expect(f.network?.selfOnline).toBe(false);
   expect(f.failing).not.toContain("tailscale");
-  m.paired = ["100.64.0.2"];
+  m.paired = [{ address: "100.64.0.2", direct: false }];
   expect((await host.facts()).failing).toContain("tailscale");
 });
 
@@ -74,7 +74,7 @@ test("Tailscale is read every 15 s; a failed read once it was up is read again e
     return m.up ? { code: 0, stdout: JSON.stringify({ BackendState: "Running", Self: { TailscaleIPs: ["100.64.0.1"] }, Peer: {} }), stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "not running", timedOut: false, tooBig: false };
   };
   const network = tailscaleNetwork({ run, now: () => m.now, exists: () => true });
-  const host = realHost(run, tmpdir(), () => OFFERS, () => ["100.64.0.2"], () => m.now, () => true, undefined, [network]);
+  const host = realHost(run, tmpdir(), () => OFFERS, () => [{ address: "100.64.0.2", direct: false }], () => m.now, () => true, undefined, [network]);
   const turn = async () => {
     const f = await host.facts();
     m.now += 5_000;
