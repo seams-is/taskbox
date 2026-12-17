@@ -15,7 +15,7 @@ describe("why nothing came back", () => {
     const reset = Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
     expect(unreachedWhy("box", reset)).toBe(unreachedWhy("box", refused));
     const other = new TypeError("fetch failed");
-    expect(unreachedWhy("box", other)).toMatch(/^box couldn't be reached: it may be asleep, offline or off the tailnet/);
+    expect(unreachedWhy("box", other)).toMatch(/^box couldn't be reached: it may be asleep, offline or on another network/);
     for (const x of [timeout, refused, reset, other, undefined]) expect(unreachedWhy("box", x)).not.toMatch(/fetch failed|Unable to connect|operation timed out/);
   });
 });

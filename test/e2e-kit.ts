@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { httpTransport } from "../src/shell/net.ts";
+import { makeIdentity } from "../src/shell/tls.ts";
 import { main } from "../src/shell/main.ts";
 import { startShell } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
@@ -34,7 +35,8 @@ export const e2e = (name: string, f: (fm: FakeMac) => Promise<void>, ms = 60_000
 
 // One Mac: its own folder, key and log; the box also runs VM jobs through the real executors.
 // update: its installed Sparkle check, as startShell gets it from an installed app (none: it runs outside one).
-export async function macAt(name: string, fm: FakeMac, work: boolean, update?: () => Promise<Record<string, unknown>>) {
+// tls: loopback is the direct path, so the two speak TLS with pinned certificates (tls.ts), not plain HTTP.
+export async function macAt(name: string, fm: FakeMac, work: boolean, update?: () => Promise<Record<string, unknown>>, o: { tls?: boolean } = {}) {
   const dir = mkdtempSync(`/tmp/tb-e2e-${name}-`); // short: the socket's path has a length limit
   later(fm, () => rmSync(dir, { recursive: true, force: true }));
   const paths = pathsFor(dir, join(dir, "state"));
@@ -58,8 +60,8 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   const restarts: number[] = []; // each time taskbox restart ended the process, by the fake clock
   const shell = await startShell({
     // Every process here counts as Taskbox.app: the fake app below answers asks (the real check: security.ts).
-    paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback),
-    binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, network: { allows: loopback, listen: () => "127.0.0.1" },
+    paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback, o.tls ? loopback : undefined), ...(o.tls ? { tls: makeIdentity(Date.now()) } : {}),
+    binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, networks: [{ allows: loopback, listen: () => ["127.0.0.1"], tls: o.tls === true }],
     restart: () => void restarts.push(fm.now()),
     ...(update ? { update } : {}),
   });
@@ -87,7 +89,8 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
   const confirm = async (peer: string, code: string) =>
     ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
-  return { name, shell, agent: shell.agent, port: shell.peerPort()!, logs, out, err, restarts, cli, confirm, stop };
+  // Its port as it is now: on the direct path the listener runs only while that path is in use (service.ts).
+  return { name, shell, agent: shell.agent, get port() { return shell.peerPort()!; }, logs, out, err, restarts, cli, confirm, stop };
 }
 
 // Fake time moves a second at a time while real HTTP runs between the two.
@@ -104,6 +107,8 @@ type Mac = Awaited<ReturnType<typeof macAt>>;
 // Pairs two Macs through the CLI, each side's person typing the code the other shows, then waits for each
 // to read the other.
 export async function pairUp(fm: FakeMac, here: Mac, box: Mac): Promise<void> {
+  // The box's person opens Add a Mac (or taskbox pair) there: on the direct path, only then does it take an ask.
+  await ask(box.agent.d.paths.socket, { op: "macs" });
   const boxShows = async () => ((await ask(box.agent.d.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === here.name)!.code;
   if ((await here.cli(["pair", `127.0.0.1:${box.port}`])) !== 0) throw new Error(`pairing didn't start: ${here.out.join("\n")}`);
   const mine = /Code (\d{3}) (\d{3})/.exec(here.out.join("\n"))!.slice(1).join("");
@@ -114,9 +119,9 @@ export async function pairUp(fm: FakeMac, here: Mac, box: Mac): Promise<void> {
 }
 
 // A Mac and a box it's paired with, set up: the box offers offer.
-export async function twoMacs(fm: FakeMac, offer = "vm,host", boxUpdate?: () => Promise<Record<string, unknown>>) {
-  const here = await macAt("mac-a", fm, false);
-  const box = await macAt("box", fm, true, boxUpdate);
+export async function twoMacs(fm: FakeMac, offer = "vm,host", boxUpdate?: () => Promise<Record<string, unknown>>, o: { tls?: boolean } = {}) {
+  const here = await macAt("mac-a", fm, false, undefined, o);
+  const box = await macAt("box", fm, true, boxUpdate, o);
   expect(await here.cli(["setup", "--offer", "none", "--yes"])).toBe(0);
   expect(await box.cli(["setup", "--offer", offer, "--yes", ...(offer.split(",").includes("host") ? ["--whole-mac-account", "studio"] : [])])).toBe(0);
   await pairUp(fm, here, box);

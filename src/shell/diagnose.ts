@@ -163,6 +163,7 @@ const COMMANDS: Record<string, (w: Where) => string> = {
   "Open installer": (w) => (w.ssh ? say("diagnose.open-installer-ssh", { repo: RELEASES_REPO, version: w.ssh.version }) : say("diagnose.open-installer", { repo: RELEASES_REPO })),
   [say("app.accept-key")]: () => say("cli.accept-key"),
   [say("app.hand-over-key")]: () => say("cli.hand-over-key"),
+  [say("app.new-tls-key")]: () => say("cli.new-tls-key"),
 };
 export const commandFor = (action: string, w: Where = {}) => COMMANDS[action]?.(w) ?? action;
 export const hhmm = (t: number) => new Date(t).toTimeString().slice(0, 5);

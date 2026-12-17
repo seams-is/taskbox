@@ -174,6 +174,8 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   "app-memory": { blocks: "none", fix: "", needsYou: true, text: say("check.app-memory", { issues: ISSUES }) },
   // Blocks no work: a running job wrote nothing and moved no step for 60 min. Named where the Mac says which.
   "job-stuck": { blocks: "none", fix: "", needsYou: true, text: say("check.job-stuck") },
+  // Blocks no work: the direct path is off (its TLS key file couldn't be read); Tailscale runs as ever.
+  "tls-key": { blocks: "none", fix: say("app.new-tls-key"), needsYou: true, text: say("check.tls-key") },
 
 };
 

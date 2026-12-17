@@ -13,7 +13,7 @@ import { tmp } from "./tmpclean.ts";
 const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
 
 function fakeMac() {
-  const m = { pressure: "1", now: 0, softnet: true, paired: 0 };
+  const m = { pressure: "1", now: 0, softnet: true, paired: [] as { address: string; direct: boolean }[] };
   const run: Runner = async (argv) => {
     const out = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
     if (argv[0] === SYSCTL && argv[2] === "kern.memorystatus_vm_pressure_level") return out(m.pressure);
@@ -22,7 +22,7 @@ function fakeMac() {
     return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
   };
   const network = tailscaleNetwork({ run, now: () => m.now });
-  const host = realHost(run, tmpdir(), () => OFFERS, () => m.paired, () => m.now, () => m.softnet, undefined, network);
+  const host = realHost(run, tmpdir(), () => OFFERS, () => m.paired, () => m.now, () => m.softnet, undefined, [network]);
   return { m, host, network };
 }
 
@@ -49,10 +49,10 @@ test("VM jobs without the pkg's Softnet is the softnet check; a file that isn't 
 test("Macs talk only over the tailnet: without Tailscale up there is no address to answer on, and a paired Mac needs it", async () => {
   const { m, host, network } = fakeMac();
   const f = await host.facts();
-  expect(network.listen()).toBeUndefined();
+  expect(network.listen()).toEqual([]);
   expect(f.network?.selfOnline).toBe(false);
   expect(f.failing).not.toContain("tailscale");
-  m.paired = 1;
+  m.paired = [{ address: "100.64.0.2", direct: false }];
   expect((await host.facts()).failing).toContain("tailscale");
 });
 
@@ -74,17 +74,17 @@ test("Tailscale is read every 15 s; a failed read once it was up is read again e
     return m.up ? { code: 0, stdout: JSON.stringify({ BackendState: "Running", Self: { TailscaleIPs: ["100.64.0.1"] }, Peer: {} }), stderr: "", timedOut: false, tooBig: false } : { code: 1, stdout: "", stderr: "not running", timedOut: false, tooBig: false };
   };
   const network = tailscaleNetwork({ run, now: () => m.now, exists: () => true });
-  const host = realHost(run, tmpdir(), () => OFFERS, () => 1, () => m.now, () => true, undefined, network);
+  const host = realHost(run, tmpdir(), () => OFFERS, () => [{ address: "100.64.0.2", direct: false }], () => m.now, () => true, undefined, [network]);
   const turn = async () => {
     const f = await host.facts();
     m.now += 5_000;
     return f;
   };
   for (let i = 0; i < 3; i++) expect((await turn()).network?.selfOnline).toBe(true);
-  expect([m.reads, network.reads(), network.listen()]).toEqual([1, 1, "100.64.0.1"]);
+  expect([m.reads, network.reads(), network.listen()]).toEqual([1, 1, ["100.64.0.1"]]);
   m.up = false;
   expect((await turn()).failing).not.toContain("tailscale"); // read at 15 s: in doubt
-  expect(network.listen()).toBeUndefined();
+  expect(network.listen()).toEqual([]);
   for (let i = 2; i < TAILSCALE_DOWN_READS; i++) expect((await turn()).failing).not.toContain("tailscale");
   expect((await turn()).failing).toContain("tailscale"); // the last read in a row, 10 s after the first
   expect(m.reads).toBe(1 + TAILSCALE_DOWN_READS); // each turn while in doubt
@@ -102,7 +102,7 @@ test("the clock check: the time server's offset past 5 min fails it, read every 
     }
     return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
   };
-  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => m.now, () => true);
+  const host = realHost(run, tmpdir(), () => OFFERS, () => [], () => m.now, () => true);
   expect((await host.facts()).failing).not.toContain("clock");
   m.offset = "-301.5";
   expect((await host.facts()).failing).not.toContain("clock");
@@ -135,7 +135,7 @@ test("FileVault is read from fdesetup once an hour and announced; an unreadable 
     }
     return { code: 1, stdout: "", stderr: "no fake", timedOut: false, tooBig: false };
   };
-  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => m.now, () => true);
+  const host = realHost(run, tmpdir(), () => OFFERS, () => [], () => m.now, () => true);
   expect((await host.facts()).fileVault).toBe(true);
   m.out = "FileVault is Off.\n";
   expect((await host.facts()).fileVault).toBe(true);
@@ -159,7 +159,7 @@ test("what can't change in a run, and what changes slowly, isn't read every turn
     return out("1");
   };
   let now = 0;
-  const host = realHost(run, tmpdir(), () => OFFERS, () => 0, () => now, () => true);
+  const host = realHost(run, tmpdir(), () => OFFERS, () => [], () => now, () => true);
   for (let i = 0; i < 6; i++, now += 5000) expect((await host.facts()).ramGB).toBe(64);
   expect([counts["/usr/bin/sw_vers"], counts["/usr/bin/pmset"], counts[SYSCTL]]).toEqual([1, 1, 2]); // memsize once, pressure once
   now += 60_000;

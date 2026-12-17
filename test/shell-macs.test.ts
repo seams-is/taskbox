@@ -133,14 +133,14 @@ describe("taskbox pair", () => {
     expect(c.out.at(-1)).toBe("old-mac is offline: wake it, or open Tailscale on it.");
   });
 
-  test("an empty tailnet says what to do on the other Mac", async () => {
+  test("no Macs found (no Tailscale, or an empty tailnet) says to type an address; a typed name is tried as it is", async () => {
     const empty = () => up([]);
-    const { a } = await pairable(empty);
+    const { a, b } = await pairable(empty);
     const c = cliOn(a, empty);
     expect(await c.go("pair")).toBe(1);
-    expect(c.out.join("\n")).toContain("install Tailscale and sign in to the same tailnet as this Mac, then install taskbox and open it");
-    expect(await c.go("pair", "mac-b")).toBe(1);
-    expect(c.out.at(-1)).toContain("No Mac called mac-b on this tailnet. No other Macs on this tailnet yet.");
+    expect(c.out.join("\n")).toContain("No other Macs found. Open Add a Mac on the other Mac too, and type the address it shows there.");
+    expect(await c.go("pair", "mac-b")).toBe(0);
+    expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
   });
 
   test("Tailscale not running: no list says why, and a typed name is still tried as it is", async () => {
