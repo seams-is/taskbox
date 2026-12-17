@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { COPY, type Entry, say, slotsOf } from "../src/copy/copy.ts";
+import { COPY, type Entry, OWN_BUG, say, slotsOf } from "../src/copy/copy.ts";
 import { BUG, CODES } from "../src/engine/index.ts";
 import { spawnSync } from "node:child_process";
 import { COPY_END, COPY_START, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock, writeSwift } from "../scripts/copy.ts";
@@ -80,6 +80,26 @@ export function shUnmarked(src: string): string[] {
     return words.filter((w) => WORDY.test(w)).map(() => `${i + 1}: ${l.trim()}`);
   });
 }
+
+describe("where to report a bug, said once", () => {
+  test("every entry's own {BUG} can be dropped, leaving words that still end well", () => {
+    for (const [id, e] of Object.entries(COPY) as [string, Entry][]) {
+      if (!e.text.includes("{BUG}")) continue;
+      const left = e.text.replace(OWN_BUG, "");
+      expect({ id, left: left.includes("{BUG}") }).toEqual({ id, left: false });
+      expect({ id, end: /[\s,:;]$/.test(left) }).toEqual({ id, end: false });
+    }
+  });
+
+  test("a bug inside a bug names the link once: the key's failure, unhandled, and as the app shows it", () => {
+    const inner = say("key.didnt-sign", { what: "ssh-keygen exit 255: Signing (stdin) failed: invalid format" });
+    expect(inner).toBe(`this Mac's key didn't sign (ssh-keygen exit 255: Signing (stdin) failed: invalid format): ${BUG}`);
+    expect(say("log.bug-plain", { why: inner })).toBe(`bug: ${inner}.`);
+    expect(say("agent.unhandled", { why: inner })).toBe(`taskbox hit an error nothing handled (${inner}) and carried on.`);
+    expect(say("net.cant-answer", { at: "1.2.3.4", why: inner })).toBe(`can't answer other Macs on 1.2.3.4: ${inner}. Is another taskbox running?`);
+    expect(say("log.bug-plain", { why: "disk full" })).toBe(`bug: disk full. This is ${BUG}.`);
+  });
+});
 
 describe("root's words", () => {
   test("each root script's copy lines are what scripts/copy.ts makes now: run bun run copy", () => {
