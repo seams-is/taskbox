@@ -162,13 +162,23 @@ export const SHELL = {
   "setup.run-as": { kind: "fix", text: "run work as {name}?" },
   "setup.runs-as": { kind: "progress", text: "work runs as {name}" },
   "setup.tailscale-up": { kind: "progress", text: "Tailscale is up" },
-  "setup.tailscale-later": { kind: "progress", text: "Skipped: this Mac pairs with others directly, by address. {caveats}" },
-  "setup.tailscale-optional": { kind: "progress", text: "Tailscale is optional and recommended: {gives} Or choose Later to pair directly, by address." },
-  // What Tailscale adds, and what the direct path can't do without it (direct.ts): shown when the step is skipped.
-  "network.tailscale-gives": { kind: "progress", text: "with it, your Macs reach each other from anywhere, and removing a Mac from the tailnet cuts it off at once." },
-  "network.caveats": { kind: "progress", text: "Without Tailscale: only Macs this one can reach directly can pair, usually on the same network; away from it they can't be reached; guest or office Wi-Fi that keeps devices apart blocks it; and there's no instant cut-off from an admin console: unpair a Mac to cut it off. Set up Tailscale any time to reach your Macs from anywhere." },
+  "setup.tailscale-offer": { kind: "fix", text: "Tailscale is recommended, and optional. {with} {without} Choose Set up Tailscale, or Without Tailscale." },
+  "setup.tailscale-opened": { kind: "progress", text: "This step ticks itself off once Tailscale is up; or choose Without Tailscale to pair directly." },
+  "setup.tailscale-later": { kind: "progress", text: "Skipped: this Mac pairs directly with Macs on its network, with Add a Mac open on both. Away from that network they can't be reached, Wi-Fi that keeps devices apart blocks it, and unpairing is the only cut-off. Set up Tailscale any time to reach your Macs from anywhere." },
+  // With and without Tailscale (network.ts): the offer's two short lines.
+  "network.with-tailscale": { kind: "progress", text: "With Tailscale on both Macs: reach them from any network; removing one from your tailnet cuts it off." },
+  "network.without-tailscale": { kind: "progress", text: "Without Tailscale: only Macs on this network, with Add a Mac open on both; macOS asks for Local Network access." },
   "direct.state": { kind: "label", text: "direct" },
   "direct.setup": { kind: "progress", text: "nothing to set up: Macs reach each other directly, by address" },
+  // macOS's Local Network permission on the direct path (lan.ts), and Bonjour (bonjour.ts).
+  "lan.why": { kind: "progress", text: "To reach Macs on this network directly, taskbox needs macOS's Local Network permission: when macOS asks, choose Allow." },
+  "lan.no-answer": { kind: "fix", text: "{address} can't be reached yet, and macOS may not have let taskbox use the local network: if macOS asked, choose Allow; if you chose Don't Allow, turn taskbox on in System Settings > Privacy & Security > Local Network. Then try again." },
+  "lan.not-open": { kind: "fix", text: "{address} refused the connection: open Add a Mac on that Mac too (it takes a pairing only while Add a Mac is open there), then try again." },
+  "lan.no-name": { kind: "fix", text: "Nothing on this network answers to {address}: check the name, and that the Mac is awake and on this network. Or type the address Add a Mac shows on it." },
+  "lan.stopped": { kind: "fix", text: "Stopped waiting to reach {address}: the request was closed. Try again from Add a Mac or taskbox pair." },
+  "bonjour.denied": { kind: "fix", text: "Add a Mac can't list Macs on this network: macOS's Local Network permission is off for taskbox. Turn it on in System Settings > Privacy & Security > Local Network, or type the other Mac's address." },
+  "bonjour.ended": { kind: "fix", text: "Add a Mac's search for Macs on this network stopped (exit {code}); it starts again within a minute while Add a Mac is open. Meanwhile, type the other Mac's address." },
+  "bonjour.failed": { kind: "fix", text: "Add a Mac can't list Macs on this network just now ({why}): type the other Mac's address." },
   "setup.paired": { kind: "progress", text: "paired" },
   // The page on 127.0.0.1 that Connect GitHub opens (setup/listen.ts, setup/github-app.ts): a setup it won't take.
   "connect.not-setup": { kind: "bug", text: "not a setup. This is {BUG}." },

@@ -10,6 +10,8 @@ struct TaskboxApp: App {
   init() {
     // The background process asks for this Mac's person key here: only the app reads it (PersonKey.swift).
     if CommandLine.arguments.contains(PersonKey.arg) { exit(PersonKey.answer()) }
+    // While Add a Mac is open, the background process runs this for Bonjour (Bonjour.swift): no window, no app.
+    if CommandLine.arguments.contains(BonjourHelper.arg) { BonjourHelper.run(CommandLine.arguments) }
     // A release outside ~/Applications and /Applications registers and starts nothing: it offers to move or open, then quits.
     if !Placement.runs(team: Placement.ownTeam(), bundle: Bundle.main.bundleURL.resolvingSymlinksInPath().path) {
       NSApplication.shared.setActivationPolicy(.accessory)

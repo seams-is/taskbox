@@ -27,6 +27,7 @@ export interface NetworkState {
   machines: Machine[];
   self?: string; // this machine's own address on the network
   selfId?: string; // and its id
+  local?: true; // only the machines found nearby (the direct path's Bonjour), not a whole network's list
 }
 
 // One read of the network. absent: its provider isn't installed on this machine, which is a state to show, not a

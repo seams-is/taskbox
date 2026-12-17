@@ -149,11 +149,12 @@ struct SetupView: View {
           VStack(alignment: .leading, spacing: 2) {
             Text(stepNames[s.step] ?? s.step)
             if let d = s.detail { Text(d).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            // The agent opened Tailscale's installer and ticks this off once Tailscale is up.
+            // Tailscale, offered: Set up Tailscale opens what it needs (the agent ticks this off once Tailscale is
+            // up); Without Tailscale pairs directly.
             if s.step == "tailscale", s.state == "waiting-on-you" {
               HStack {
-                Button(Copy.appSetupTailscaleAgain) { Task { await pass(["tailscale": "install"]) } }
-                Button(Copy.appSetupLater) { Task { await pass(["tailscale": "later"]) } }
+                Button(Copy.appSetupTailscale) { Task { await pass(["tailscale": "install"]) } }
+                Button(Copy.appSetupWithoutTailscale) { Task { await pass(["tailscale": "later"]) } }
               }.controlSize(.small)
             }
           }
@@ -214,6 +215,8 @@ struct AddMacView: View {
           ProgressView().controlSize(.small)
           Text("\(name): \(status)")
         }
+        // Dialling a Mac on this network may bring up macOS's Local Network alert: why, just before it shows.
+        if let l = list?.lan, let t = target, AddMacView.onLan(t.address) { lanLine(l) }
       }
       if let why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
       HStack {
@@ -229,22 +232,29 @@ struct AddMacView: View {
     .frame(width: 440)
     .task(id: phase == .pick) {
       while phase == .pick && !Task.isCancelled {
-        list = await Agent.ask(["op": "macs"])
+        list = await Agent.ask(["op": "macs", "opener": "app"])
         try? await Task.sleep(for: .seconds(5))
       }
     }
-    .onDisappear { waiting?.cancel() }
+    .onDisappear {
+      waiting?.cancel()
+      // Bonjour stops with the window (src/shell/service.ts macs-closed).
+      Task { _ = await Agent.ask(["op": "macs-closed", "opener": "app"]) }
+    }
   }
 
   @ViewBuilder private var picker: some View {
     if let list, list.ok, let macs = list.macs {
-      if macs.isEmpty {
+      if macs.isEmpty, list.local == true {
+        // Found nearby: the other Mac shows here once Add a Mac is open there too.
+        Text(Copy.appAddEmptyNearby).fixedSize(horizontal: false, vertical: true)
+      } else if macs.isEmpty {
         Text(Copy.appAddEmpty).fixedSize(horizontal: false, vertical: true)
         Button(Copy.appOpenTailscale) { Open.tailscale() }
       } else {
-        Text(Copy.appAddList).font(.headline)
+        Text(list.local == true ? Copy.appAddListNearby : Copy.appAddList).font(.headline)
         ScrollView {
-          VStack(spacing: 2) { ForEach(macs) { m in TailnetMacRow(mac: m, chosen: $chosen, typed: $host) } }
+          VStack(spacing: 2) { ForEach(macs) { m in TailnetMacRow(mac: m, local: list.local == true, chosen: $chosen, typed: $host) } }
         }
         .frame(maxHeight: 240)
         .fixedSize(horizontal: false, vertical: true)
@@ -261,6 +271,22 @@ struct AddMacView: View {
     if let h = list?.here {
       Text(Copy.appAddHere(address: h)).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
+    // Looking for Macs on this network (Bonjour) may bring up macOS's Local Network alert: why, as it starts.
+    if let l = list?.lan, list?.local == true { lanLine(l) }
+  }
+
+  private func lanLine(_ l: String) -> some View {
+    Label(l, systemImage: "network").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+  }
+
+  // An IPv4 address (with or without a port) outside Tailscale's 100.64.0.0/10, or a .local name: dialled on the
+  // direct path.
+  static func onLan(_ address: String) -> Bool {
+    let host = address.split(separator: ":").first.map(String.init) ?? address
+    if host.lowercased().hasSuffix(".local") || host.lowercased().hasSuffix(".local.") { return true }
+    let o = host.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+    guard o.count == 4 else { return false }
+    return !(o[0] == 100 && (64...127).contains(o[1]))
   }
 
   // What Pair goes to: the row picked (its tailnet address), else the name or address typed.
@@ -298,8 +324,12 @@ struct AddMacView: View {
           let s = h?.setup
           status = Copy.appAddSettingUp(n: String(s?.n ?? 1), of: String(s?.of ?? 7), waiting: s?.waiting.map { Copy.cliPairWaitingFor(what: $0) } ?? "")
         case (true, _): status = Copy.appAddNotSetUp
-        default: status = Copy.appAddNotAnswering
+        default:
+          status = Copy.appAddNotAnswering
+          // Local Network refused: what to do; the loop goes on, so turning it on is enough.
+          if r.code == "local-network" { why = r.why }
         }
+        if r.ok { why = nil }
         try? await Task.sleep(for: .seconds(5))
       }
     }
@@ -319,6 +349,7 @@ func spacedCode(_ code: String) -> String { code.count == 6 ? "\(code.prefix(3))
 // picked is greyed with why.
 struct TailnetMacRow: View {
   let mac: TailnetMac
+  var local = false // found nearby: its address shows, as a name on a shared network proves nothing
   @Binding var chosen: String?
   @Binding var typed: String
 
@@ -332,7 +363,7 @@ struct TailnetMacRow: View {
         Circle().fill(mac.online ? Color.green : Color.secondary.opacity(0.5)).frame(width: 8, height: 8)
         VStack(alignment: .leading, spacing: 1) {
           Text(mac.name).font(.body.weight(.medium))
-          Text(mac.detail).font(.caption).foregroundStyle(.secondary)
+          Text(local && mac.address != nil ? "\(mac.detail) · \(mac.address!)" : mac.detail).font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
         if mac.paired { Text(Copy.appAddPaired).font(.caption).foregroundStyle(.secondary) }

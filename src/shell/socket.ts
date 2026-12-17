@@ -107,10 +107,11 @@ export type Write = (v: unknown) => void;
 // Answers a request; returns a function to call when the connection closes, for a stream (watch). take, called
 // before the handler's first await, gets every byte after the request's line, as it comes: an upload.
 // peer: the process that connected: its pid, and whether it is Taskbox.app (the Gate's check, run once a
-// connection). None where nothing listens with a Gate (tests calling a handler directly).
+// connection), and whether it has gone. None where nothing listens with a Gate (tests calling a handler directly).
 export interface Peer {
   pid?: number;
   app(): boolean;
+  closed?(): boolean; // the caller went away: a request that waits stops there
 }
 export type Handler = (req: Record<string, unknown>, write: Write, end: () => void, take: (sink: (b: Uint8Array) => void) => void, peer?: Peer) => Promise<(() => void) | void>;
 
@@ -191,7 +192,7 @@ export function listen(path: string, uid: number, handle: Handler, log: Log, gat
           c.sink = sink;
           if (rest.length) sink(rest);
         };
-        const peer: Peer | undefined = gate ? { ...(c.pid ? { pid: c.pid } : {}), app: () => caller() === null } : undefined;
+        const peer: Peer | undefined = gate ? { ...(c.pid ? { pid: c.pid } : {}), app: () => caller() === null, closed: () => c.closed } : undefined;
         handle(req, write, end, take, peer)
           .then((d) => {
             if (d) c.done = d;

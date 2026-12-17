@@ -6,7 +6,7 @@ taskbox shares your Apple silicon Macs' compute. Every Mac on your tailnet that 
 
 Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/taskbox/releases) and open it. Installer asks for an admin approval once. It puts Taskbox.app in `/Applications` (`~/Applications` for a standard account), links the `taskbox` command and adds Softnet, the VMs' network filter (the one part that runs as root). If taskbox v3 was on the Mac, the installer removes it and Taskbox shows what it removed.
 
-Taskbox opens in the menu bar and asks, in order: what this Mac shares, which account runs the work, and (with host jobs) which separate account whole-Mac work uses. It then ticks off the Mac's settings, Tailscale (optional and recommended: it opens Tailscale's installer if the Mac lacks it) and pairing. Updates install themselves, with no prompt and nothing typed in a terminal.
+Taskbox opens in the menu bar and asks, in order: what this Mac shares, which account runs the work, and (with host jobs) which separate account whole-Mac work uses. It then ticks off the Mac's settings, Tailscale (recommended and optional: it opens Tailscale's installer only if you choose it; without it, Macs on the same network pair directly, with Add a Mac open on both, and macOS asks to allow Local Network access) and pairing. Updates install themselves, with no prompt and nothing typed in a terminal.
 
 **Upgrading from rc.5:** each Mac needs one admin approval (the pkg moves Softnet to a protected folder); after that updates install with no prompt. Choose **Hand over key** under Needs you once, so paired Macs keep trusting this Mac.
 
@@ -17,7 +17,7 @@ Taskbox opens in the menu bar and asks, in order: what this Mac shares, which ac
 
 ## Add a Mac
 
-Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu on either Mac and pick the other from the tailnet's Macs, or type its address (`taskbox about` shows it, as Address). Without Tailscale, Macs pair directly by address: only Macs that can reach each other, usually on the same network, and unpairing is how to cut one off. Or from the CLI (no name: pick from the list):
+Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu on either Mac and pick the other from the tailnet's Macs, or type its address (`taskbox about` shows it, as Address). Without Tailscale, Macs pair directly: with Add a Mac open on both, each lists the other when they're on the same network (Bonjour), or type an address; only Macs that can reach each other, and unpairing is how to cut one off. Or from the CLI (no name: pick from the list):
 
 ```
 taskbox pair mac-b

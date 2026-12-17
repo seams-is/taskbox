@@ -131,19 +131,24 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
     const c = await h.checks(a.model.settings.offers);
     return c.failed.length ? { state: "failed", detail: c.failed.join("; ") } : { state: "done", ...(c.shown.length ? { detail: c.shown.join("; ") } : {}) };
   },
-  // Tailscale is optional and recommended: Macs also reach each other directly, by address (direct.ts). Without
-  // Tailscale up, setup opens what the person needs (once, or when they ask again) and waits, saying what it adds;
-  // the agent's turn re-judges it, so it ticks off by itself. Later skips it, saying what the direct path can't do.
+  // Tailscale is optional and recommended: Macs also reach each other directly (direct.ts). Without Tailscale up,
+  // setup offers it, saying what each way means, and opens nothing until the person chooses it: then it opens
+  // what they need (the app, its checked installer or its App Store page) and waits; the agent's turn re-judges
+  // it, so it ticks off by itself once Tailscale is up. Without Tailscale (later) skips it.
   async tailscale({ a, h, ans }) {
     const t = await h.tailscale();
     if (t === "up") return { state: "done", detail: say("setup.tailscale-up") };
     const cur = a.model.install.setup.tailscale;
-    const later = say("setup.tailscale-later", { caveats: say("network.caveats") });
+    const later = say("setup.tailscale-later");
     if (ans.tailscale === "later") return { state: "skipped", detail: later };
-    if (cur.state === "skipped" && ans.tailscale !== "install") return { state: "skipped", detail: cur.detail ?? later };
-    if (cur.state === "waiting-on-you" && cur.detail && ans.tailscale !== "install") return { state: "waiting-on-you", detail: cur.detail, ask: { tailscale: true } };
-    const opened = h.installTailscale ? await h.installTailscale() : say("tailscale.install");
-    return { state: "waiting-on-you", detail: `${opened} ${say("setup.tailscale-optional", { gives: say("network.tailscale-gives") })}`, ask: { tailscale: true } };
+    if (ans.tailscale === "install") {
+      const opened = h.installTailscale ? await h.installTailscale() : say("tailscale.install");
+      return { state: "waiting-on-you", detail: `${opened} ${say("setup.tailscale-opened")}`, ask: { tailscale: true } };
+    }
+    if (cur.state === "skipped") return { state: "skipped", detail: cur.detail ?? later };
+    // Opened, it keeps saying what was opened; any other wait (an older version's words) shows the offer as it is now.
+    if (cur.state === "waiting-on-you" && cur.detail?.endsWith(say("setup.tailscale-opened"))) return { state: "waiting-on-you", detail: cur.detail, ask: { tailscale: true } };
+    return { state: "waiting-on-you", detail: say("setup.tailscale-offer", { with: say("network.with-tailscale"), without: say("network.without-tailscale") }), ask: { tailscale: true } };
   },
   agent: async () => ({ state: "done", detail: say("setup.agent-done") }),
   // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
