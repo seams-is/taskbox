@@ -11,6 +11,10 @@
   <key>CFBundleVersion</key><string>VERSION</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
+  <!-- Local Network privacy (Apple TN3179): the words macOS shows when it asks, and the Bonjour service taskbox
+       advertises and browses while Add a Mac is open (src/shell/bonjour.ts, Sources/Bonjour.swift). -->
+  <key>NSLocalNetworkUsageDescription</key><string>Taskbox finds your other Macs on this network and connects to them directly, so they can run work for each other.</string>
+  <key>NSBonjourServices</key><array><string>_taskbox._tcp</string></array>
   <!-- Sparkle (Updates.swift): the feed releases.seams.is serves (release/channel.ts), and the EdDSA public key
        whose private half is only in the owner's login Keychain (release/publish.ts); never in CI. The feed must be
        signed by that key, and with an interval of 0 an unsigned feed is never taken, however long it has failed.

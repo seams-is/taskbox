@@ -109,6 +109,12 @@ export interface SetupHost {
   nearby?(): Promise<NetworkRead>;
   // This Mac's address on the direct path, to type on another Mac: its first LAN address.
   directAddress?(): string | undefined;
+  // macOS's Local Network permission on the direct path (lan.ts): the line Add a Mac shows until it is allowed,
+  // and a dial the person started (hello), brought through it.
+  lan?(): string | undefined;
+  dialDirect?<T>(address: string, go: () => Promise<T>): Promise<T>;
+  // Add a Mac is open: Bonjour advertises this Mac and looks for others for a while (bonjour.ts).
+  discover?(): void;
   // The direct path's TLS key file couldn't be read (check tls-key): set it aside and start again with a new one.
   newTlsKey?(): { ok: true; said: string } | { ok: false; why: string };
   // Opens what the network needs next (Tailscale, its checked installer or its App Store page), and says what the
@@ -262,12 +268,19 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async openUsers() {
       await run([OPEN, USERS_SETTINGS], { limitMs: 10_000, maxBytes: 4_096 });
     },
-    // The first network that is there: Tailscale's read whenever it is installed, running or not, so Add a Mac
-    // says when it isn't connected; else the direct path's (nobody, till Bonjour or the like).
+    // The first network running: Tailscale's while it is up; else the direct path's (the Macs Bonjour found).
+    // Tailscale installed but not connected, with no Mac found nearby, says so, so Add a Mac says what to do.
     async nearby() {
-      let r: NetworkRead = { ok: false, why: "absent", detail: "" };
-      for (const n of networks) if ((r = await n.nearby()).ok || r.why !== "absent") return r;
-      return r;
+      let first: NetworkRead | undefined;
+      let local: NetworkRead | undefined;
+      for (const n of networks) {
+        const r = await n.nearby();
+        if (r.ok && r.state.running && !r.state.local) return r;
+        if (r.ok && r.state.local) local = r;
+        if (!first && (r.ok || r.why !== "absent")) first = r;
+      }
+      if (local?.ok && local.state.machines.length) return local;
+      return first ?? local ?? { ok: false, why: "absent", detail: "" };
     },
     // taskbox about shows this word, so absent stays "no-app" here.
     async tailscale() {

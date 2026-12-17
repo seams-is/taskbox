@@ -20,6 +20,8 @@ import { plain } from "./plain.ts";
 import { type About, exportText, type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines, type Where } from "./diagnose.ts";
 import { EMPTY_HINT, isAddress, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
+import { isDirectAddress } from "./direct.ts";
+import { BONJOUR_SETTLE_MS } from "./bonjour.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -440,7 +442,7 @@ async function setup(c: Ctx): Promise<number> {
   let offers: Offers | string | undefined = typeof flags.offer === "string" ? offersOf(flags.offer) : undefined;
   if (typeof offers === "string") return c.fail(offers);
   let account = flags.yes === true;
-  let tailscale: "install" | "later" | undefined = flags.later === true ? "later" : undefined;
+  let tailscale: "install" | "later" | undefined = flags.later === true ? "later" : flags.tailscale === true ? "install" : undefined;
   // The whole-Mac account, by name; "add" opens System Settings to add one.
   let whole = typeof flags["whole-mac-account"] === "string" ? flags["whole-mac-account"] : undefined;
   for (;;) {
@@ -480,7 +482,7 @@ async function setup(c: Ctx): Promise<number> {
     if (ask.tailscale) {
       if (!io.tty) return io.out(say("cli.setup.tailscale-waiting")), 0;
       const t = (await io.prompt(`${say("cli.setup.tailscale-prompt")} `)).trim().toLowerCase();
-      tailscale = t === "later" ? "later" : t === "again" ? "install" : undefined;
+      tailscale = t === "later" ? "later" : t === "tailscale" ? "install" : undefined;
       continue;
     }
     const names = ask.wholeMac ? ask.wholeMac.accounts.join(", ") || say("cli.setup.whole-mac-none") : "";
@@ -670,7 +672,7 @@ export const COMMANDS: Command[] = [
     },
   },
   {
-    name: "setup", max: 0, flags: [{ name: "offer", arg: "LIST" }, { name: "yes" }, { name: "whole-mac-account", arg: "ACCOUNT" }, { name: "later" }], group: 1, help: () => say("cli.help.setup"),
+    name: "setup", max: 0, flags: [{ name: "offer", arg: "LIST" }, { name: "yes" }, { name: "whole-mac-account", arg: "ACCOUNT" }, { name: "tailscale" }, { name: "later" }], group: 1, help: () => say("cli.help.setup"),
     run: setup,
   },
   { name: "offer", args: "[LIST]", max: 2, flags: [{ name: "host-jobs", arg: "N" }], group: 1, help: () => say("cli.help.offer", { ask: ASK_HELP }), run: offer },
@@ -1170,46 +1172,56 @@ async function serve({ io, now, rest, flags, fail, command = [] }: Ctx): Promise
 
 // taskbox pair [MAC]: the tailnet's Macs from Tailscale, then the one named or picked. Without Tailscale's
 // list a typed name is still tried as it is, and so is a typed address that isn't in it (the direct path).
-async function pairPicked(io: Io, now: () => number, typed?: string): Promise<number> {
+async function pairPicked(io: Io, now: () => number, typed?: string, told = false): Promise<number> {
   const fail = (why: string) => (io.out(why), 1);
-  const r = await io.call({ op: "macs" });
+  let r = await io.call({ op: "macs" });
+  // Nobody nearby yet: Bonjour starts with that read (bonjour.ts), so it is read once more, a moment later.
+  if (!typed && r.ok === true && r.local === true && Array.isArray(r.macs) && !r.macs.length) {
+    await io.sleep(BONJOUR_SETTLE_MS);
+    r = await io.call({ op: "macs" });
+  }
   const list = r as unknown as MacList;
+  // Why macOS will ask for Local Network access, once, before a dial on the direct path can bring it up (lan.ts).
+  const lan = typeof list.lan === "string" && !told ? list.lan : undefined;
   const macs: MacRow[] = list.ok && Array.isArray(list.macs) ? list.macs : [];
   const width = Math.max(12, ...macs.map((m) => m.name.length)) + 2;
   const listing = () => (macs.length ? macs.map((m, i) => `  ${String(i + 1).padStart(2)}  ${rowLine(m, now(), width)}${m.why && !m.paired ? `  (${m.why})` : ""}`) : [`  ${EMPTY_HINT}`]);
   const available = () => macs.filter((m) => !m.why).map((m) => m.name);
   if (typed) {
-    if (!list.ok) return pairWhenReady(io, typed);
+    if (!list.ok) return pairWhenReady(io, typed, typed, lan);
     const p = pick(macs, typed);
-    if (!p && (!macs.length || isAddress(typed))) return pairWhenReady(io, typed.trim());
+    if (!p && (!macs.length || isAddress(typed))) return pairWhenReady(io, typed.trim(), typed.trim(), lan);
     if (!p) {
       const a = available();
       return fail(say("cli.pair.no-mac", { mac: typed, then: a.length ? say("cli.pair.available", { list: a.join(", ") }) : EMPTY_HINT }));
     }
     if ("why" in p) return fail(say("cli.pair.why", { why: p.why }));
-    return pairWhenReady(io, p.mac.address!, p.mac.name);
+    return pairWhenReady(io, p.mac.address!, p.mac.name, lan);
   }
   if (!list.ok) return fail(say("cli.pair.list-failed", { why: whyOf(r) }));
   io.out(say("cli.pair.listing"));
   for (const l of listing()) io.out(l);
   if (list.here) io.out(indent(say("app.add.here", { address: list.here })));
+  if (lan && list.local) io.out(indent(lan));
   if (!available().length) return macs.length ? fail(say("cli.pair.none-now")) : 1;
   if (!io.tty) return fail(say("cli.pair.name-one"));
   const a = (await io.prompt(`${say("cli.pair.which")} `)).trim();
   if (!a) return 0;
   const n = Number(a);
   const chosen = Number.isInteger(n) && n >= 1 && n <= macs.length ? macs[n - 1]! : undefined;
-  return pairPicked(io, now, chosen?.name ?? a);
+  return pairPicked(io, now, chosen?.name ?? a, told || (lan !== undefined && list.local === true));
 }
 
 // Waits for the Mac at host to answer and finish its setup, showing where it is, then pairs.
-async function pairWhenReady(io: Io, host: string, name = host): Promise<number> {
+async function pairWhenReady(io: Io, host: string, name = host, lan?: string): Promise<number> {
   let last = "";
+  if (lan && isDirectAddress(host.replace(/:\d+$/, ""))) io.out(indent(lan));
   for (;;) {
     const r = await io.call({ op: "hello", address: host });
     const h = r.hello as { name?: string; install?: string; setup?: { n: number; of: number; waiting?: string } } | undefined;
     if (h?.install === "installed") return pair(io, host);
-    const now = !r.ok ? say("cli.pair.not-answering") : h?.install === "setting-up" ? say("cli.pair.setting-up", { n: h.setup?.n ?? 0, of: h.setup?.of ?? 0, waiting: h.setup?.waiting ? say("cli.pair.waiting-for", { what: h.setup.waiting }) : "" }) : say("cli.pair.not-set-up");
+    // Local Network refused: what to do, once; the loop goes on, so turning it on is enough.
+    const now = r.code === "local-network" ? whyOf(r) : !r.ok ? say("cli.pair.not-answering") : h?.install === "setting-up" ? say("cli.pair.setting-up", { n: h.setup?.n ?? 0, of: h.setup?.of ?? 0, waiting: h.setup?.waiting ? say("cli.pair.waiting-for", { what: h.setup.waiting }) : "" }) : say("cli.pair.not-set-up");
     if (now !== last) io.out(indent(say("cli.pair.state", { name: h?.name ?? name, state: now }))), (last = now);
     await io.sleep(5_000);
   }

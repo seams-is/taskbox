@@ -70,7 +70,7 @@ describe("the direct network", () => {
 
   test("finds nobody by itself (Add a machine takes a typed address); always up, and not linked with no address", async () => {
     const n = directNetwork({ interfaces: () => IFS });
-    expect(await n.nearby()).toEqual({ ok: true, state: { running: true, state: "direct", machines: [], self: "192.168.1.20" } });
+    expect(await n.nearby()).toEqual({ ok: true, state: { running: true, state: "direct", machines: [], local: true, self: "192.168.1.20" } });
     expect(await n.look()).toEqual({ up: true, online: {} });
     const off = directNetwork({ interfaces: () => ({ lo0: nic("127.0.0.1", true) }) });
     expect([await off.look(), off.listen(), await off.health()]).toEqual([{ up: true, linked: false, online: {} }, [], "not-up"]);

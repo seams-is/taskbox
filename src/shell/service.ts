@@ -22,6 +22,10 @@ import { httpTransport, peerListener } from "./net.ts";
 import type { Reach } from "./network.ts";
 import { tailscaleNetwork } from "./tailnet.ts";
 import { directNetwork } from "./direct.ts";
+import { Bonjour, spawnHelper } from "./bonjour.ts";
+import { LocalNetwork, udpProbe } from "./lan.ts";
+import { host as hostOf, PAIR_WINDOW_MS } from "./peer.ts";
+import { PEER_PORT } from "./wire.ts";
 import { statementOf, TLS_FILE, tlsIdentity, type TlsIdentity } from "./tls.ts";
 import { type Handler, listen } from "./socket.ts";
 import { type CallerCheck, callerCheck } from "./security.ts";
@@ -186,20 +190,32 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         // the other Mac to reach it.
         a.peers.openToPairing();
         const here = a.peers.tls ? h.directAddress?.() : undefined;
-        write({ ...(await listMacs(read, (address) => a.d.transport.hello(address, MAC_HELLO_MS), known)), ...(here ? { here } : {}) });
+        // On the direct path, until macOS allows it: the one line saying why macOS will ask (lan.ts).
+        const lan = a.peers.tls ? h.lan?.() : undefined;
+        const list = await listMacs(read, (address) => a.d.transport.hello(address, MAC_HELLO_MS), known);
+        write({ ...list, ...(here ? { here } : {}), ...(lan ? { lan } : {}) });
+        // Then, with that line shown, Bonjour looks for Macs on this network (bonjour.ts), and the next read lists
+        // them; not while Tailscale's list is the one shown.
+        if (!list.ok || list.local) h.discover?.();
         return end();
       }
       // Check tls-key's fix, from its button in Taskbox or taskbox tls reset.
       case "new-tls-key":
         write(h.newTlsKey ? h.newTlsKey() : { ok: false, why: say("tls.key-fine") });
         return end();
-      case "hello":
+      // The person is adding this Mac (Add a Mac, taskbox pair): on the direct path the first dial may bring up
+      // macOS's Local Network alert, and waits for their Allow (lan.ts).
+      case "hello": {
+        const address = String(req.address);
+        const go = () => a.d.transport.hello(address, 10_000);
         try {
-          write({ ok: true, hello: await a.d.transport.hello(String(req.address), 10_000) });
+          write({ ok: true, hello: await (h.dialDirect ? h.dialDirect(address, go) : go()) });
         } catch (e) {
-          write({ ok: false, why: say("service.nothing-answered", { address: String(req.address), why: (e as Error).message }) });
+          const lan = (e as { code?: unknown }).code === "LOCAL_NETWORK";
+          write({ ok: false, why: lan ? (e as Error).message : say("service.nothing-answered", { address, why: (e as Error).message }), ...(lan ? { code: "local-network" } : {}) });
         }
         return end();
+      }
       case "update": {
         // Here, or on a paired Mac asked over the mesh: Taskbox's Sparkle checks now (updateHere).
         const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
@@ -559,7 +575,18 @@ export async function runAgent(exe: string): Promise<never> {
   // The networks between machines: Tailscale, recommended, when it is installed (its setup step opening the app,
   // its checked installer or its store page), and the direct path, always: TLS with pinned keys to an address.
   const network = tailscaleNetwork({ run: realRun, now: realClock.now, setup: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) } });
-  const direct = directNetwork({ now: realClock.now });
+  // Bonjour, while Add a Mac is open (bonjour.ts), and macOS's Local Network permission (lan.ts): both only on the
+  // direct path, both only when the person starts them.
+  const lan = new LocalNetwork({ probe: (ip) => udpProbe(ip, realClock), sleep: (ms) => realClock.sleep(ms), pairedDirect: () => paired().some((x) => x.direct) });
+  const bonjour = new Bonjour({ app: bundleOf(exe) ?? "", spawn: spawnHelper, now: realClock.now, log, said: (s) => lan.said(s) });
+  let discoverUntil = 0;
+  const direct = directNetwork({ now: realClock.now, found: (keep) => bonjour.machines(agent?.model.self.name ?? "", keep) });
+  // Advertises and looks while Add a Mac has asked within the pairing window and the direct listener is up.
+  const discoverTurn = () => {
+    const on = agent !== undefined && realClock.now() < discoverUntil && agent.peers.openForPairing && agent.peers.tls !== undefined;
+    bonjour.want(on ? { name: agent!.model.self.name, port: PEER_PORT, interfaces: direct.interfaces() } : undefined);
+  };
+  ticker.every(TURN_MS, discoverTurn);
   const networks = [network, direct];
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools, networks);
@@ -584,7 +611,18 @@ export async function runAgent(exe: string): Promise<never> {
     const then = redo.length ? say("tls.pair-again", { macs: redo.join(", ") }) : say("tls.none-to-redo");
     return r.ok ? { ok: true as const, said: say("tls.new-key", { aside, then, restart: r.said }) } : { ok: false as const, why: r.why };
   };
-  const host = { ...base, directAddress: () => direct.listen()[0], newTlsKey, facts: async () => {
+  const host = { ...base, directAddress: () => direct.listen()[0], newTlsKey,
+  lan: () => lan.line(),
+  discover: () => {
+    discoverUntil = realClock.now() + PAIR_WINDOW_MS;
+    discoverTurn();
+  },
+  // A dial the person started, to an address on the direct path, goes through macOS's permission (lan.ts).
+  dialDirect: <T>(address: string, go: () => Promise<T>) => {
+    const ip = hostOf(address);
+    return direct.allows(ip) ? lan.dial(ip, go) : go();
+  },
+  facts: async () => {
     const f = await base.facts();
     const signing = handover()?.state === "due" && Object.values(agent?.model.peers ?? {}).some((p) => p.pairing === "paired");
     return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing), ...(tlsWhy ? ["tls-key" as const] : [])] };
@@ -658,6 +696,7 @@ export async function runAgent(exe: string): Promise<never> {
   ticker.every(TURN_MS, () => void hub.probe().then(() => { for (const f of keepWarm(agent!.model, hub)) agent!.fact(f); }, (e) => log(say("log.bug", { what: say("what.runners"), why: (e as Error).message }), "bug")));
   if (restarter) ticker.every(TURN_MS, () => void restarter.turn().catch((e) => log(say("log.bug", { what: say("what.app-here"), why: (e as Error).message }), "bug")));
   const stop = () => {
+    bonjour.stop();
     shell!.stop();
     process.exit(0);
   };

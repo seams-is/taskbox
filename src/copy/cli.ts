@@ -19,7 +19,7 @@ export const CLI = {
   "cli.help.vm-list": { kind: "label", text: "taskbox's VMs there, clones in progress included, and what each is for" },
   "cli.help.vm-stop": { kind: "label", text: "stop and delete one (a job's VM: the job is cancelled)" },
   "cli.help.exec": { kind: "label", text: "one command on that Mac as its taskbox account, no code sent: its stdout and stderr here, and its exit status. It runs as a host job: that Mac must offer host jobs, and with Ask first a person there approves it. Diagnosing a Mac: docs/diagnose.md" },
-  "cli.help.setup": { kind: "label", text: "set this Mac up; LIST: vm, host, github, no-secrets, ask, private, diagnostics or none. --whole-mac-account ACCOUNT: the separate account whole-Mac work runs in (never yours), or add to open System Settings and add one. --later: finish without Tailscale, and set it up before pairing" },
+  "cli.help.setup": { kind: "label", text: "set this Mac up; LIST: vm, host, github, no-secrets, ask, private, diagnostics or none. --whole-mac-account ACCOUNT: the separate account whole-Mac work runs in (never yours), or add to open System Settings and add one. --tailscale: set up Tailscale (recommended). --later: finish without Tailscale and pair directly" },
   "cli.help.offer": { kind: "label", text: "what this Mac offers, or change it; no-secrets: it never takes secrets; ask: {ask}; private: every job it takes is private (as run --private); diagnostics: paired Macs can read its own log and health; --host-jobs N: how many host jobs run here at once (1 by default). Turning something on, turning a safety setting off or raising --host-jobs asks you in Taskbox, with Touch ID or the Mac's password" },
   // OTLP export (telemetry.md §7)
   "cli.help.export": { kind: "label", text: "where this Mac sends its health and log, or off (the default): the base URL of an OpenTelemetry collector, http or https, such as http://127.0.0.1:4318. Every minute, as OTLP/HTTP JSON, with secrets cut out. Turning it on asks you in Taskbox, with Touch ID or the Mac's password" },
@@ -87,8 +87,8 @@ export const CLI = {
   // setup, offer, pause, resume
   "cli.setup.done": { kind: "progress", text: "taskbox is set up on this Mac.", app: true },
   "cli.setup.waiting": { kind: "progress", text: "Setup is waiting for the step above and goes on by itself once it's met; taskbox status shows it." },
-  "cli.setup.tailscale-waiting": { kind: "progress", text: "Setup waits for Tailscale (above) and ticks it off by itself; taskbox status shows it. Or: taskbox setup --later" },
-  "cli.setup.tailscale-prompt": { kind: "label", text: "Press Return once Tailscale is up, type again to open its installer again, or later to skip it and pair directly, by address:" },
+  "cli.setup.tailscale-waiting": { kind: "fix", text: "Setup waits on Tailscale (above): run taskbox setup --tailscale to set it up, or taskbox setup --later to pair directly without it. Once Tailscale is up, the step ticks itself off." },
+  "cli.setup.tailscale-prompt": { kind: "label", text: "Type tailscale to set up Tailscale, later to pair directly without it, or press Return to check again:" },
   "cli.setup.needs-answers": { kind: "fix", text: "Setup needs answers: taskbox setup --offer LIST{yes}" },
   "cli.setup.needs-whole-mac": { kind: "fix", text: "Setup needs the account whole-Mac work runs in: taskbox setup --whole-mac-account ACCOUNT ({list}), or taskbox setup --whole-mac-account add to add one in System Settings" },
   "cli.setup.whole-mac-prompt": { kind: "label", text: "Whole-Mac work runs in a separate account on this Mac, never yours. Type one of {list}, or add to add a user in System Settings:" },

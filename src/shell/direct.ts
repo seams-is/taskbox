@@ -1,12 +1,12 @@
 // The direct network provider (network.ts): this machine's own addresses on the networks it is plugged into, and
 // TLS with pinned keys (tls.ts) to an address the person types or that pairing learned. Nothing in it is
 // platform-specific: the interfaces as the OS lists them, TLS over TCP, SSHSIG-signed envelopes and pairing codes.
-// It finds no one by itself: nearby() lists nobody, and an enhancement (Bonjour, say) can add machines later.
+// It finds no one by itself: nearby() lists only what an enhancement found (Bonjour, bonjour.ts), else nobody.
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { isIPv4 } from "node:net";
 import { say } from "../copy/copy.ts";
 import { realClock } from "./clock.ts";
-import type { Health, Look, Network, NetworkRead } from "./network.ts";
+import type { Health, Look, Machine, Network, NetworkRead } from "./network.ts";
 
 // Nothing new for a job's VM to be kept from: Softnet passes only globally routable IPv4 and the vmnet gateway,
 // the box's own addresses (where this listens) are blocked at the VM's start (work/tart.ts boxAddresses), and the
@@ -38,20 +38,24 @@ export function isDirectAddress(ip: unknown): ip is string {
 }
 
 // This machine's addresses on its networks, and the VM bridges' subnets, as the OS lists them now.
-// lans: the subnets those addresses are on, the only ones answered.
+// lans: the subnets those addresses are on, the only ones answered; names: their interfaces (Bonjour advertises there).
 type Net = { address: string; netmask: string };
-export function lanOf(ifs: NodeJS.Dict<NetworkInterfaceInfo[]>): { addresses: string[]; lans: Net[]; bridges: Net[] } {
+export function lanOf(ifs: NodeJS.Dict<NetworkInterfaceInfo[]>): { addresses: string[]; lans: Net[]; bridges: Net[]; names: string[] } {
   const addresses: string[] = [];
   const lans: Net[] = [];
   const bridges: Net[] = [];
+  const names: string[] = [];
   for (const [name, list] of Object.entries(ifs))
     for (const a of list ?? []) {
       if (a.family !== "IPv4" || a.internal) continue;
       if (VM_BRIDGE.test(name)) bridges.push({ address: a.address, netmask: a.netmask });
       // Not link-local (169.254/16): a self-assigned address, as a Thunderbolt or USB link takes, isn't a network.
-      else if (!NOT_LAN.test(name) && isDirectAddress(a.address) && !a.address.startsWith("169.254.") && !addresses.includes(a.address)) addresses.push(a.address), lans.push({ address: a.address, netmask: a.netmask });
+      else if (!NOT_LAN.test(name) && isDirectAddress(a.address) && !a.address.startsWith("169.254.") && !addresses.includes(a.address)) {
+        addresses.push(a.address), lans.push({ address: a.address, netmask: a.netmask });
+        if (!names.includes(name)) names.push(name);
+      }
     }
-  return { addresses, lans, bridges };
+  return { addresses, lans, bridges, names };
 }
 
 // Whom the listener answers: another machine on a network this one is directly on, read now. Never this Mac
@@ -63,18 +67,26 @@ export function answersIn(lan: ReturnType<typeof lanOf>, ip: string): boolean {
 export interface DirectDeps {
   interfaces?: Interfaces;
   now?: () => number; // for the per-turn read the listener answers by (tests: a fake clock)
+  // Machines an enhancement found (Bonjour, bonjour.ts): those at an address keep takes are listed by nearby().
+  found?: (keep: (ip: string) => boolean) => Machine[];
 }
 // The interfaces the listener answers by are read at most once a turn, however many requests come.
 export const ANSWERS_EVERY_MS = 5_000;
 
-export function directNetwork(d: DirectDeps = {}): Network {
+// interfaces: the LAN interfaces this machine is on, as last read (Bonjour advertises on those only).
+export function directNetwork(d: DirectDeps = {}): Network & { interfaces(): string[] } {
   const ifs = d.interfaces ?? networkInterfaces;
   let last: ReturnType<typeof lanOf> | undefined;
   let reads = 0;
   const read = () => (reads++, (last = lanOf(ifs())));
   const now = d.now ?? realClock.now;
   let answering: { at: number; lan: ReturnType<typeof lanOf> } | undefined;
-  const nobody = (): NetworkRead => ({ ok: true, state: { running: true, state: say("direct.state"), machines: [], ...(read().addresses[0] ? { self: last!.addresses[0] } : {}) } });
+  // Found ones only on a network this machine is directly on, as the interfaces are now: never a VM bridge.
+  const nearby = (): NetworkRead => {
+    const lan = read();
+    const machines = d.found?.((ip) => answersIn(lan, ip)) ?? [];
+    return { ok: true, state: { running: true, state: say("direct.state"), machines, local: true, ...(lan.addresses[0] ? { self: lan.addresses[0] } : {}) } };
+  };
   return {
     provider: "direct",
     encrypts: true,
@@ -91,12 +103,13 @@ export function directNetwork(d: DirectDeps = {}): Network {
     // Read each time the listener follows it (each turn): the OS's own list, in process.
     listen: () => read().addresses,
     reads: () => reads,
+    interfaces: () => (last ?? read()).names,
     // Always up: there is no service to sign in to. With no address of its own it isn't linked, so once nothing
     // answers for a while this machine says it is offline (observed.ts cutOff), never Tailscale's sign-in.
     async look(): Promise<Look> {
       return { up: true, ...(read().addresses.length ? {} : { linked: false as const }), online: {} };
     },
-    nearby: async () => nobody(),
+    nearby: async () => nearby(),
     async health(): Promise<Health> {
       return read().addresses.length ? "up" : "not-up";
     },

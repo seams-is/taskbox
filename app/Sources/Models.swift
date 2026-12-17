@@ -167,6 +167,8 @@ struct Reply: Decodable {
   var hello: Hello?
   var macs: [TailnetMac]? // the tailnet's Macs, for Add a Mac (src/shell/macs.ts)
   var here: String? // this Mac's address on the direct path, to type on the other Mac (src/shell/service.ts macs)
+  var local: Bool? // the Macs listed were found nearby (Bonjour), not a tailnet's (src/shell/macs.ts)
+  var lan: String? // why macOS will ask for Local Network access, until it is allowed (src/shell/lan.ts)
   // quit's answer while work runs: what quitting ends, for the person to confirm (Quit.swift).
   var confirm: Bool?
   var ends: [String]?

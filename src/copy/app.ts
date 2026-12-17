@@ -109,8 +109,8 @@ export const APP = {
   "app.setup.account-ask": { kind: "label", text: "taskbox will run work as **{name}**, the account that installed it. Other Macs will run host jobs in this account's files.", app: true },
   "app.setup.account-wrong": { kind: "fix", text: "Log in as the account taskbox should use, and open Taskbox there.", app: true },
   "app.setup.account-not": { kind: "label", text: "Not this account", app: true },
-  "app.setup.tailscale-again": { kind: "label", text: "Open the installer again", app: true },
-  "app.setup.later": { kind: "label", text: "Later", app: true },
+  "app.setup.tailscale": { kind: "label", text: "Set up Tailscale", app: true },
+  "app.setup.without-tailscale": { kind: "label", text: "Without Tailscale", app: true },
 
   // Add a Mac (SetupView.swift AddMacView) and the tailnet's Macs (Models.swift TailnetMac).
   "app.add.title": { kind: "label", text: "Add a Mac", app: true },
@@ -121,6 +121,7 @@ export const APP = {
     app: true,
   },
   "app.add.list": { kind: "label", text: "Macs on this tailnet", app: true },
+  "app.add.list-nearby": { kind: "label", text: "Macs on this network", app: true },
   "app.add.reading": { kind: "progress", text: "Reading Tailscale's list of Macs…", app: true },
   "app.add.type": { kind: "label", text: "Or type its name or address", app: true },
   "app.add.here": { kind: "label", text: "This Mac's address: {address}. For 5 min after this shows, a Mac on this network can pair with it by that address.", app: true },

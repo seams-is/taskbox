@@ -3,6 +3,7 @@
 // shows them: two machines with one name (an old node and a new one) are two rows, never merged.
 import { isIP } from "node:net";
 import type { NetworkRead } from "./network.ts";
+import { BONJOUR_OS } from "./bonjour.ts";
 import { say } from "../copy/copy.ts";
 
 export interface MacRow {
@@ -16,8 +17,9 @@ export interface MacRow {
   why?: string; // why it can't be picked
 }
 
-// here: this Mac's address on the direct path, to type on the other Mac (service.ts macs).
-export type MacList = ({ ok: true; macs: MacRow[] } | { ok: false; why: string }) & { here?: string };
+// here: this Mac's address on the direct path, to type on the other Mac (service.ts macs). local: the Macs found
+// nearby (Bonjour), not a whole network's. lan: why macOS will ask for Local Network access (lan.ts).
+export type MacList = ({ ok: true; macs: MacRow[]; local?: true } | { ok: false; why: string }) & { here?: string; lan?: string };
 
 // What this Mac knows of its paired Macs: their names, and the addresses (or names) they answer at.
 export interface Known {
@@ -52,7 +54,7 @@ export function macsOf(t: NetworkRead, known: Known, answers: Record<string, Hel
   const names = new Set(known.names.map((n) => n.toLowerCase()));
   const rows: MacRow[] = [];
   for (const p of t.state.machines) {
-    if (p.os !== "macOS" || !p.name) continue;
+    if ((p.os !== "macOS" && p.os !== BONJOUR_OS) || !p.name) continue;
     if (p.id === t.state.selfId || (p.address && p.address === t.state.self)) continue;
     const said = p.address ? answers[p.address] : undefined;
     const paired = (p.address !== null && addrs.has(p.address)) || addrs.has(p.name.toLowerCase()) || (typeof said?.name === "string" && names.has(said.name.toLowerCase()));
@@ -63,7 +65,7 @@ export function macsOf(t: NetworkRead, known: Known, answers: Record<string, Hel
   // Ones to pick first, then offline ones, then paired; by name, online before offline within a name.
   const rank = (r: MacRow) => (r.paired ? 2 : r.why ? 1 : 0);
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || Number(b.online) - Number(a.online));
-  return { ok: true, macs: rows };
+  return { ok: true, macs: rows, ...(t.state.local ? { local: true as const } : {}) };
 }
 
 // A typed name (or tailnet name, or address) to its row: the Mac, why it can't be picked, or nothing by that name.
