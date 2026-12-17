@@ -82,11 +82,14 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
   };
 }
 
-// What a sign that didn't check gave back, for the log: its exit and ssh-keygen's last words, or the signature's
+// What a sign that didn't check gave back, for the log: its exit and ssh-keygen's last words (exit 255 is any
+// failure of sig_sign in ssh-keygen.c, most often the provider's sk_sign refusing), or the signature's
 // flags and counter (neither is secret) when it parsed but didn't check, so a provider fault can be told apart.
 function signedWhat(r: RunResult): string {
   if (r.timedOut) return say("key.sign-timeout", { s: String(SIGN_MS / 1000) });
-  if (r.code !== 0) return say("key.sign-exit", { code: String(r.code), said: r.stderr.trim().split("\n").at(-1)?.slice(0, 200) || say("words.said-nothing") });
+  // Its last two lines: the provider's own error (CryptoTokenKit's), then ssh-keygen's "Signing (stdin) failed".
+  const said = r.stderr.split("\n").map((l) => l.trim()).filter((l) => l && !/^Signing data on standard input/.test(l)).slice(-2).join(" / ").slice(0, 300);
+  if (r.code !== 0) return say("key.sign-exit", { code: String(r.code), said: said || say("words.said-nothing") });
   const p = parseSshsig(r.stdout);
   return p ? say("key.sign-unchecked", { flags: String(p.flags), counter: String(p.counter.readUInt32BE(0)) }) : say("key.sign-unreadable", { bytes: String(r.stdout.length) });
 }

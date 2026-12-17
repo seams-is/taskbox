@@ -208,9 +208,9 @@ describe("signing with this Mac's device key", () => {
   });
 
   test("an exit 255 is signed again too", async () => {
-    const s = await signer([{ code: 255, stdout: "", stderr: "sign_and_send_pubkey: signing failed\n", timedOut: false, tooBig: false }]);
+    const s = await signer([{ code: 255, stdout: "", stderr: "Signing data on standard input\nSign failed with error: busy\nSigning (stdin) failed: invalid format\n", timedOut: false, tooBig: false }]);
     expect(verify(s.key.key, "hi", await s.key.sign("hi"))).toBe(true);
-    expect(s.lines).toEqual(["this Mac's key didn't sign (ssh-keygen exit 255: sign_and_send_pubkey: signing failed), so it signed again"]);
+    expect(s.lines).toEqual(["this Mac's key didn't sign (ssh-keygen exit 255: Sign failed with error: busy / Signing (stdin) failed: invalid format), so it signed again"]);
   });
 
   test("two failures in a row are a bug that says what came back, and the next sign still goes", async () => {
