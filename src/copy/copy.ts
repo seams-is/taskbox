@@ -201,10 +201,15 @@ const PLAIN_VERB: Record<string, string> = {
 const VERB_SLOT = new Set<string>(["engine.here-only", "engine.cant-while", "engine.cant-while-pairing", "item.only-sender", "service.only-starter", "service.only-starter-or"]);
 const plainVerb = (type: string): string => PLAIN_VERB[type] ?? type.replace(/-/g, " ");
 
+// An entry's own "this is {BUG}", with what leads into it: dropped when a slot already says where to report
+// (a bug's words inside a bug's words), so the link is given once.
+export const OWN_BUG = /\. This is \{BUG\}(?=[.;]|$)|[,:;]? ?(?:if it lasts, )?(?:this is |it's )?\{BUG\}/i;
+
 // An entry's words with its slots filled in.
 export function say<I extends Id>(id: I, ...args: Args<I>): string {
   const slots = (args[0] ?? {}) as Record<string, string | number>;
-  return COPY[id].text.replace(SLOT, (_, k: string) => (k === "BUG" ? BUG : k === "type" && VERB_SLOT.has(id) ? plainVerb(String(slots[k])) : String(slots[k])));
+  const text = Object.values(slots).some((v) => String(v).includes(BUG)) ? COPY[id].text.replace(OWN_BUG, "") : COPY[id].text;
+  return text.replace(SLOT, (_, k: string) => (k === "BUG" ? BUG : k === "type" && VERB_SLOT.has(id) ? plainVerb(String(slots[k])) : String(slots[k])));
 }
 
 // The slot names an entry's text uses, {BUG} included, in order of first use.

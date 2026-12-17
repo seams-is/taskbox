@@ -126,7 +126,8 @@ interface Pending {
 }
 
 type Said = (body: Record<string, unknown>, extra?: Partial<Message>) => Promise<Reply>;
-export type Sent = { ok: true; key: string; body: Record<string, unknown> } | { ok: false; why: string; code?: Code; unreached?: boolean; unsigned?: boolean };
+// unsent: this Mac couldn't sign it, so it never left: the other Mac said nothing.
+export type Sent = { ok: true; key: string; body: Record<string, unknown> } | { ok: false; why: string; code?: Code; unreached?: boolean; unsigned?: boolean; unsent?: boolean };
 
 export class Peers {
   private seen = new Seen();
@@ -236,7 +237,13 @@ export class Peers {
   async send(peer: string, kind: Message["kind"], body: Record<string, unknown>, to?: string): Promise<Sent> {
     const address = to ?? this.a.shell.addresses[peer];
     if (!address) return { ok: false, why: say("peer.where", { peer }) };
-    const env = await seal(this.a.d.key, { kind, from: this.me, to: peer, at: this.a.now, body });
+    // A sign that failed (keys.ts tried it twice) is this send's failure, said where it was asked for: nothing went.
+    let env: Envelope;
+    try {
+      env = await seal(this.a.d.key, { kind, from: this.me, to: peer, at: this.a.now, body });
+    } catch (x) {
+      return { ok: false, unsent: true, why: (x as Error).message };
+    }
     const id = (JSON.parse(env.m) as Message).id;
     let raw: unknown;
     try {
@@ -301,7 +308,7 @@ export class Peers {
       // Its own signed word that this Mac isn't paired there (P4: told removed): its code, or, from a Mac too old
       // to send codes, its words. An unsigned word is anyone's, so it changes nothing.
       const removed = a.code ? a.code === "not-paired" : /isn't paired with/.test(a.why);
-      if (removed && !a.unreached && !a.unsigned) this.a.apply({ type: "peer-removed", peer });
+      if (removed && !a.unreached && !a.unsigned && !a.unsent) this.a.apply({ type: "peer-removed", peer });
       return a.why;
     }
     const s = a.body.status as ReturnType<typeof status> | undefined;
@@ -331,7 +338,7 @@ export class Peers {
         this.a.apply({ type: "handover-taken", peer });
         this.a.d.log(say("peer.took-key", { peer }));
         this.a.handovers(); // the last to take it: the old key's files go now
-      } else if (!a.unreached && !a.unsigned && a.code !== "busy" && a.code !== "still-pairing") {
+      } else if (!a.unreached && !a.unsigned && !a.unsent && a.code !== "busy" && a.code !== "still-pairing") {
         this.a.notice(say("handover.refused", { mac: peer, why: a.why }));
         this.a.apply({ type: "handover-due", peer, lost: true });
       }
