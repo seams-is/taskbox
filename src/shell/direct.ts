@@ -5,6 +5,7 @@
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { isIPv4 } from "node:net";
 import { say } from "../copy/copy.ts";
+import { realClock } from "./clock.ts";
 import type { Health, Look, Network, NetworkRead } from "./network.ts";
 
 // Nothing new for a job's VM to be kept from: Softnet passes only globally routable IPv4 and the vmnet gateway,
@@ -47,7 +48,8 @@ export function lanOf(ifs: NodeJS.Dict<NetworkInterfaceInfo[]>): { addresses: st
     for (const a of list ?? []) {
       if (a.family !== "IPv4" || a.internal) continue;
       if (VM_BRIDGE.test(name)) bridges.push({ address: a.address, netmask: a.netmask });
-      else if (!NOT_LAN.test(name) && isDirectAddress(a.address) && !addresses.includes(a.address)) addresses.push(a.address), lans.push({ address: a.address, netmask: a.netmask });
+      // Not link-local (169.254/16): a self-assigned address, as a Thunderbolt or USB link takes, isn't a network.
+      else if (!NOT_LAN.test(name) && isDirectAddress(a.address) && !a.address.startsWith("169.254.") && !addresses.includes(a.address)) addresses.push(a.address), lans.push({ address: a.address, netmask: a.netmask });
     }
   return { addresses, lans, bridges };
 }
@@ -60,13 +62,18 @@ export function answersIn(lan: ReturnType<typeof lanOf>, ip: string): boolean {
 
 export interface DirectDeps {
   interfaces?: Interfaces;
+  now?: () => number; // for the per-turn read the listener answers by (tests: a fake clock)
 }
+// The interfaces the listener answers by are read at most once a turn, however many requests come.
+export const ANSWERS_EVERY_MS = 5_000;
 
 export function directNetwork(d: DirectDeps = {}): Network {
   const ifs = d.interfaces ?? networkInterfaces;
   let last: ReturnType<typeof lanOf> | undefined;
   let reads = 0;
   const read = () => (reads++, (last = lanOf(ifs())));
+  const now = d.now ?? realClock.now;
+  let answering: { at: number; lan: ReturnType<typeof lanOf> } | undefined;
   const nobody = (): NetworkRead => ({ ok: true, state: { running: true, state: say("direct.state"), machines: [], ...(read().addresses[0] ? { self: last!.addresses[0] } : {}) } });
   return {
     provider: "direct",
@@ -75,8 +82,12 @@ export function directNetwork(d: DirectDeps = {}): Network {
     vmBlock: DIRECT_VM_BLOCK,
     // Dialled: any direct address but one behind a VM bridge, as the interfaces were at the last read.
     allows: (ip) => isDirectAddress(ip) && !(last ?? read()).bridges.some((b) => within(ip, b)),
-    // Answered: only the networks this machine is directly on, read fresh for each request.
-    answers: (ip) => answersIn(lanOf(ifs()), ip),
+    // Answered: only the networks this machine is directly on, as read within the last turn.
+    answers: (ip) => {
+      const t = now();
+      if (!answering || t - answering.at >= ANSWERS_EVERY_MS) answering = { at: t, lan: lanOf(ifs()) };
+      return answersIn(answering.lan, ip);
+    },
     // Read each time the listener follows it (each turn): the OS's own list, in process.
     listen: () => read().addresses,
     reads: () => reads,

@@ -60,8 +60,10 @@ export function unreachedWhy(peer: string, x: unknown, direct = false): string {
   const e = (x ?? {}) as { name?: unknown; code?: unknown; message?: unknown; direct?: unknown };
   direct ||= e.direct === true;
   const words = `${String(e.code ?? "")} ${String(e.message ?? "")}`;
+  // Refused here before anything was sent: the transport's own words say what to do.
+  if (e.code === "NO_PIN" || e.code === "NOT_CARRIED") return String(e.message);
   // Another certificate than the one pinned at pairing answered there (tls.ts Pinned): nothing was sent.
-  if (/CERT|self[- ]signed|certificate/i.test(words)) return say("peer.cert-changed", { peer });
+  if (/CERT/.test(String(e.code ?? "")) || String(e.message ?? "").includes(say("tls.not-pinned"))) return say("peer.cert-changed", { peer });
   if (e.name === "TimeoutError" || e.name === "AbortError" || /timed? ?out/i.test(words)) return say("peer.slow", { peer });
   if (direct && /refused|EPERM|EHOSTUNREACH|ENETUNREACH/i.test(words)) return say("peer.refused-direct", { peer });
   // Refused, or closed by that Mac mid-answer (Taskbox quit there while a request was open): its network answered.
@@ -152,9 +154,10 @@ export class Peers {
   get openForPairing(): boolean {
     return this.a.now < this.openUntil;
   }
-  // The direct path is in use: a Mac is paired directly (its certificate is pinned), or the window is open.
+  // The direct path is in use: a Mac is paired directly (its certificate is pinned), the window is open, or a
+  // pairing begun on it is still waiting for the person (the window may lapse before they confirm).
   directInUse(): boolean {
-    return this.openForPairing || this.paired().some((p) => this.a.shell.certs?.[p] !== undefined);
+    return this.openForPairing || this.paired().some((p) => this.a.shell.certs?.[p] !== undefined) || [...this.pending.values()].some((p) => p.cert !== undefined);
   }
   // Whether an address is on the direct path, or a peer is reached there (its certificate pinned).
   private direct(address: string, peer?: string): boolean {
@@ -185,7 +188,8 @@ export class Peers {
       const at = names[peer.toLowerCase()];
       // An address kept for a paired Mac is one the network allowed (net.ts urlOf, serve: IPv4 only), or a
       // name: only an address can have moved.
-      if (!cur || !at || isIP(host(cur)) !== 4 || online[host(cur)] !== undefined || host(cur) === at) continue;
+      // One paired directly is reached at its pinned certificate, never moved by Tailscale's word.
+      if (!cur || !at || this.a.shell.certs?.[peer] !== undefined || isIP(host(cur)) !== 4 || online[host(cur)] !== undefined || host(cur) === at) continue;
       void this.proveMove(peer, cur, at);
     }
   }
@@ -418,7 +422,7 @@ export class Peers {
   // Signs a reply. A known key's waits its turn under the cap; a stranger's (wait false) is signed only if its
   // address has a token left and a slot is free, else undefined.
   private signed(m: Omit<Message, "v" | "id">, stranger?: string): Promise<Envelope | undefined> {
-    if (stranger !== undefined && (!this.buckets.take(stranger, this.a.now) || !this.strangers.take("", this.a.now))) return Promise.resolve(undefined);
+    if (stranger !== undefined && (!this.buckets.take(stranger, this.a.now) || (this.direct(stranger) && !this.strangers.take("", this.a.now)))) return Promise.resolve(undefined);
     return this.cap.run(() => seal(this.a.d.key, m), stranger === undefined);
   }
 
@@ -583,6 +587,7 @@ export class Peers {
   }
 
   // An ask to this Mac under way, ended: its code and prompt go.
+  private twoSaid = new Map<string, number>(); // when two askers under each name were last logged: once a minute
   private drop(peer: string): void {
     const p = this.pending.get(peer);
     this.pending.delete(peer);
@@ -609,30 +614,16 @@ export class Peers {
     const direct = this.direct(from);
     if (direct && !this.openForPairing) return unsigned(say("pair.not-open", { me }), "not-for-here");
     if ([...this.pending.values()].some((p) => p.theirCommit && p.address === from)) return unsigned(say("pair.busy", { me }), "pairing-busy");
-    // On the direct path, two different keys asking under one name: neither is taken, so no one can slip in ahead
-    // of the Mac the person means. The person pairs again, and sees the asker's address beside its code. (Over
-    // Tailscale its whois has already said the name is that machine's: the first ask stands.)
-    const other = this.pending.get(m.from);
-    if (direct && other?.theirCommit && other.theirKey !== key) {
-      this.drop(m.from);
-      a.d.log(say("pair.two-askers", { peer: m.from, from, other: other.address }), "warn");
-      return unsigned(say("pair.two-askers-said", { peer: m.from }), "pairing-busy");
-    }
-    // One pairing per name at a time, and only with a Mac that isn't paired.
-    if (this.pending.has(m.from) || (a.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired") return unsigned(say("pair.busy", { me }), "pairing-busy");
-    // Full: the oldest ask gives way, so a few addresses can't hold every slot for its 5 min; one whose code isn't
-    // on screen yet before one the person may be reading. Its Mac asks again.
-    if (this.pending.size >= PENDING_MAX) {
-      const shown = (peer: string) => (a.model.peers[peer]?.pairing === "pairing" ? 1 : 0);
-      const oldest = [...this.pending.entries()].filter(([, p]) => p.theirCommit).sort((x, y) => shown(x[0]) - shown(y[0]) || x[1].at - y[1].at)[0];
-      if (!oldest) return unsigned(say("pair.busy", { me }), "pairing-busy");
-      this.drop(oldest[0]);
-    }
+    // One pairing per name at a time, and only with a Mac that isn't paired. On the direct path a second ask under
+    // a pending name is judged below, once it has paid for its check and proved its certificate.
+    const nameBusy = () => this.pending.has(m.from) || (a.model.peers[m.from]?.pairing ?? "not-paired") !== "not-paired";
+    if (!direct && nameBusy()) return unsigned(say("pair.busy", { me }), "pairing-busy");
     const theirPerson = m.body.person;
     if (skKeyProblem(theirPerson)) return unsigned(say("pair.no-their-key", { peer: m.from }), "no-approval-key");
     const mine = a.myPerson();
     if (!mine) return unsigned(say("pair.no-my-key", { me }), "no-approval-key");
-    if (!this.buckets.take(from, a.now) || !this.strangers.take("", a.now)) return unsigned(say("peer.busy", { me }), "busy");
+    // A stranger's ask costs a token of its address's, and on the direct path one of all strangers' together.
+    if (!this.buckets.take(from, a.now) || (direct && !this.strangers.take("", a.now))) return unsigned(say("peer.busy", { me }), "busy");
     // On the direct path, the certificate this Mac will dial it at: the one its device key (the key this ask is
     // signed by, which the code covers) says is its own.
     const cert = direct ? statedCert(m.body.tls) : undefined;
@@ -652,6 +643,27 @@ export class Peers {
         a.d.log(say("pair.whois-other", { from, peer: m.from, node: who.name }));
         return unsigned(say("pair.whois-mismatch", { peer: m.from, node: who.name }), "bad-request");
       }
+    }
+    // On the direct path, two different keys, each vouching for its own certificate, asking under one name: neither
+    // is taken, so no one can slip in ahead of the Mac the person means. The person pairs again, and sees the
+    // asker's address beside its code. (Over Tailscale its whois has already said the name is that machine's.)
+    const other = this.pending.get(m.from);
+    if (direct && other?.theirCommit && other.theirKey !== key) {
+      this.drop(m.from);
+      if (!this.twoSaid.has(m.from) || a.now - this.twoSaid.get(m.from)! >= 60_000) {
+        this.twoSaid.set(m.from, a.now);
+        a.d.log(say("pair.two-askers", { peer: m.from, from, other: other.address }), "warn");
+      }
+      return unsigned(say("pair.two-askers-said", { peer: m.from }), "pairing-busy");
+    }
+    if (nameBusy()) return unsigned(say("pair.busy", { me }), "pairing-busy");
+    // Full: the oldest ask gives way, so a few addresses can't hold every slot for its 5 min; one whose code isn't
+    // on screen yet before one the person may be reading. Its Mac asks again.
+    if (this.pending.size >= PENDING_MAX) {
+      const shown = (peer: string) => (a.model.peers[peer]?.pairing === "pairing" ? 1 : 0);
+      const oldest = [...this.pending.entries()].filter(([, p]) => p.theirCommit).sort((x, y) => shown(x[0]) - shown(y[0]) || x[1].at - y[1].at)[0];
+      if (!oldest) return unsigned(say("pair.busy", { me }), "pairing-busy");
+      this.drop(oldest[0]);
     }
     const myNonce = randomBytes(16).toString("hex");
     const env = await this.cap.run(() => seal(a.d.key, { ...replyTo(me, m, a.now, { nonce: myNonce, person: mine }), key: a.d.key.key }), false);

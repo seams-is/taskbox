@@ -7,7 +7,7 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
 import { realClock } from "../src/shell/clock.ts";
 import type { Transport } from "../src/shell/agent.ts";
-import { answersIn, directNetwork, isDirectAddress, lanOf } from "../src/shell/direct.ts";
+import { ANSWERS_EVERY_MS, answersIn, directNetwork, isDirectAddress, lanOf } from "../src/shell/direct.ts";
 import { merged } from "../src/shell/host.ts";
 import { host, PAIR_WINDOW_MS, unreachedWhy } from "../src/shell/peer.ts";
 import { PEER_NS } from "../src/shell/keys.ts";
@@ -16,7 +16,10 @@ import { networkOf, VM_BLOCK } from "../src/shell/network.ts";
 import { tailscaleNetwork, TAILNET_RANGE } from "../src/shell/tailnet.ts";
 import { boundKey, makeIdentity, peek, Pinned, pinnedSession, statementOf, TLS_NS, tlsIdentity, TlsUnreadable } from "../src/shell/tls.ts";
 import { boxAddresses, netArgs } from "../src/shell/work/tart.ts";
-import { confirm, FakeClock, installed, type Mac, mac, testKey } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, type Mac, mac, personKey, testKey } from "./shell-kit.ts";
+import { seal } from "../src/shell/wire.ts";
+import { ask } from "../src/shell/socket.ts";
+import { e2e, macAt } from "./e2e-kit.ts";
 import { SOFTNET, TART } from "./work-fake.ts";
 
 const nic = (address: string, internal = false, netmask = "255.255.255.0") => [{ family: "IPv4", address, netmask, internal, mac: "00:00:00:00:00:00", cidr: `${address}/24` }] as NetworkInterfaceInfo[];
@@ -53,11 +56,13 @@ describe("the direct network", () => {
     for (const ip of ["192.168.1.30", "192.168.1.254", "10.0.0.9"]) expect([ip, n.answers!(ip)]).toEqual([ip, true]);
     // Public, another private network it routes to, this Mac's own addresses, Tailscale, a VM bridge, AWDL, loopback.
     for (const ip of ["203.0.113.7", "8.8.8.8", "172.16.0.9", "10.1.2.3", "192.168.2.30", "192.168.1.20", "10.0.0.5", "100.64.0.2", "192.168.64.5", "169.254.9.10", "127.0.0.1"]) expect([ip, n.answers!(ip)]).toEqual([ip, false]);
-    // A network joined later is answered at once: the interfaces are read for each request.
+    // A network joined later is answered from the next turn: the interfaces are read at most once a turn.
     let ifs: NodeJS.Dict<NetworkInterfaceInfo[]> = { ...IFS };
-    const m = directNetwork({ interfaces: () => ifs });
+    let t = 0;
+    const m = directNetwork({ interfaces: () => ifs, now: () => t });
     expect(m.answers!("172.20.0.9")).toBe(false);
     ifs = { ...IFS, en7: nic("172.20.0.2") };
+    t += ANSWERS_EVERY_MS;
     expect(m.answers!("172.20.0.9")).toBe(true);
     expect(answersIn(lanOf({ en0: nic("203.0.113.2", false, "255.255.255.252") }), "203.0.113.1")).toBe(true); // a /30 uplink: its one other end
     expect(answersIn(lanOf({ en0: nic("203.0.113.2", false, "255.255.255.252") }), "203.0.113.7")).toBe(false);
@@ -303,53 +308,63 @@ describe("a machine with a pinned certificate", () => {
 
 // Macs on one LAN (IFS's 192.168.1.0/24), joined in process at their addresses, with the real direct path's address
 // checks: no loopback stand-ins. Each presents its certificate on first contact, as peek reads it.
-describe("pairing asks on the direct path", () => {
-  const direct = directNetwork({ interfaces: () => IFS });
-  async function lan(names: Record<string, string>) {
-    const clock = new FakeClock();
-    const at = new Map<string, Mac>();
-    const ids = new Map<Mac, ReturnType<typeof makeIdentity>>();
-    const ip = new Map<Mac, string>();
-    const reach = (address: string) => {
-      const m = at.get(host(address));
-      if (!m) throw new Error("connection refused");
-      return m;
-    };
-    const transportOf = (me: Mac): Transport => ({
-      post: async (address, e) => structuredClone(await reach(address).agent.receive(structuredClone(e), ip.get(me)!)),
-      hello: async (address, _ms, saw) => {
-        const m = reach(address);
-        saw?.(ids.get(m)!.der, host(address));
-        return m.agent.hello(true);
-      },
-      upload: async () => {
-        throw new Error("not here");
-      },
-      download: async () => {
-        throw new Error("not here");
-      },
-      tls: (a) => direct.allows(a),
-    });
-    const macs: Record<string, Mac> = {};
-    for (const [addr, name] of Object.entries(names)) {
-      const m = mac(name, { clock });
-      (m.agent.d as { transport: unknown }).transport = transportOf(m);
-      await m.agent.start({ loop: false });
-      installed(m.agent);
-      const id = makeIdentity(Date.now());
-      m.agent.peers.tls = await statementOf(m.agent.d.key, name, id.der, clock.now());
-      ids.set(m, id);
-      ip.set(m, addr);
-      at.set(addr, m);
-      macs[addr] = m;
-    }
-    const move = (m: Mac, to: string) => {
-      at.delete(ip.get(m)!);
-      at.set(to, m);
-      ip.set(m, to);
-    };
-    return { clock, macs, ids, move };
+const lanDirect = directNetwork({ interfaces: () => IFS });
+async function lan(names: Record<string, string>) {
+  const clock = new FakeClock();
+  const at = new Map<string, Mac>();
+  const ids = new Map<Mac, ReturnType<typeof makeIdentity>>();
+  const ip = new Map<Mac, string>();
+  const reach = (address: string) => {
+    const m = at.get(host(address));
+    if (!m) throw new Error("connection refused");
+    return m;
+  };
+  // As pinned TLS would: a request pinned to a certificate goes nowhere another one answers.
+  const transportOf = (me: Mac): Transport => ({
+    post: async (address, e, _ms, cert) => {
+      const m = reach(address);
+      if (cert !== undefined && ids.get(m)!.der !== cert) throw new Error("not the certificate pinned at pairing");
+      return structuredClone(await m.agent.receive(structuredClone(e), ip.get(me)!));
+    },
+    hello: async (address, _ms, saw) => {
+      const m = reach(address);
+      saw?.(ids.get(m)!.der, host(address));
+      return m.agent.hello(true);
+    },
+    upload: async () => {
+      throw new Error("not here");
+    },
+    download: async () => {
+      throw new Error("not here");
+    },
+    tls: (a) => lanDirect.allows(a),
+  });
+  const macs: Record<string, Mac> = {};
+  for (const [addr, name] of Object.entries(names)) {
+    const m = mac(name, { clock });
+    (m.agent.d as { transport: unknown }).transport = transportOf(m);
+    await m.agent.start({ loop: false });
+    installed(m.agent);
+    const id = makeIdentity(Date.now());
+    m.agent.peers.tls = await statementOf(m.agent.d.key, name, id.der, clock.now());
+    ids.set(m, id);
+    ip.set(m, addr);
+    at.set(addr, m);
+    macs[addr] = m;
   }
+  const move = (m: Mac, to: string) => {
+    at.delete(ip.get(m)!);
+    at.set(to, m);
+    ip.set(m, to);
+  };
+  // Seen from another address than the one it is reached at (its requests come from there, nothing answers it).
+  const from = (m: Mac, addr: string) => void ip.set(m, addr);
+  const put = (m: Mac, addr: string) => void at.set(addr, m);
+  return { clock, macs, ids, move, from, put };
+}
+
+describe("pairing asks on the direct path", () => {
+  const direct = lanDirect;
 
   test("an ask nobody opened Add a Mac for is refused, and none is shown", async () => {
     const { macs } = await lan({ "192.168.1.30": "mac-a", "192.168.1.40": "mac-b" });
@@ -456,5 +471,140 @@ describe("why a direct dial failed", () => {
     expect(unreachedWhy("studio.local", Object.assign(new Error("Unable to connect"), { code: "ECONNREFUSED", direct: true }))).toContain("Local Network");
     expect(unreachedWhy("mac-b", new Error("not the certificate pinned at pairing"), true)).toBe("mac-b answered with another certificate than the one pinned at pairing, so nothing was sent. If mac-b was reinstalled or its TLS key was replaced, unpair it and pair again");
     expect(unreachedWhy("mac-b", Object.assign(new TypeError("self signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }), true)).toContain("another certificate");
+  });
+});
+
+describe("the direct path, re-checked", () => {
+  const direct = directNetwork({ interfaces: () => IFS });
+
+  test("an ask that hasn't proved its certificate, or paid for its check, cancels nothing", async () => {
+    // mac-a asks for real and its code is on mac-b's screen.
+    const l = await lan({ "192.168.1.30": "mac-a", "192.168.1.40": "mac-b" });
+    const b = l.macs["192.168.1.40"]!;
+    b.agent.peers.openToPairing();
+    expect((await l.macs["192.168.1.30"]!.agent.pair("192.168.1.40")).ok).toBe(true);
+    // A throwaway key asks under mac-a's name from another address, with no statement or a statement of another
+    // machine's: refused, and mac-a's pairing stays.
+    const evil = testKey();
+    const id = makeIdentity(Date.now());
+    for (const tls of [undefined, await statementOf(testKey(), "mac-a", id.der, 0)]) {
+      const ask = await seal(evil, { kind: "pair-ask", from: "mac-a", to: "mac-b", at: l.clock.now(), key: evil.key, body: { commit: "ab".repeat(32), person: personKey().key, ...(tls ? { tls } : {}) } });
+      const back = await b.agent.receive(ask, "192.168.1.66");
+      expect("m" in back).toBe(false);
+    }
+    expect(b.agent.pairing()).toMatchObject([{ peer: "mac-a", tailnet: expect.stringContaining("192.168.1.30") }]);
+    // Many asks that do prove a certificate under that name each cost a token: the warning is said once a minute.
+    const before = b.logs.length;
+    for (let i = 0; i < 5; i++) {
+      const k = testKey();
+      const own = makeIdentity(Date.now());
+      const ask = await seal(k, { kind: "pair-ask", from: "mac-a", to: "mac-b", at: l.clock.now(), key: k.key, body: { commit: "cd".repeat(32), person: personKey().key, tls: await statementOf(k, "mac-a", own.der, 0) } });
+      await b.agent.receive(ask, `192.168.1.${70 + i}`);
+    }
+    expect(b.logs.slice(before).filter((x) => x.includes("two Macs asked to pair as mac-a")).length).toBe(1);
+  });
+
+  test("the window lapsing mid-pairing keeps the direct path up until the code is confirmed or expires", async () => {
+    const l = await lan({ "192.168.1.30": "mac-a", "192.168.1.40": "mac-b" });
+    const a = l.macs["192.168.1.30"]!;
+    const b = l.macs["192.168.1.40"]!;
+    b.agent.peers.openToPairing();
+    await l.clock.advance(3 * 60_000);
+    const r = await a.agent.pair("192.168.1.40");
+    if (!r.ok) throw new Error(r.why);
+    await l.clock.advance(3 * 60_000); // the window closed at 5 min; the code lasts 5 min from the ask
+    expect([b.agent.peers.openForPairing, b.agent.peers.directInUse()]).toEqual([false, true]);
+    expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
+    expect(b.agent.peers.directInUse()).toBe(true);
+  });
+
+  test("a signed request from a new address where another certificate answers moves nothing", async () => {
+    const l = await lan({ "192.168.1.30": "mac-a", "192.168.1.40": "mac-b", "192.168.1.50": "mac-c" });
+    const a = l.macs["192.168.1.30"]!;
+    const b = l.macs["192.168.1.40"]!;
+    b.agent.peers.openToPairing();
+    const r = await a.agent.pair("192.168.1.40");
+    if (!r.ok) throw new Error(r.why);
+    await confirm(a, "mac-b", b.agent.pairing()[0]!.code);
+    await confirm(b, "mac-a", r.code);
+    // mac-a's request seen from .51, where mac-c (its own certificate) answers.
+    l.from(a, "192.168.1.51");
+    l.put(l.macs["192.168.1.50"]!, "192.168.1.51");
+    expect((await a.agent.peers.send("mac-b", "status", {})).ok).toBe(true);
+    for (let i = 0; i < 20 && !b.logs.some((x) => x.includes("192.168.1.51")); i++) await Bun.sleep(5);
+    expect(b.agent.shell.addresses["mac-a"]).toBe("192.168.1.30");
+    expect(b.logs.some((x) => x.includes("192.168.1.51"))).toBe(true);
+  });
+
+  test("Tailscale's word never moves a Mac paired directly", async () => {
+    const l = await lan({ "192.168.1.30": "mac-a", "192.168.1.40": "mac-b" });
+    const a = l.macs["192.168.1.30"]!;
+    const b = l.macs["192.168.1.40"]!;
+    b.agent.peers.openToPairing();
+    const r = await a.agent.pair("192.168.1.40");
+    if (!r.ok) throw new Error(r.why);
+    await confirm(a, "mac-b", b.agent.pairing()[0]!.code);
+    await confirm(b, "mac-a", r.code);
+    const sent = a.logs.length;
+    a.agent.peers.saw({ "100.64.0.9": true }, { "mac-b": "100.64.0.9" });
+    await Bun.sleep(10);
+    expect([a.agent.shell.addresses["mac-b"], a.logs.slice(sent)]).toEqual(["192.168.1.40", []]);
+  });
+
+  test("strangers' shared budget is the direct path's alone: Tailscale's replies keep their per-address limit", async () => {
+    const l = await lan({ "192.168.1.40": "mac-b" });
+    const b = l.macs["192.168.1.40"]!;
+    while (b.agent.peers.strangers.take("", l.clock.now()));
+    const k = testKey();
+    const env = await seal(k, { kind: "status", from: "mac-x", to: "mac-b", at: l.clock.now(), body: {} });
+    expect("m" in (await b.agent.receive(env, "100.64.0.7"))).toBe(true); // signed "not paired", as before
+    expect("m" in (await b.agent.receive(env, "192.168.1.77"))).toBe(false); // the direct path: never signed
+  });
+
+  test("link-local addresses are neither listened on nor shown; the interfaces are read once a turn", async () => {
+    expect(lanOf({ en0: nic("169.254.3.4", false, "255.255.0.0"), en1: nic("192.168.1.20") }).addresses).toEqual(["192.168.1.20"]);
+    let reads = 0;
+    let t = 0;
+    const n = directNetwork({ interfaces: () => (reads++, IFS), now: () => t });
+    for (let i = 0; i < 100; i++) n.answers!(`192.168.1.${100 + (i % 50)}`);
+    expect(reads).toBe(1);
+    t += ANSWERS_EVERY_MS;
+    n.answers!("192.168.1.30");
+    expect(reads).toBe(2);
+    expect(direct.answers!("169.254.9.10")).toBe(false);
+  });
+
+  test("an unpinned Tailscale address goes plain only while Tailscale carries it; nothing is sent otherwise", async () => {
+    let plain = 0;
+    const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => (plain++, Response.json({})) });
+    const loopback = (ip: string) => ip === "127.0.0.1";
+    let carried = false;
+    const t = httpTransport(realClock, loopback, direct.allows, () => carried);
+    try {
+      const x = await t.post(`127.0.0.1:${s.port}`, { m: "{}", s: "" }, 5_000).catch((e) => e);
+      expect([plain, unreachedWhy("mac-b", x)]).toEqual([0, `127.0.0.1:${s.port} is a Tailscale address, but Tailscale isn't connected on this Mac or doesn't list it, so nothing was sent: turn Tailscale on on both Macs, then try again`]);
+      carried = true;
+      let seen: string | undefined;
+      await t.hello(`localhost:${s.port}`, 5_000, (_c, at) => (seen = at));
+      expect([plain, seen]).toEqual([1, `127.0.0.1:${s.port}`]); // the address it resolved to, kept, not the name
+    } finally {
+      void s.stop(true);
+    }
+    // A Mac with no pin, outside Tailscale: its own advice, not "another certificate".
+    expect(unreachedWhy("mac-b", Object.assign(new Error("mac-b isn't on Tailscale here and has no certificate pinned on this Mac, so nothing was sent."), { code: "NO_PIN" }))).toContain("isn't on Tailscale here");
+  });
+});
+
+describe("the direct listener", () => {
+  e2e("runs only while the direct path is in use: from Add a Mac opening until the window lapses", async (fm) => {
+    const m = await macAt("mac-b", fm, false, undefined, { tls: true });
+    expect(m.shell.peerPort()).toBeUndefined();
+    await ask(m.agent.d.paths.socket, { op: "macs" });
+    expect(m.shell.peerPort()).toBeNumber();
+    expect(m.logs.some((l) => l.includes("answering"))).toBe(true);
+    for (let s = 0; s * 5_000 < PAIR_WINDOW_MS + 10_000; s++) await fm.advance(5_000), await Bun.sleep(1);
+    expect(m.shell.peerPort()).toBeUndefined();
+    expect(m.logs.some((l) => l.includes("stopped answering on the direct path"))).toBe(true);
   });
 });

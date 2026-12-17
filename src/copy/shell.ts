@@ -235,7 +235,8 @@ export const SHELL = {
   // The network between Macs (net.ts).
   "net.not-address": { kind: "fix", text: "{address} isn't a Mac's name or address: use the name taskbox status shows, or the Mac's address" },
   "net.off-tailnet": { kind: "fix", text: "{mac} is at {ip}, which taskbox doesn't talk to (this Mac, a VM's network, or not one Mac's address): use the other Mac's address on your network, or its tailnet name" },
-  "net.no-pin": { kind: "fix", text: "{address} has no certificate pinned on this Mac, so nothing was sent: unpair it and pair again" },
+  "net.no-pin": { kind: "fix", text: "{address} isn't on Tailscale here and has no certificate pinned on this Mac, so nothing was sent. If it was paired over Tailscale, turn Tailscale on on both Macs; else unpair it and pair again" },
+  "net.tailscale-off": { kind: "fix", text: "{address} is a Tailscale address, but Tailscale isn't connected on this Mac or doesn't list it, so nothing was sent: turn Tailscale on on both Macs, then try again" },
   "net.direct-not-answering": { kind: "progress", text: "not answering other Macs directly: this Mac has no network address" },
   "net.direct-off": { kind: "progress", text: "stopped answering on the direct path: no Mac is paired directly, and Add a Mac isn't open" },
   "net.direct-stopped": { kind: "progress", text: "not answering other Macs directly: this Mac's network addresses are gone" },
@@ -550,7 +551,12 @@ export const SHELL = {
   "pair.no-tls": { kind: "fix", text: "{me} can't pair directly yet: its certificate isn't signed. Wait a minute and pair again; if it lasts, unlock {me} and restart taskbox there" },
   // TLS on the direct path (tls.ts).
   "tls.unreadable": { kind: "fix", text: "this Mac's TLS key in {file} couldn't be read ({why}), so pairing and talking directly are off; Tailscale is unaffected. Check the file's owner and permissions, then restart taskbox" },
-  "tls.damaged": { kind: "fix", text: "this Mac's TLS key in {file} is damaged, so pairing and talking directly are off; Tailscale is unaffected. Move the file aside and restart taskbox to make a new one; then unpair and pair again each Mac paired directly" },
+  "tls.damaged": { kind: "fix", text: "this Mac's TLS key in {file} is damaged, so pairing and talking directly are off; Tailscale is unaffected. Make a new TLS key in Taskbox's menu, or run taskbox tls reset" },
+  "tls.key-fine": { kind: "fix", text: "this Mac's TLS key reads fine, so it was kept: only one that can't be read is replaced" },
+  "tls.cant-set-aside": { kind: "fix", text: "couldn't set {file} aside ({why}). Check the folder's owner and permissions, then try again" },
+  "tls.new-key": { kind: "progress", text: "set the old TLS key aside as {aside}; {restart}, with a new one. {then}" },
+  "tls.pair-again": { kind: "fix", text: "These Macs pinned the old one: unpair and pair again with each: {macs}" },
+  "tls.none-to-redo": { kind: "progress", text: "No Mac was paired directly, so nothing needs pairing again." },
   "tls.unsigned": { kind: "progress", text: "this Mac's TLS certificate couldn't be signed ({why}), so other Macs can't reach it directly yet: taskbox tries again by itself" },
   "tls.timed-out": { kind: "label", text: "timed out" },
   "tls.no-cert": { kind: "label", text: "no certificate" },

@@ -135,6 +135,9 @@ export function tailscaleNetwork(d: TailscaleDeps): Network {
     tls: false,
     vmBlock: TAILSCALE_VM_BLOCK,
     allows: isTailscaleAddress,
+    // Plain HTTP goes to an address only while Tailscale is up here and lists it (WireGuard carries it); else the
+    // default route would.
+    carries: (ip) => !!last?.up && last.t.ok && last.t.state.running && last.t.state.machines.some((p) => p.address === ip),
     listen: () => (address ? [address] : []),
     reads: () => reads,
     async look(): Promise<Look> {

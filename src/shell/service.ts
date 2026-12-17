@@ -1,7 +1,7 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
 import { say } from "../copy/copy.ts";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock, Ticker } from "./clock.ts";
@@ -189,6 +189,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write({ ...(await listMacs(read, (address) => a.d.transport.hello(address, MAC_HELLO_MS), known)), ...(here ? { here } : {}) });
         return end();
       }
+      // Check tls-key's fix, from its button in Taskbox or taskbox tls reset.
+      case "new-tls-key":
+        write(h.newTlsKey ? h.newTlsKey() : { ok: false, why: say("tls.key-fine") });
+        return end();
       case "hello":
         try {
           write({ ok: true, hello: await a.d.transport.hello(String(req.address), 10_000) });
@@ -555,7 +559,7 @@ export async function runAgent(exe: string): Promise<never> {
   // The networks between machines: Tailscale, recommended, when it is installed (its setup step opening the app,
   // its checked installer or its store page), and the direct path, always: TLS with pinned keys to an address.
   const network = tailscaleNetwork({ run: realRun, now: realClock.now, setup: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) } });
-  const direct = directNetwork();
+  const direct = directNetwork({ now: realClock.now });
   const networks = [network, direct];
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
   const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools, networks);
@@ -563,7 +567,24 @@ export async function runAgent(exe: string): Promise<never> {
   // release checks it is Taskbox signed by taskbox's team before it runs it; a dev build's app holds a stand-in key.
   const app = bundleOf(exe) ?? "";
   const trust: AppTrust = DEV ? "stand-in" : "release";
-  const host = { ...base, directAddress: () => direct.listen()[0], facts: async () => {
+  // Check tls-key's one-step fix: the unreadable file is set aside (kept, never deleted), and taskbox restarts
+  // once no work runs, making a new one. Macs paired directly pinned the old certificate: they are named.
+  const newTlsKey = () => {
+    if (!tlsWhy) return { ok: false as const, why: say("tls.key-fine") };
+    const file = join(paths.key, TLS_FILE);
+    const aside = `${file}.damaged-${new Date(realClock.now()).toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      if (existsSync(file)) renameSync(file, aside);
+    } catch (e) {
+      return { ok: false as const, why: say("tls.cant-set-aside", { file, why: (e as Error).message }) };
+    }
+    const a = agent!;
+    const redo = Object.values(a.model.peers).filter((x) => x.pairing === "paired" && a.shell.certs?.[x.name] !== undefined).map((x) => x.name);
+    const r = a.restart(a.model.self.name, false);
+    const then = redo.length ? say("tls.pair-again", { macs: redo.join(", ") }) : say("tls.none-to-redo");
+    return r.ok ? { ok: true as const, said: say("tls.new-key", { aside, then, restart: r.said }) } : { ok: false as const, why: r.why };
+  };
+  const host = { ...base, directAddress: () => direct.listen()[0], newTlsKey, facts: async () => {
     const f = await base.facts();
     const signing = handover()?.state === "due" && Object.values(agent?.model.peers ?? {}).some((p) => p.pairing === "paired");
     return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing), ...(tlsWhy ? ["tls-key" as const] : [])] };
@@ -614,7 +635,7 @@ export async function runAgent(exe: string): Promise<never> {
   const restarter = DEV || !app ? undefined : new Restarter({ run: realRun, app, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
-      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock, (ip) => networks.some((n) => n.allows(ip)), direct.allows), networks, ...(tls ? { tls } : {}), binding: fileBinding(paths.binding),
+      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock, (ip) => networks.some((n) => n.allows(ip)), direct.allows, (ip) => network.carries?.(ip) === true), networks, ...(tls ? { tls } : {}), binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log, githubKey: realGithubSys.key,
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void ((agent = a), (live.secrets = () => a.liveSecrets())), exit: () => process.exit(0),

@@ -107,6 +107,8 @@ struct MenuContent: View {
           Button(Copy.appAcceptKey) { act { await Person.acceptKey() } }
         } else if n.action == Copy.appHandOverKey && on == nil {
           Button(Copy.appHandOverKey) { act { await Person.handOver() } }
+        } else if n.action == Copy.appNewTlsKey && on == nil {
+          Button(Copy.appNewTlsKey) { act { await Agent.ask(["op": "new-tls-key"]) } }
         } else if n.action == "Pair again" {
           Button(Copy.appMenuPairAgain) { show("add", n.mac) }
         } else if setupSteps.contains(n.action) || (n.action == "Set up" && on == nil) {

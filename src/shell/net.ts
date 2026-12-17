@@ -78,17 +78,24 @@ async function capped(r: Response): Promise<unknown> {
 // reads the certificate the address presents (tls.ts peek), hands it to saw with the address it resolved to, then
 // reads hello pinned to it. Pairing then checks that the device key signed it (tls.ts boundKey) before it sends
 // anything that matters, and keeps that address, not a name that could later resolve elsewhere.
-export function httpTransport(clock: Pick<Clock, "timeout">, allow: Allow, tls: Allow = () => false): Transport {
+// plain: where plain HTTP may go, outside the direct path: only an address Tailscale is up for and lists here, so
+// it travels inside WireGuard and never over the default route. Any other is refused before anything is sent.
+export function httpTransport(clock: Pick<Clock, "timeout">, allow: Allow, tls: Allow = () => false, plain: Allow = () => true): Transport {
   const pinned = new Pinned();
-  const at = async (address: string, path: string, cert: string | undefined, init: RequestInit, saw?: (cert: string, at: string) => void): Promise<Response> => {
+  const at = async (address: string, path: string, cert: string | undefined, init: RequestInit, saw?: (cert: string | undefined, at: string) => void): Promise<Response> => {
     const { ip, port } = await placeOf(address, allow);
+    const where = port === PEER_PORT ? ip : `${ip}:${port}`;
     let pin = cert;
-    if (!pin && !tls(ip)) return fetch(`http://${ip}:${port}${path}`, { ...init, redirect: "error" });
+    if (!pin && !tls(ip)) {
+      if (!plain(ip)) throw Object.assign(new Error(say("net.tailscale-off", { address })), { code: "NOT_CARRIED" });
+      saw?.(undefined, where);
+      return fetch(`http://${ip}:${port}${path}`, { ...init, redirect: "error" });
+    }
     // A failure on the direct path says so (peer.ts unreachedWhy): there a refusal is often Local Network or a
     // firewall, not Taskbox being quit.
     try {
-      if (!pin && saw) saw((pin = await peek(ip, port, init.signal!)), port === PEER_PORT ? ip : `${ip}:${port}`);
-      if (!pin) throw new Error(say("net.no-pin", { address }));
+      if (!pin && saw) saw((pin = await peek(ip, port, init.signal!)), where);
+      if (!pin) throw Object.assign(new Error(say("net.no-pin", { address })), { code: "NO_PIN" });
       return await fetch(`https://${ip}:${port}${path}`, { ...init, redirect: "error", session: pinned.session(pin) });
     } catch (e) {
       if (e && typeof e === "object") Object.assign(e, { direct: true });

@@ -12,6 +12,8 @@ export const CLI = {
   "cli.help.check": { kind: "label", text: "what needs fixing, and how" },
   "cli.help.log": { kind: "label", text: "taskbox's own log: its last 100 lines, or those in the last --since (90s, 30m, 2h); --follow prints each new line as it comes" },
   "cli.help.report": { kind: "label", text: "about, check, vm list, the log's last lines and the versions, in one file here to attach to a bug report; keys and tokens cut out, sent nowhere" },
+  "cli.help.tls-reset": { kind: "label", text: "replace this Mac's TLS key when it can't be read (check tls-key): the old file is kept aside" },
+  "cli.tls.usage": { kind: "fix", text: "taskbox tls reset: replace this Mac's TLS key when taskbox check says it can't be read" },
   "cli.help.restart": { kind: "label", text: "restart taskbox there once no work runs; --now at once, ending what runs" },
   "cli.help.about": { kind: "label", text: "which taskbox runs there, since when and why, and the Mac under it" },
   "cli.help.vm-list": { kind: "label", text: "taskbox's VMs there, clones in progress included, and what each is for" },

@@ -788,6 +788,14 @@ export const COMMANDS: Command[] = [
       return r.ok ? followConnect(c) : c.fail(whyOf(r));
     },
   },
+  {
+    name: "tls reset", here: true, max: 0, group: 5, help: () => say("cli.help.tls-reset"),
+    async run(c) {
+      const r = await c.io.call({ op: "new-tls-key" });
+      return r.ok ? (c.io.out(String(r.said)), 0) : c.fail(whyOf(r));
+    },
+  },
+  { name: "tls", hidden: true, group: 5, help: () => "", run: async (c) => c.fail(say("cli.tls.usage")) },
   { name: "remove", hidden: true, group: 5, help: () => "", run: async (c) => c.fail(say("cli.remove.menu")) },
   {
     name: "version", max: 0, group: 5, help: () => say("cli.help.version"),

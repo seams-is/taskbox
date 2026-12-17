@@ -64,6 +64,8 @@ export interface Network {
   allows(ip: string): boolean;
   // Whom its listener answers, where narrower than allows (the direct path: its own subnets only).
   answers?(ip: string): boolean;
+  // A plain-HTTP network: whether it carries traffic to that address now (Tailscale: up, and listing it).
+  carries?(ip: string): boolean;
   listen(): string[];
   // Liveness: look() each turn; reads() counts the reads it made, so the listener follows each new one.
   look(): Promise<Look>;

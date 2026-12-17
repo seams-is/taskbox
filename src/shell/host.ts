@@ -109,6 +109,8 @@ export interface SetupHost {
   nearby?(): Promise<NetworkRead>;
   // This Mac's address on the direct path, to type on another Mac: its first LAN address.
   directAddress?(): string | undefined;
+  // The direct path's TLS key file couldn't be read (check tls-key): set it aside and start again with a new one.
+  newTlsKey?(): { ok: true; said: string } | { ok: false; why: string };
   // Opens what the network needs next (Tailscale, its checked installer or its App Store page), and says what the
   // person does there.
   installTailscale?(): Promise<string>;
