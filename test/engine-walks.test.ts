@@ -54,13 +54,44 @@ describe("failure walks", () => {
     tick(3 * M);
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock the-box at its screen or through Screen Sharing" });
     b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: true } } } });
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: unlock the-box at its screen or through Screen Sharing" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "unlock the-box, then log in as builder there", more: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: unlock the-box at its screen or through Screen Sharing" });
     const other = pair2();
     other.box.ok({ type: "facts", facts: { fileVault: false } });
     relay(other.box, other.b, BOX_KEY);
     other.tick(41 * S);
     other.tick(3 * M);
     expect(word(other.b.m, other.b.now, BOX)).toMatchObject({ word: "Offline", detail: "off, asleep or off the network: check the-box is on and signed in to Tailscale" });
+  });
+
+  test("Waiting for login is one short line that says which account to log in as; the whole reason is kept beside it", () => {
+    const { box, b, tick } = pair2();
+    relay(box, b, BOX_KEY);
+    tick(41 * S);
+    tick(3 * M);
+    b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: true } } } });
+    const h = word(b.m, b.now, BOX)!;
+    expect(h).toMatchObject({ word: "Waiting for login", detail: "log in as builder on the-box", more: "taskbox runs only while its account is logged in on the-box: log in there" });
+    expect(h.detail.length).toBeLessThan(40);
+  });
+
+  test("an installed update: the old process says it restarts when free, and offers no installer to run again", () => {
+    const box = installed();
+    box.ok({ type: "facts", facts: { failing: ["softnet"] } });
+    expect(view(box.m, box.now).needsYou.map((n) => n.action)).toContain("Open installer");
+    // The app here was replaced: this process restarts once no work runs.
+    box.ok({ type: "facts", facts: { failing: ["softnet"], restarting: true } });
+    const v = view(box.m, box.now);
+    expect(v.needsYou).toEqual([]);
+    expect(v.offered.filter((o) => o.state === "waiting-for-setup")).toEqual(expect.arrayContaining([expect.objectContaining({ detail: "installed: taskbox restarts when no work runs", action: "", needsYou: false })]));
+  });
+
+  test("GitHub jobs are optional per Mac: one not offered raises nothing, however unconnected GitHub is", () => {
+    const box = installed({ vm: true, host: false, github: false, noSecrets: false, ask: false });
+    box.ok({ type: "requirement", need: "github", state: "waiting-on-you" });
+    const v = view(box.m, box.now);
+    expect(v.offered.map((o) => o.type)).toEqual(["vm"]);
+    expect(v.needsYou).toEqual([]);
+    expect(v.self.word).toBe("Ready");
   });
 
   test("power cut: Stale, Offline with lost contact, Waiting for login, then the work shows interrupted", () => {
@@ -307,7 +338,9 @@ describe("headlines of the combined states (section 6)", () => {
   test("a peer: key changed, version mismatch and this Mac offline", () => {
     const { b } = pair2();
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: 5, status: b.m.peers[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update" });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update", here: true });
+    // That Update is this Mac's: it is asked here, not as steps to take on the-box.
+    expect(view(b.m, b.now).needsYou).toEqual([{ mac: MAC_B, text: "the-box runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update" }]);
     b.ok({ type: "peer-answered", peer: BOX, key: BOX_KEY, protocol: -1, status: b.m.peers[BOX]!.read!.status });
     expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs an older version of taskbox than this Mac: check for updates on it (taskbox update the-box)", action: "Update" });
     b.ok({ type: "facts", facts: { network: { selfOnline: false, peers: {} } } });

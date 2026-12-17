@@ -14,7 +14,7 @@ export interface AgentPart {
   name: string;
   version: string; // the running process's own version
   pid: number;
-  started: { at: number; why: string };
+  started: { at: number; why: string; clean?: true }; // clean: it started after a restart or an update asked for, not a crash
   install: { state: string; version: string };
   // Taskbox.app checks for updates (Sparkle, app/Sources/Updates.swift): whether it is open here, and what it said
   // of its last check. None from a Mac too old to say.
@@ -181,7 +181,7 @@ export function aboutLines(a: About): string[] {
     say(a.identity === "dev" ? "about.title-dev" : "about.title", { mac: a.name, version: a.version, state: install.state }),
     row("about.label-agent", say("about.agent", { version: a.version, pid: a.pid, when: when(a.started.at), why: a.started.why })),
     row("about.label-runs-from", a.path ?? unread),
-    row("about.label-launchd", `${l.label}: ${l.state}`, "pid" in l && l.pid ? say("about.pid", { pid: l.pid }) : undefined, "lastExit" in l && l.lastExit ? say("about.last-exit", { code: l.lastExit }) : undefined),
+    row("about.label-launchd", `${l.label}: ${l.state}`, "pid" in l && l.pid ? say("about.pid", { pid: l.pid }) : undefined, "lastExit" in l && l.lastExit ? say(a.started.clean && (l.lastExit === "1" || l.lastExit === "75") ? "about.last-exit-restart" : "about.last-exit", { code: l.lastExit }) : undefined),
     row("about.label-app", at(a.app.version ?? say("about.not-found"), a.app.path)),
     row("about.label-cli", `${at(a.cli.version ?? say("about.not-found"), a.cli.path)}${a.cli.target ? ` -> ${a.cli.target}` : ""}`),
     row("about.label-installed", ins),

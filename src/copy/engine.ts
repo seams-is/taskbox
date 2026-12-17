@@ -193,6 +193,9 @@ export const ENGINE = {
   "mac.asleep": { kind: "fix", text: "asleep, or off (sleep is on): wake {mac}, or turn its sleep off in System Settings" },
   "mac.off": { kind: "fix", text: "off, asleep or off the network: check {mac} is on and signed in to Tailscale" },
   "mac.login-disk": { kind: "fix", text: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: {unlock}" },
+  "mac.login-as": { kind: "label", text: "as {account}" },
+  "mac.login-short": { kind: "fix", text: "log in {who}on {mac}" },
+  "mac.login-short-disk": { kind: "fix", text: "unlock {mac}, then log in {who}there" },
   "mac.login": { kind: "fix", text: "taskbox runs only while its account is logged in on {mac}: log in there" },
   // Another version on a paired Mac (versionSkew), said even while the two still talk.
   "mac.version-behind": { kind: "fix", text: "{mac} runs taskbox {theirs}; this Mac runs {mine}: taskbox update {mac} brings it up to date" },
@@ -245,6 +248,7 @@ export const ENGINE = {
   "offer.active": { kind: "label", text: "Active" },
   "offer.error": { kind: "label", text: "Error" },
   "offer.paused": { kind: "label", text: "Paused" },
+  "offer.installed-restarting": { kind: "progress", text: "installed: taskbox restarts when no work runs" },
   "offer.needs-you": { kind: "fix", text: "this Mac needs you" },
   "offer.waiting-vm": { kind: "progress", text: "waiting for VM jobs" },
   "offer.offers": { kind: "label", text: "Offers: {list}" },

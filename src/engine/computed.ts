@@ -219,6 +219,9 @@ export function offerRows(m: Model): OfferRow[] {
     if (m.admission.state === "paused") return { type, state: "paused", detail: say("admission.by", { who: m.admission.by }), since: m.admission.since, action: "", needsYou: false };
     const check = m.facts.failing.find((c) => CHECK_INFO[c].needsYou && blocksItem(CHECK_INFO[c].blocks, work));
     const info = check && CHECK_INFO[check];
+    // The installer just ran and this process is the one it replaces: what it would ask of an admin is done, and it
+    // restarts when no work runs, so it asks for nothing and offers no installer to run again.
+    if (check && info?.fix === "Open installer" && m.facts.restarting) return { type, state: "waiting-for-setup", detail: say("offer.installed-restarting"), action: "", needsYou: false };
     if (info && !info.row) return { type, state: "error", detail: say("offer.needs-you"), action: "", needsYou: false };
     // GitHub jobs run in VM work's VMs: what holds VM work is said there, once.
     const onVm = type === "github" && m.settings.offers.vm;

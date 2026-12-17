@@ -343,6 +343,7 @@ export const SHELL = {
   "about.not-found": { kind: "label", text: "not found" },
   "about.pid": { kind: "label", text: "pid {pid}" },
   "about.last-exit": { kind: "label", text: "last exit {code}" },
+  "about.last-exit-restart": { kind: "label", text: "last exit {code}: the restart taskbox asked for, not a crash" },
   "about.at": { kind: "label", text: "{what} at {path}" },
   "about.tart-missing": { kind: "label", text: "not downloaded (VM jobs gets it)" },
   "about.softnet": { kind: "label", text: "Softnet in place" },
