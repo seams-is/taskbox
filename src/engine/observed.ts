@@ -6,8 +6,8 @@ import type { Cut, Facts, Model, Peer, ReachState } from "./types.ts";
 export const REACH_TRANSITIONS = [
   { id: "R1", from: "fresh", to: "stale", trigger: "no answer for 40 s, or this Mac cut off" },
   { id: "R2", from: "stale", to: "fresh", trigger: "answer" },
-  { id: "R3", from: "stale", to: "offline", trigger: "3 min of this Mac awake and on the tailnet, Tailscale says peer offline" },
-  { id: "R4", from: "stale", to: "not-answering", trigger: "3 min of this Mac awake and on the tailnet, Tailscale says peer online" },
+  { id: "R3", from: "stale", to: "offline", trigger: "3 min of this Mac awake and on its network, the network says peer offline or can't say (direct)" },
+  { id: "R4", from: "stale", to: "not-answering", trigger: "3 min of this Mac awake and on its network, Tailscale says peer online" },
   { id: "R5", from: "offline", to: "fresh", trigger: "answer" },
   { id: "R6", from: "not-answering", to: "fresh", trigger: "answer" },
   { id: "R7", from: "offline", to: "not-answering", trigger: "Tailscale sees it come online" },
@@ -22,7 +22,8 @@ export const REACH_TRANSITIONS = [
 export const awakeSince = (f: Facts, t: number, now: number) => now - t - [...(f.slept ?? []), ...(f.cutOff ?? [])].reduce((n, s) => n + (s.at > t ? s.ms : 0), 0);
 
 // Whether this Mac is cut off from the tailnet, and why: its Tailscale is down, or Tailscale has no working network
-// (Wi-Fi down, a captive portal) and no paired Mac has answered for 40 s. A Mac on a LAN with no internet whose
+// (Wi-Fi down, a captive portal) and no paired Mac has answered for 40 s. On the direct path it is never signed out,
+// only without a network address (not linked: shell host.ts merged). A Mac on a LAN with no internet whose
 // paired Macs still answer isn't cut off. Only while it has a paired Mac: alone, there is nobody to reach.
 export function cutOff(m: Pick<Model, "facts" | "peers">, now: number): Cut | undefined {
   const paired = Object.values(m.peers).filter((p) => p.pairing === "paired");

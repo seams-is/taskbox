@@ -83,7 +83,7 @@ const mpint = (b: Buffer) => {
 const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
 
 // A P-256 key that signs as Apple's Secure Enclave provider does through ssh-keygen -Y sign.
-export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; signNow(message: string): string } {
+export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; signNow(message: string, namespace?: string): string } {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
   const q = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
@@ -92,19 +92,19 @@ export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; si
   return {
     blob,
     key: `${SK} ${blob.toString("base64")}`,
-    async sign(message: string) {
-      return this.signNow(message);
+    async sign(message: string, namespace = ns) {
+      return this.signNow(message, namespace);
     },
-    signNow(message: string) {
+    signNow(message: string, namespace = ns) {
       const digest = createHash("sha512").update(message).digest();
-      const signed = Buffer.concat([Buffer.from("SSHSIG"), str(ns), str(""), str("sha512"), str(digest)]);
+      const signed = Buffer.concat([Buffer.from("SSHSIG"), str(namespace), str(""), str("sha512"), str(digest)]);
       const counter = Buffer.alloc(4);
       const sk = Buffer.concat([createHash("sha256").update(app).digest(), Buffer.from([flags]), counter, createHash("sha256").update(signed).digest()]);
       const rs = ecSign("sha256", sk, { key: privateKey, dsaEncoding: "ieee-p1363" });
       const sig = Buffer.concat([str(SK), str(Buffer.concat([mpint(rs.subarray(0, 32)), mpint(rs.subarray(32))])), Buffer.from([flags]), counter]);
       const version = Buffer.alloc(4);
       version.writeUInt32BE(1);
-      const all = Buffer.concat([Buffer.from("SSHSIG"), version, str(blob), str(ns), str(""), str("sha512"), str(sig)]);
+      const all = Buffer.concat([Buffer.from("SSHSIG"), version, str(blob), str(namespace), str(""), str("sha512"), str(sig)]);
       return `-----BEGIN SSH SIGNATURE-----\n${all.toString("base64").match(/.{1,70}/g)!.join("\n")}\n-----END SSH SIGNATURE-----\n`;
     },
   };

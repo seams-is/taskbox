@@ -19,7 +19,7 @@ import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
 import { type About, exportText, type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines, type Where } from "./diagnose.ts";
-import { EMPTY_HINT, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
+import { EMPTY_HINT, isAddress, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
 
 export interface Io {
   call(req: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -1161,7 +1161,7 @@ async function serve({ io, now, rest, flags, fail, command = [] }: Ctx): Promise
 }
 
 // taskbox pair [MAC]: the tailnet's Macs from Tailscale, then the one named or picked. Without Tailscale's
-// list a typed name is still tried as it is.
+// list a typed name is still tried as it is, and so is a typed address that isn't in it (the direct path).
 async function pairPicked(io: Io, now: () => number, typed?: string): Promise<number> {
   const fail = (why: string) => (io.out(why), 1);
   const r = await io.call({ op: "macs" });
@@ -1173,6 +1173,7 @@ async function pairPicked(io: Io, now: () => number, typed?: string): Promise<nu
   if (typed) {
     if (!list.ok) return pairWhenReady(io, typed);
     const p = pick(macs, typed);
+    if (!p && (!macs.length || isAddress(typed))) return pairWhenReady(io, typed.trim());
     if (!p) {
       const a = available();
       return fail(say("cli.pair.no-mac", { mac: typed, then: a.length ? say("cli.pair.available", { list: a.join(", ") }) : EMPTY_HINT }));

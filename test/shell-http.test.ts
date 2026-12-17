@@ -49,7 +49,7 @@ test("off the tailnet nothing is answered or sent: a request from outside it is 
   const s = serve(a.agent, { port: 0, hostname: "127.0.0.1", allow: isTailscaleAddress });
   try {
     expect((await fetch(`http://127.0.0.1:${s.port}/v1/hello`)).status).toBe(403);
-    expect(httpTransport(realClock, isTailscaleAddress).hello(`127.0.0.1:${s.port}`, 5_000)).rejects.toThrow(/only over Tailscale/);
+    expect(httpTransport(realClock, isTailscaleAddress).hello(`127.0.0.1:${s.port}`, 5_000)).rejects.toThrow(/taskbox doesn.t talk to/);
   } finally {
     void s.stop(true);
   }
@@ -60,7 +60,7 @@ test("the listener follows the tailnet address: none while Tailscale is down, th
   await a.agent.start({ loop: false });
   let at: string | undefined;
   const logs: string[] = [];
-  const l = peerListener(a.agent, () => at, { port: 0, allow: loopback, log: (x) => void logs.push(x) });
+  const l = peerListener(a.agent, () => (at ? [at] : []), { port: 0, allow: loopback, log: (x) => void logs.push(x) });
   try {
     l.sync();
     expect(l.port).toBeUndefined();

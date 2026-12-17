@@ -1,8 +1,10 @@
 // The network between machines, as one seam: how this machine is reached and reaches others, whether the wire is
 // encrypted, who is nearby, who is online, and what setup needs. Trust is never the network's: every message is
-// signed by the sender's device key and checked against the pinned one (wire.ts), whatever carries it. One
-// provider today, Tailscale (tailnet.ts); net.ts carries the bytes over whichever network is in use.
+// signed by the sender's device key and checked against the pinned one (wire.ts), whatever carries it. Two
+// providers: Tailscale (tailnet.ts) when it is installed, and direct (direct.ts), always there: TLS with pinned keys
+// to an address typed or learned at pairing. net.ts carries the bytes over whichever network an address is on.
 import { TAILSCALE_VM_BLOCK } from "./tailnet.ts";
+import { DIRECT_VM_BLOCK } from "./direct.ts";
 
 // A machine the network lists, by the provider's own stable id: its name (unique on that network), its OS as the
 // network reports it, and when it was last seen.
@@ -52,16 +54,20 @@ export type Health = "up" | "absent" | "not-up";
 
 export interface Network {
   readonly provider: string;
-  // Envelopes are signed, not encrypted (net.ts), so every provider encrypts each hop itself.
+  // Envelopes are signed, not encrypted (net.ts), so every provider encrypts each hop.
   readonly encrypts: true;
+  // tls: taskbox encrypts it, with TLS and each side's pinned certificate (tls.ts); else the network does
+  // (Tailscale's WireGuard) and the bytes go as plain HTTP inside it.
+  readonly tls: boolean;
   // Reach: the only addresses dialled (net.ts urlOf) and answered (net.ts serve), and where this machine listens:
-  // its address at the last look, none while it isn't on the network.
+  // its addresses on the network now, none while it isn't on it. No two providers allow the same address.
   allows(ip: string): boolean;
-  listen(): string | undefined;
+  listen(): string[];
   // Liveness: look() each turn; reads() counts the reads it made, so the listener follows each new one.
   look(): Promise<Look>;
   reads(): number;
-  // Discovery: the machines on the network, read now (Add a machine, macs.ts).
+  // Discovery: the machines on the network, read now (Add a machine, macs.ts). A network that can't find
+  // machines lists none, and the person types an address.
   nearby(): Promise<NetworkRead>;
   // Who the network says is at an address: undefined if no machine there; throws if it can't say. Optional: a
   // network that can't say leaves a pairing ask's name unchecked.
@@ -74,7 +80,11 @@ export interface Network {
 }
 
 // What startShell needs of the network: where to listen and whom to answer.
-export type Reach = Pick<Network, "allows" | "listen"> & Partial<Pick<Network, "reads">>;
+export type Reach = Pick<Network, "allows" | "listen"> & Partial<Pick<Network, "reads" | "tls">>;
 
 // Every provider's ranges, blocked in every VM whichever network is in use: one installed later is still kept out.
-export const VM_BLOCK: readonly string[] = [...TAILSCALE_VM_BLOCK];
+export const VM_BLOCK: readonly string[] = [...TAILSCALE_VM_BLOCK, ...DIRECT_VM_BLOCK];
+
+// The network an address is on: the one that allows it. Providers never overlap (Tailscale's 100.64/10 is
+// never direct), so there is at most one.
+export const networkOf = <N extends Pick<Network, "allows">>(nets: readonly N[], ip: string): N | undefined => nets.find((n) => n.allows(ip));

@@ -35,6 +35,9 @@ const label = (a: string): string => {
   return ip ? h : h.split(".")[0]!;
 };
 
+// A typed address ("192.168.1.20", "192.168.1.20:47821"), not a name: tried as it is when no row has it.
+export const isAddress = (typed: string): boolean => isIP(label(typed)) !== 0;
+
 const taskboxOf = (h: Hello): MacRow["taskbox"] => (h === undefined ? undefined : h.install === "installed" ? "installed" : h.install === "setting-up" ? "setting-up" : "not-set-up");
 
 // The network's read to rows. Pure: hello answers come in by address.

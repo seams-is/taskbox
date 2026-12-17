@@ -30,7 +30,8 @@ export const deviceLabel = (): string => `${NAME}-device-${randomBytes(4).toStri
 
 export interface DeviceKey {
   key: string; // "sk-ecdsa-sha2-nistp256@openssh.com <base64>"
-  sign(message: string): Promise<string>; // an armoured SSH signature under taskbox-peer
+  // An armoured SSH signature, under taskbox-peer unless another namespace is named (tls.ts TLS_NS).
+  sign(message: string, namespace?: string): Promise<string>;
 }
 
 // A signature by this key over these bytes, under taskbox-peer. In process: P-256 over PROTOCOL.sshsig.
@@ -59,9 +60,9 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
   if (skKeyProblem(key)) return { why: say("key.not-enclave", { handle }) };
   return {
     key,
-    async sign(message) {
-      const r = await run([SSH_KEYGEN, "-Y", "sign", "-n", PEER_NS, "-f", handle], { limitMs: SIGN_MS, maxBytes: 8_000, stdin: new TextEncoder().encode(message), env: { SSH_SK_PROVIDER: SK_PROVIDER } });
-      if (r.code !== 0 || !verify(key, message, r.stdout)) throw new Error(say("key.didnt-sign", { code: String(r.code) }));
+    async sign(message, namespace = PEER_NS) {
+      const r = await run([SSH_KEYGEN, "-Y", "sign", "-n", namespace, "-f", handle], { limitMs: SIGN_MS, maxBytes: 8_000, stdin: new TextEncoder().encode(message), env: { SSH_SK_PROVIDER: SK_PROVIDER } });
+      if (r.code !== 0 || !signsInProcess(key, message, r.stdout, namespace, false)) throw new Error(say("key.didnt-sign", { code: String(r.code) }));
       return r.stdout;
     },
   };

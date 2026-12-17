@@ -81,7 +81,7 @@ describe("Tailscale as the network", () => {
     const t = tailscale({ BackendState: "Running", Self: { ID: "nSelf01", TailscaleIPs: ["100.64.0.7"] }, Peer: { a: peer(), b: peer({ ID: "nOff", Online: false, TailscaleIPs: ["100.64.0.9"], DNSName: "old." }) } });
     const n = tailscaleNetwork({ run: t.run, now: () => 0, app: APP, exists: () => true });
     expect(await n.look()).toEqual({ up: true, online: { "100.101.102.103": true, "100.64.0.9": false }, names: { "mac-b": "100.101.102.103", old: "100.64.0.9" } });
-    expect([n.listen(), n.reads(), await n.health()]).toEqual(["100.64.0.7", 1, "up"]);
+    expect([n.listen(), n.reads(), await n.health()]).toEqual([["100.64.0.7"], 1, "up"]);
     expect(await n.whois!("100.101.102.103")).toEqual({ name: "mac-b" });
     expect(await n.whois!("100.64.0.99")).toBeUndefined();
   });

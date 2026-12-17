@@ -71,7 +71,7 @@ describe("setup's Tailscale step", () => {
     const x = await box();
     expect(await x.go("setup", "--offer", "none", "--yes")).toBe(0);
     expect(x.a.agent.model.install.state).toBe("setting-up");
-    expect(x.a.agent.model.install.setup.tailscale).toEqual({ state: "waiting-on-you", detail: "Tailscale's installer is open: install it, then open Tailscale and sign in." });
+    expect(x.a.agent.model.install.setup.tailscale).toEqual({ state: "waiting-on-you", detail: "Tailscale's installer is open: install it, then open Tailscale and sign in. Tailscale is optional and recommended: with it, your Macs reach each other from anywhere, and removing a Mac from the tailnet cuts it off at once. Or choose Later to pair directly, by address." });
     expect(x.out.at(-1)).toMatch(/ticks it off by itself.*taskbox setup --later/);
     // Each turn re-judges it, without opening the installer again.
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
@@ -89,7 +89,7 @@ describe("setup's Tailscale step", () => {
     expect(await x.go("setup", "--offer", "none", "--yes", "--later")).toBe(0);
     expect(x.a.agent.model.install.state).toBe("installed");
     expect(x.a.agent.model.install.setup.tailscale.state).toBe("skipped");
-    expect(x.a.agent.model.install.setup.tailscale.detail).toMatch(/pairs once Tailscale is up/);
+    expect(x.a.agent.model.install.setup.tailscale.detail).toMatch(/pairs with others directly, by address\. Without Tailscale: only Macs this one can reach directly can pair, usually on the same network; away from it they can't be reached; guest or office Wi-Fi that keeps devices apart blocks it; and there's no instant cut-off from an admin console: unpair a Mac to cut it off\./);
     expect(x.h.opened).toBe(0);
   });
 

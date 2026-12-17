@@ -21,6 +21,8 @@ import { Tart } from "./work/tart.ts";
 import { httpTransport, peerListener } from "./net.ts";
 import type { Reach } from "./network.ts";
 import { tailscaleNetwork } from "./tailnet.ts";
+import { directNetwork } from "./direct.ts";
+import { statementOf, TLS_FILE, tlsIdentity, type TlsIdentity } from "./tls.ts";
 import { type Handler, listen } from "./socket.ts";
 import { type CallerCheck, callerCheck } from "./security.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
@@ -382,9 +384,11 @@ export interface ShellParts {
   person?(): string | undefined; // this Mac's person key, once Taskbox.app has made it
   handover?(): Handover | undefined; // the key from before rc.6's handover, until it is done (handover.ts)
   host: Host & SetupHost & { name(): Promise<string> };
-  // Where this Mac answers other Macs, and whom (network.ts). reads: how many times the network has been read:
-  // the listener counts a missing address in reads.
-  network: Reach;
+  // Where this machine answers others, and whom: each network (network.ts), Tailscale's then the direct path's.
+  // reads: how many times a network has been read: its listener counts a missing address in reads. tls: the
+  // direct path's listeners answer over TLS with this identity (tls.ts), and its statement goes in hello.
+  networks: Reach[];
+  tls?: TlsIdentity;
   executors: Executor[];
   transport: Transport;
   binding: Binding;
@@ -436,15 +440,34 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     });
   };
   const local = listen(p.paths.socket, p.uid, localHandler(agent, p.host, p.binding, version, u, quit), p.log, { needs: fromAppOnly, check: p.caller });
-  const peers = peerListener(agent, () => p.network.listen(), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), allow: p.network.allows, log: p.log });
-  // The listener follows each new read of the network (Tailscale's every TAILSCALE_EVERY_MS, more often while a
-  // failure is in doubt: tailnet.ts), so DOWN_READS counts reads; a network that doesn't count them is followed
-  // every turn.
-  let synced = p.network.reads?.();
-  peers.sync();
+  // The direct path's certificate, bound to the device key by a signed statement (tls.ts): signed once, and while
+  // it couldn't be (the device key didn't answer), tried again at most once a minute, one at a time.
+  const tls = p.tls;
+  let tried: number | undefined;
+  const bind = async () => {
+    if (!tls || agent.peers.tls || (tried !== undefined && (tried < 0 || p.clock.now() - tried < 60_000))) return;
+    tried = -1; // under way
+    try {
+      agent.peers.tls = await statementOf(p.key, agent.model.self.name, tls.der, p.clock.now());
+    } catch (e) {
+      p.log(say("tls.unsigned", { why: (e as Error).message }), "warn");
+    }
+    tried = p.clock.now();
+  };
+  await bind();
+  // One listener per network: a network whose wire is TLS answers only once this machine can say its certificate
+  // is its own.
+  const listeners = p.networks.map((n) => ({ n, synced: n.reads?.(), l: peerListener(agent, () => (n.tls && !agent.peers.tls ? [] : n.listen()), { ...(p.peerPort !== undefined ? { port: p.peerPort } : {}), allow: n.allows, log: p.log, ...(n.tls && tls ? { tls } : {}) }) }));
+  for (const x of listeners) x.l.sync();
   const unsync = agent.ticker.every(TURN_MS, () => {
-    const reads = p.network.reads?.();
-    if (reads === undefined || reads !== synced) (synced = reads), peers.sync();
+    if (tls && !agent.peers.tls) void bind();
+    // Each listener follows each new read of its network (Tailscale's every TAILSCALE_EVERY_MS, more often while
+    // a failure is in doubt: tailnet.ts), so DOWN_READS counts reads; a network that doesn't count them is
+    // followed every turn.
+    for (const x of listeners) {
+      const reads = x.n.reads?.();
+      if (reads === undefined || reads !== x.synced) (x.synced = reads), x.l.sync();
+    }
     void resumeSetup(agent, p.host, p.binding, version).catch((e) => p.log(say("log.bug", { what: say("what.setup-steps"), why: (e as Error).message }), "bug"));
     void resumeNeeds(agent, p.host, p.clock.now()).catch((e) => p.log(say("log.bug", { what: say("what.service-needs"), why: (e as Error).message }), "bug"));
   });
@@ -453,9 +476,9 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
     unsync();
     agent.stop();
     local.stop(true);
-    peers.stop();
+    for (const x of listeners) x.l.stop();
   };
-  return { agent, peerPort: () => peers.port, stop };
+  return { agent, peerPort: () => listeners.map((x) => x.l.port).find((port) => port !== undefined), stop };
 }
 
 // A promise that failed with nothing waiting for it would end Bun, and with it every job running here: it is
@@ -496,7 +519,7 @@ export async function runAgent(exe: string): Promise<never> {
   if (!DEV) dropOldUpdater(store, paths.marker);
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
-  const paired = () => Object.values(agent?.model.peers ?? {}).filter((x) => x.pairing === "paired").length;
+  const paired = () => Object.values(agent?.model.peers ?? {}).flatMap((x) => (x.pairing === "paired" && agent!.shell.addresses[x.name] ? [agent!.shell.addresses[x.name]!] : []));
   let runnersHere = false;
   const tools = {
     tart: () => ensureTart({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }),
@@ -512,10 +535,13 @@ export async function runAgent(exe: string): Promise<never> {
       return r.ok ? g : { state: "failed" as const, detail: r.why };
     },
   };
-  // The network between Macs: Tailscale, its setup step opening the app, its checked installer or its store page.
+  // The networks between machines: Tailscale, recommended, when it is installed (its setup step opening the app,
+  // its checked installer or its store page), and the direct path, always: TLS with pinned keys to an address.
   const network = tailscaleNetwork({ run: realRun, now: realClock.now, setup: { open: () => openTailscale({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir, exists: existsSync }), up: () => dropInstaller(paths.dir) } });
+  const direct = directNetwork();
+  const networks = [network, direct];
   const hub = new GithubHub({ sys: realGithubSys, support: paths.dir, log });
-  const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools, network);
+  const base = realHost(realRun, home, offers, paired, realClock.now, softnetReady, tools, networks);
   // Only ever the app the running engine is inside: never another Taskbox.app found in ~/Applications. A
   // release checks it is Taskbox signed by taskbox's team before it runs it; a dev build's app holds a stand-in key.
   const app = bundleOf(exe) ?? "";
@@ -561,7 +587,7 @@ export async function runAgent(exe: string): Promise<never> {
   const restarter = DEV || !app ? undefined : new Restarter({ run: realRun, app, version: SHELL_VERSION, model: () => agent!.model, log, restart });
   try {
     shell = await startShell({
-      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock, network.allows), network, binding: fileBinding(paths.binding),
+      paths, clock: realClock, ticker, uid, caller: callerCheck(app, trust), key, person, handover, host, executors: [work.host, work.vm], transport: httpTransport(realClock, (ip) => networks.some((n) => n.allows(ip)), direct.allows), networks, tls: tlsIdentity(join(paths.key, TLS_FILE), log), binding: fileBinding(paths.binding),
       data: { tart: new Tart(realProcs(realClock), { bin: tartPath(paths.dir), home, softnet: SOFTNET }), tartHome: join(home, ".tart"), wait: (ms) => realClock.sleep(ms) },
       unregister: () => unregisterViaApp({ run: realRun, app }, log), log, githubKey: realGithubSys.key,
       connect: githubConnector({ sys: realGithubSys, support: paths.dir, log, open: (u) => void realRun(["/usr/bin/open", u], { limitMs: 30_000, maxBytes: 4_000 }) }), ...(restarter ? { restarter, update: () => checkNow(realRun) } : {}), made: (a) => void ((agent = a), (live.secrets = () => a.liveSecrets())), exit: () => process.exit(0),
@@ -572,7 +598,7 @@ export async function runAgent(exe: string): Promise<never> {
         readMac({
           run: realRun, uid, exe, label: LABEL, identity: DEV ? "dev" : "release", app, cli: DEV ? exe : CLI_LINK,
           ...(DEV ? {} : { pkgId: "is.seams.taskbox" }),
-          tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => network.listen(),
+          tart: { path: tartPath(paths.dir), version: TART_PIN.version }, softnet: softnetReady, tailscale: () => base.tailscale(), address: () => network.listen()[0], direct: () => direct.listen(),
         }),
     });
   } catch (e) {

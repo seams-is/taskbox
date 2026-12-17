@@ -132,9 +132,10 @@ export function tailscaleNetwork(d: TailscaleDeps): Network {
   return {
     provider: "tailscale",
     encrypts: true,
+    tls: false,
     vmBlock: TAILSCALE_VM_BLOCK,
     allows: isTailscaleAddress,
-    listen: () => address,
+    listen: () => (address ? [address] : []),
     reads: () => reads,
     async look(): Promise<Look> {
       if (!last || d.now() - last.at >= TAILSCALE_EVERY_MS || held.doubt()) {

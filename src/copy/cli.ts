@@ -86,7 +86,7 @@ export const CLI = {
   "cli.setup.done": { kind: "progress", text: "taskbox is set up on this Mac.", app: true },
   "cli.setup.waiting": { kind: "progress", text: "Setup is waiting for the step above and goes on by itself once it's met; taskbox status shows it." },
   "cli.setup.tailscale-waiting": { kind: "progress", text: "Setup waits for Tailscale (above) and ticks it off by itself; taskbox status shows it. Or: taskbox setup --later" },
-  "cli.setup.tailscale-prompt": { kind: "label", text: "Press Return once Tailscale is up, type again to open its installer again, or later to set it up before pairing:" },
+  "cli.setup.tailscale-prompt": { kind: "label", text: "Press Return once Tailscale is up, type again to open its installer again, or later to skip it and pair directly, by address:" },
   "cli.setup.needs-answers": { kind: "fix", text: "Setup needs answers: taskbox setup --offer LIST{yes}" },
   "cli.setup.needs-whole-mac": { kind: "fix", text: "Setup needs the account whole-Mac work runs in: taskbox setup --whole-mac-account ACCOUNT ({list}), or taskbox setup --whole-mac-account add to add one in System Settings" },
   "cli.setup.whole-mac-prompt": { kind: "label", text: "Whole-Mac work runs in a separate account on this Mac, never yours. Type one of {list}, or add to add a user in System Settings:" },

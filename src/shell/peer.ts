@@ -18,6 +18,7 @@ import { hashFile } from "./work/order.ts";
 import { isIP } from "node:net";
 import type { Whois } from "./network.ts";
 import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
+import { boundKey, type Statement, statedCert } from "./tls.ts";
 
 const PLACE_EVERY_MS = 5_000;
 export const SIGNS_AT_ONCE = 4; // replies being signed at once; past it a stranger's waits for nothing
@@ -107,6 +108,7 @@ interface Pending {
   myNonce?: string;
   at: number;
   tailnet?: Whois; // who Tailscale says asked (an ask to this Mac)
+  cert?: string; // on the direct path: its certificate, bound to theirKey by its statement, pinned once confirmed
 }
 
 type Said = (body: Record<string, unknown>, extra?: Partial<Message>) => Promise<Reply>;
@@ -121,6 +123,9 @@ export class Peers {
   readonly ops = new Map<string, readonly string[] | undefined>();
   // Tailscale at the last turn: each address it lists, online or not.
   private online: Record<string, boolean> = {};
+  // On the direct path: this machine's certificate and its statement, signed once at the start (service.ts), sent
+  // in hello and in a pairing ask.
+  tls?: Statement;
 
   constructor(private a: Agent) {}
 
@@ -197,7 +202,7 @@ export class Peers {
     const id = (JSON.parse(env.m) as Message).id;
     let raw: unknown;
     try {
-      raw = await this.a.d.transport.post(address, env, READ_TIMEOUT_MS);
+      raw = await this.a.d.transport.post(address, env, READ_TIMEOUT_MS, this.a.shell.certs?.[peer]);
     } catch (x) {
       return { ok: false, unreached: true, why: unreachedWhy(peer, x) };
     }
@@ -324,7 +329,7 @@ export class Peers {
   // What an unpaired Mac may read: enough to add this one (setup's step), nothing about its work.
   hello(): Record<string, unknown> {
     const s = status(this.a.model, this.a.now);
-    return { taskbox: 1, name: this.me, protocol: PROTOCOL, ops: OPS, version: this.a.model.install.version, install: s.install, ...(s.setup ? { setup: s.setup } : {}) };
+    return { taskbox: 1, name: this.me, protocol: PROTOCOL, ops: OPS, version: this.a.model.install.version, install: s.install, ...(s.setup ? { setup: s.setup } : {}), ...(this.tls ? { tls: this.tls } : {}) };
   }
 
   // A request on /v1, from the address it came from.
@@ -555,9 +560,15 @@ export class Peers {
     const mine = a.myPerson();
     if (!mine) return unsigned(say("pair.no-my-key", { me }), "no-approval-key");
     if (!this.buckets.take(from, a.now)) return unsigned(say("peer.busy", { me }), "busy");
-    // Tailscale, not the asker, says which machine this is: a name it doesn't give that address is refused.
+    // On the direct path, the certificate this Mac will dial it at: the one its device key (the key this ask is
+    // signed by, which the code covers) says is its own.
+    const direct = a.d.transport.tls?.(host(from)) === true;
+    const cert = direct ? statedCert(m.body.tls) : undefined;
+    if (direct && (!cert || boundKey(m.body.tls, m.from, cert) !== key)) return unsigned(say("pair.tls-unbound", { peer: m.from }), "bad-request");
+    // Tailscale, not the asker, says which machine this is: a name it doesn't give that address is refused. The
+    // direct path has no one to ask: the code on both screens is the check.
     let who: Whois | undefined;
-    if (a.d.host.whois) {
+    if (a.d.host.whois && !direct) {
       try {
         who = await a.d.host.whois(host(from));
       } catch (x) {
@@ -573,7 +584,7 @@ export class Peers {
     const myNonce = randomBytes(16).toString("hex");
     const env = await this.cap.run(() => seal(a.d.key, { ...replyTo(me, m, a.now, { nonce: myNonce, person: mine }), key: a.d.key.key }), false);
     if (!env) return unsigned(say("peer.busy", { me }), "busy");
-    this.pending.set(m.from, { theirKey: key, theirPerson: theirPerson as string, address: from, theirCommit: m.body.commit, myNonce, at: a.now, ...(who ? { tailnet: who } : {}) });
+    this.pending.set(m.from, { theirKey: key, theirPerson: theirPerson as string, address: from, theirCommit: m.body.commit, myNonce, at: a.now, ...(who ? { tailnet: who } : {}), ...(cert ? { cert } : {}) });
     a.d.clock.after(CODE_MS, () => this.pending.get(m.from)?.myNonce === myNonce && this.pending.delete(m.from));
     return env;
   }
@@ -584,26 +595,33 @@ export class Peers {
   async pair(address: string): Promise<{ ok: true; peer: string; code: string; grants: string } | { ok: false; why: string }> {
     const a = this.a;
     let hi: Record<string, unknown>;
+    let cert: string | undefined; // on the direct path: the certificate it presented, unchecked until bound below
     try {
-      hi = (await a.d.transport.hello(address, READ_TIMEOUT_MS)) as Record<string, unknown>;
+      hi = (await a.d.transport.hello(address, READ_TIMEOUT_MS, (c) => (cert = c))) as Record<string, unknown>;
     } catch (x) {
       return { ok: false, why: unreachedWhy(address, x) };
     }
     const peer = hi?.name;
     if (hi?.taskbox !== 1 || typeof peer !== "string") return { ok: false, why: say("pair.not-taskbox", { address }) };
     if (peer === this.me) return { ok: false, why: say("pair.this-mac") };
+    // The device key that says this certificate is its own; the key that answers the ask must be that one, so a
+    // machine relaying the real hello under its own certificate is refused, and one with its own key and
+    // certificate shows another code.
+    const bound = cert === undefined ? undefined : boundKey(hi.tls, peer, cert);
+    if (cert !== undefined && !bound) return { ok: false, why: say("pair.tls-unbound", { peer }) };
+    if (cert !== undefined && !this.tls) return { ok: false, why: say("pair.no-tls", { me: this.me }) };
     if ((a.model.peers[peer]?.pairing ?? "not-paired") === "pairing") return { ok: false, why: say("pair.busy", { me: this.me }) };
     const myPerson = a.myPerson();
     if (!myPerson) return { ok: false, why: say("pair.no-my-key", { me: this.me }) };
     const mine = randomBytes(16).toString("hex");
     const ask = await seal(a.d.key, {
       kind: "pair-ask", from: this.me, to: peer, at: a.now, key: a.d.key.key,
-      body: { commit: commit(ident(a.d.key.key, myPerson), mine), person: myPerson },
+      body: { commit: commit(ident(a.d.key.key, myPerson), mine), person: myPerson, ...(cert !== undefined ? { tls: this.tls } : {}) },
     });
     const askId = (JSON.parse(ask.m) as Message).id;
     let raw: unknown;
     try {
-      raw = await a.d.transport.post(address, ask, READ_TIMEOUT_MS);
+      raw = await a.d.transport.post(address, ask, READ_TIMEOUT_MS, cert);
     } catch (x) {
       return { ok: false, why: unreachedWhy(peer, x) };
     }
@@ -614,13 +632,14 @@ export class Peers {
     if (o.m.re !== askId || o.m.from !== peer) return { ok: false, why: say("peer.wrong-answer", { peer }) };
     const refused = refusal(o.m.body);
     if (refused) return refused;
+    if (bound !== undefined && o.key !== bound) return { ok: false, why: say("pair.tls-unbound", { peer }) };
     const theirs = o.m.body.nonce;
     const theirPerson = o.m.body.person;
     if (typeof theirs !== "string" || !/^[0-9a-f]{32}$/.test(theirs)) return { ok: false, why: say("pair.no-reply", { peer }) };
     if (skKeyProblem(theirPerson)) return { ok: false, why: say("pair.old-peer", { peer }) };
     const reveal = await seal(a.d.key, { kind: "pair-reveal", from: this.me, to: peer, at: a.now, body: { nonce: mine } });
     try {
-      const back = await a.d.transport.post(address, reveal, READ_TIMEOUT_MS);
+      const back = await a.d.transport.post(address, reveal, READ_TIMEOUT_MS, cert);
       const refusedReveal = unsignedOf(back);
       if (refusedReveal) return { ok: false, why: refusedReveal.why };
       const r = open(back, this.me, a.now, () => o.key);
@@ -634,7 +653,7 @@ export class Peers {
     const c = pairCode({ key: ident(a.d.key.key, myPerson), nonce: mine }, { key: ident(o.key, tp), nonce: theirs });
     const started = a.local({ type: "pair", peer, code: c, key: o.key, person: tp });
     if (!started.ok) return { ok: false, why: started.why };
-    this.pending.set(peer, { theirKey: o.key, theirPerson: tp, address, at: a.now });
+    this.pending.set(peer, { theirKey: o.key, theirPerson: tp, address, at: a.now, ...(cert !== undefined ? { cert } : {}) });
     a.d.clock.after(CODE_MS, () => this.pending.get(peer)?.theirKey === o.key && this.pending.delete(peer));
     return { ok: true, peer, code: c, grants: pairingGrant(a.model.settings.offers, peer) };
   }
@@ -657,6 +676,9 @@ export class Peers {
     if (r.ok && a.model.peers[peer]?.pairing !== "paired") return { ok: false, why: say("pair.restarted-code", { peer }) };
     if (r.ok) {
       a.shell.addresses[peer] = p.address;
+      const certs = (a.shell.certs ??= {});
+      if (p.cert) certs[peer] = p.cert;
+      else delete certs[peer];
       a.persist(a.model);
       void this.readPeer(peer);
     }

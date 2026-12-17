@@ -1,7 +1,8 @@
-// The bytes between Macs: plain HTTP on one port, every body a signed envelope (wire.ts), and only over the
-// network (network.ts), which encrypts every hop (Tailscale's WireGuard), so job logs, outputs and payloads are
-// never readable on a LAN. taskbox listens only on this Mac's address on the network (never 0.0.0.0), answers only
-// addresses the network allows, and sends only to them.
+// The bytes between machines: HTTP on one port, every body a signed envelope (wire.ts), and only over a network
+// (network.ts) that encrypts every hop, so job logs, outputs and payloads are never readable on a LAN. Over
+// Tailscale it is plain HTTP inside its WireGuard, as always; on the direct path it is HTTPS, each side's certificate
+// pinned at pairing (tls.ts). taskbox listens only on this machine's addresses on a network (never 0.0.0.0),
+// answers only addresses that network allows, and sends only to them.
 import { say } from "../copy/copy.ts";
 import { lookup } from "node:dns/promises";
 import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
@@ -11,6 +12,7 @@ import type { Clock } from "./clock.ts";
 import type { Agent, Transport } from "./agent.ts";
 import { BODY_MAX, type Envelope, PEER_PORT } from "./wire.ts";
 import { OUTPUTS_MAX, sizeText, SOURCE_MAX } from "./limits.ts";
+import { peek, Pinned, type TlsIdentity } from "./tls.ts";
 
 // A signed message that travels beside bytes rides in this header, as base64url JSON.
 export const ENVELOPE_HEADER = "x-taskbox-envelope";
@@ -47,14 +49,20 @@ async function textOf(r: Request | Response, max: number): Promise<string | unde
 // pass their own.
 export type Allow = (ip: string) => boolean;
 
-// "host" or "host:port" to an http base URL at an allowed IPv4 address. A name is looked up first (MagicDNS
-// gives the tailnet address) and the address it gave is the one used.
-export async function urlOf(address: string, allow: Allow): Promise<string> {
+// "host" or "host:port" to its IPv4 address and port, allowed by a network. A name is looked up first (MagicDNS
+// gives the tailnet address, the system's resolver a LAN one) and the address it gave is the one used.
+export async function placeOf(address: string, allow: Allow): Promise<{ ip: string; port: number }> {
   const m = /^([^:\s]+)(?::(\d{1,5}))?$/.exec(address);
   if (!m) throw new Error(say("net.not-address", { address }));
   const ip = isIP(m[1]!) ? m[1]! : (await lookup(m[1]!, { family: 4 })).address;
   if (!allow(ip)) throw new Error(say("net.off-tailnet", { mac: m[1]!, ip }));
-  return `http://${ip}:${m[2] ?? PEER_PORT}`;
+  return { ip, port: Number(m[2] ?? PEER_PORT) };
+}
+
+// Its http base URL (Tailscale's path; the direct one is https: httpTransport).
+export async function urlOf(address: string, allow: Allow): Promise<string> {
+  const p = await placeOf(address, allow);
+  return `http://${p.ip}:${p.port}`;
 }
 
 async function capped(r: Response): Promise<unknown> {
@@ -64,13 +72,27 @@ async function capped(r: Response): Promise<unknown> {
   return JSON.parse(text);
 }
 
-export const httpTransport = (clock: Pick<Clock, "timeout">, allow: Allow): Transport => ({
-  post: async (address, e, ms) => capped(await fetch(`${await urlOf(address, allow)}/v1`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e), signal: clock.timeout(ms), redirect: "error" })),
-  hello: async (address, ms) => capped(await fetch(`${await urlOf(address, allow)}/v1/hello`, { signal: clock.timeout(ms), redirect: "error" })),
-  upload: async (address, e, file, ms) =>
-    capped(await fetch(`${await urlOf(address, allow)}/v1/upload`, { method: "POST", headers: { [ENVELOPE_HEADER]: toHeader(e) }, body: streamOf(file), signal: clock.timeout(ms), redirect: "error" })),
-  download: async (address, e, file, ms) => {
-    const r = await fetch(`${await urlOf(address, allow)}/v1/outputs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e), signal: clock.timeout(ms), redirect: "error" });
+// allow: every network's addresses; tls: those on the direct path, reached over HTTPS to the certificate pinned
+// for the machine there (cert), and never without one, but for hello: first contact reads the certificate it
+// presents (tls.ts peek) and hands it to saw, then reads hello pinned to it. Pairing then checks that the device
+// key signed it (tls.ts boundKey) before it sends anything that matters.
+export function httpTransport(clock: Pick<Clock, "timeout">, allow: Allow, tls: Allow = () => false): Transport {
+  const pinned = new Pinned();
+  const at = async (address: string, path: string, cert: string | undefined, init: RequestInit, saw?: (cert: string) => void): Promise<Response> => {
+    const { ip, port } = await placeOf(address, allow);
+    if (!tls(ip)) return fetch(`http://${ip}:${port}${path}`, { ...init, redirect: "error" });
+    let pin = cert;
+    if (!pin && saw) saw((pin = await peek(ip, port, init.signal!)));
+    if (!pin) throw new Error(say("net.no-pin", { address }));
+    return fetch(`https://${ip}:${port}${path}`, { ...init, redirect: "error", session: pinned.session(pin) });
+  };
+  return {
+    tls: (address) => tls(address),
+    post: async (address, e, ms, cert) => capped(await at(address, "/v1", cert, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e), signal: clock.timeout(ms) })),
+    hello: async (address, ms, saw) => capped(await at(address, "/v1/hello", undefined, { signal: clock.timeout(ms) }, saw ?? (() => {}))),
+    upload: async (address, e, file, ms, cert) => capped(await at(address, "/v1/upload", cert, { method: "POST", headers: { [ENVELOPE_HEADER]: toHeader(e) }, body: streamOf(file), signal: clock.timeout(ms) })),
+    download: async (address, e, file, ms, cert) => {
+    const r = await at(address, "/v1/outputs", cert, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e), signal: clock.timeout(ms) });
     if (!r.ok) throw new Error(say("net.http", { status: r.status }));
     const reply = fromHeader(r.headers.get(ENVELOPE_HEADER));
     if (reply === undefined) return capped(r); // a refusal comes as a plain reply, with no bytes
@@ -88,15 +110,18 @@ export const httpTransport = (clock: Pick<Clock, "timeout">, allow: Allow): Tran
     }
     return reply;
   },
-});
+  };
+}
 
-// Answers other Macs on one address. Reads need pairing, like changes: only /v1/hello answers anyone on the
-// network, with no work in it. A request from outside it (sent to this address over the LAN) is refused.
-export function serve(agent: Agent, o: { hostname: string; port?: number; allow: Allow }) {
+// Answers other Macs on one address: over TLS with this machine's certificate on the direct path (tls), else plain
+// HTTP inside Tailscale. Reads need pairing, like changes: only /v1/hello answers anyone on the network, with no
+// work in it. A request from an address the network doesn't allow (a VM's bridge, another network) is refused.
+export function serve(agent: Agent, o: { hostname: string; port?: number; allow: Allow; tls?: TlsIdentity }) {
   const { allow } = o;
   return Bun.serve({
     port: o.port ?? PEER_PORT,
     hostname: o.hostname,
+    ...(o.tls ? { tls: { key: o.tls.key, cert: o.tls.cert } } : {}),
     // A job's code can be large; every other body is read with BODY_MAX (textOf), and code only after its
     // signed message checks (agent.receiveUpload).
     maxRequestBodySize: SOURCE_MAX + BODY_MAX,
@@ -129,49 +154,55 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow:
   });
 }
 
-// Follows this Mac's address on the network: no listener while the network is down, and a new one when the address
-// changes. sync() is called after each read of the network (service.ts): for Tailscale every 15 s, and each turn
-// (5 s) while a failed read is in doubt (tailnet.ts TAILSCALE_EVERY_MS). One read that fails or times out isn't down:
-// the listener, and the log follows and transfers other Macs have open on it, stay until DOWN_READS reads in a
-// row lack the address, 10 s after the first, as when every turn read it.
+// Follows this machine's addresses on one network: a listener on each, none while it has none, and the set kept
+// as addresses come and go. sync() is called after each read of the network (service.ts): for Tailscale every 15 s,
+// and each turn (5 s) while a failed read is in doubt (tailnet.ts TAILSCALE_EVERY_MS); for the direct path each
+// turn, from the OS's own list. One read that fails or times out isn't down: the listeners, and the log follows and
+// transfers other Macs have open on them, stay until DOWN_READS reads in a row lack every address, 10 s after the
+// first, as when every turn read it. tls: the direct path's listeners, which answer over TLS.
 export const DOWN_READS = 3;
-export function peerListener(agent: Agent, address: () => string | undefined, o: { port?: number; allow: Allow; log(line: string): void }) {
-  let cur: { at: string; server: ReturnType<typeof serve> } | undefined;
+export function peerListener(agent: Agent, addresses: () => string[], o: { port?: number; allow: Allow; log(line: string): void; tls?: TlsIdentity }) {
+  const cur = new Map<string, ReturnType<typeof serve>>();
   let missed = 0;
   let down = false; // said it isn't answering, until it answers again
   let said = "";
   const tell = (l: string) => {
     if (l !== said) o.log((said = l));
   };
+  const drop = (at: string) => {
+    void cur.get(at)?.stop(true);
+    cur.delete(at);
+  };
   const stop = () => {
-    void cur?.server.stop(true);
-    cur = undefined;
+    for (const at of [...cur.keys()]) drop(at);
   };
   return {
     sync(): void {
-      const at = address();
-      if (cur && !at && ++missed < DOWN_READS) return;
-      if (at) missed = 0;
-      if (cur && cur.at === at) return;
-      const was = cur !== undefined;
-      stop();
+      const want = addresses();
+      if (cur.size && !want.length && ++missed < DOWN_READS) return;
       missed = 0;
-      if (!at) {
-        if (was) tell(say("net.stopped-answering", { n: String(DOWN_READS) }));
-        else if (!down) tell(say("net.not-answering"));
+      const was = cur.size > 0;
+      for (const at of [...cur.keys()]) if (!want.includes(at)) drop(at);
+      if (!want.length) {
+        if (was) tell(o.tls ? say("net.direct-stopped") : say("net.stopped-answering", { n: String(DOWN_READS) }));
+        else if (!down) tell(o.tls ? say("net.direct-not-answering") : say("net.not-answering"));
         down = true;
         return;
       }
       down = false;
-      try {
-        cur = { at, server: serve(agent, { hostname: at, ...(o.port !== undefined ? { port: o.port } : {}), allow: o.allow }) };
-        tell(say("net.answering", { at, port: String(cur.server.port) }));
-      } catch (e) {
-        tell(say("net.cant-answer", { at, why: (e as Error).message }));
+      for (const at of want) {
+        if (cur.has(at)) continue;
+        try {
+          const server = serve(agent, { hostname: at, ...(o.port !== undefined ? { port: o.port } : {}), allow: o.allow, ...(o.tls ? { tls: o.tls } : {}) });
+          cur.set(at, server);
+          tell(say("net.answering", { at, port: String(server.port) }));
+        } catch (e) {
+          tell(say("net.cant-answer", { at, why: (e as Error).message }));
+        }
       }
     },
     get port(): number | undefined {
-      return cur?.server.port;
+      return cur.values().next().value?.port;
     },
     stop,
   };
