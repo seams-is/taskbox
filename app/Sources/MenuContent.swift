@@ -312,6 +312,7 @@ struct MacRow: View {
   let generation: Int?
   let act: (@escaping @MainActor () async -> Reply) -> Void
   let about: () -> Void
+  @State private var showMore = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
@@ -325,6 +326,11 @@ struct MacRow: View {
       }
       TimelineView(.periodic(from: .now, by: 5)) { t in
         Text(headline?.line(t.date) ?? Copy.cliStatusNotPaired).font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
+      }
+      // The line is kept short to fit; the whole explanation is one click away.
+      if let more = headline?.more {
+        Button(showMore ? Copy.appRowLessWhy : Copy.appRowWhy) { showMore.toggle() }.buttonStyle(.link).font(.caption)
+        if showMore { Text(more).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
       }
       if let offers { Text(offers).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       if let skew { Text(skew).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }

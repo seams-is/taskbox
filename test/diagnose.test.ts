@@ -257,6 +257,16 @@ describe("what about reads", () => {
     expect(pkgOf("No receipt for 'is.seams.taskbox' found at '/'.")).toBeUndefined();
   });
 
+  test("a last exit of launchd's after a restart taskbox asked for isn't read as a crash", () => {
+    const base = { name: "mac-a", version: "4.0.0", pid: 1, install: { state: "installed", version: "4.0.0" } };
+    const launchd = { label: "is.seams.taskbox.agent", state: "running", pid: 1, lastExit: "1" };
+    const rest = { identity: "release" as const, launchd, app: { path: "" }, cli: { path: "" }, tart: { path: "", present: false, version: "" }, softnet: false, disk: {}, memory: {}, tailscale: { state: "up" } };
+    const launchdLine = (started: { at: number; why: string; clean?: true }) => aboutLines({ ...base, started, ...rest } as never).find((l) => l.includes("launchd"))!;
+    expect(launchdLine({ at: 0, why: "updated from 4.0.0-rc.5", clean: true })).toContain("last exit 1: the restart taskbox asked for, not a crash");
+    expect(launchdLine({ at: 0, why: "restarted after it stopped unexpectedly" })).toContain("last exit 1");
+    expect(launchdLine({ at: 0, why: "restarted after it stopped unexpectedly" })).not.toContain("not a crash");
+  });
+
   test("every tool it runs is Apple's, by full path, or taskbox's own CLI; it changes nothing", async () => {
     const ran: string[][] = [];
     const run = async (argv: string[]) => (ran.push(argv), { code: 1, stdout: "", stderr: "", timedOut: false, tooBig: false });

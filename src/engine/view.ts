@@ -12,6 +12,8 @@ import { ACCOUNT_NAME, canStart, noRoomYet } from "./tables.ts";
 export interface Headline {
   word: Word;
   detail: string;
+  more?: string; // the whole explanation, when detail is kept short to fit a menu row: one click away in the app, a line below in the CLI
+  here?: true; // the action is for this Mac, though the headline is of a paired one (its Update, when that Mac runs a newer taskbox)
   action?: string;
   since?: number; // for "since T"
   asOf?: number; // a stale read: shown greyed, with its age
@@ -253,12 +255,17 @@ export function peerHeadline(p: Peer, f: Facts, now: number): Headline | undefin
     if (s?.fileVault) return { word: "Offline", detail: s.sleeps ? say("mac.offline-disk-sleeps", { unlock }) : say("mac.offline-disk", { unlock }), since };
     return { word: "Offline", detail: s?.sleeps ? say("mac.asleep", { mac: p.name }) : say("mac.off", { mac: p.name }), since };
   }
-  if (r === "not-answering")
-    return { word: "Waiting for login", detail: p.read?.status.fileVault ? say("mac.login-disk", { unlock }) : say("mac.login", { mac: p.name }), since };
+  if (r === "not-answering") {
+    // The line is short enough for the menu: which account to log in as, and where. The whole reason is `more`.
+    const account = p.read?.status.account;
+    const who = ACCOUNT_NAME.test(account ?? "") ? `${say("mac.login-as", { account: account! })} ` : "";
+    const disk = !!p.read?.status.fileVault;
+    return { word: "Waiting for login", detail: say(disk ? "mac.login-short-disk" : "mac.login-short", { mac: p.name, who }), more: disk ? say("mac.login-disk", { unlock }) : say("mac.login", { mac: p.name }), since };
+  }
   if (r === "version-mismatch")
     return p.read!.protocol < PROTOCOL
       ? { word: "Needs you", detail: say("mac.older", { mac: p.name }), action: "Update" }
-      : { word: "Needs you", detail: say("mac.newer", { mac: p.name }), action: "Update" };
+      : { word: "Needs you", detail: say("mac.newer", { mac: p.name }), action: "Update", here: true };
   if (!p.read) return { word: "Offline", detail: say("mac.no-answer"), grey: true, asOf: p.watchingSince };
   const h = headline(p.read.status);
   return r === "stale" ? { ...h, grey: true, asOf: p.read.at } : h;
@@ -312,7 +319,8 @@ export function view(m: Model, now: number): View {
   for (const r of offered) if (r.needsYou) needsYou.push({ mac: m.self.name, text: `${r.name}: ${r.detail}`, action: r.action });
   for (const i of Object.values(m.items)) if (i.state === "asking") needsYou.push({ mac: m.self.name, text: say("item.asks", { id: i.id, from: i.from }), action: "Approve or Deny", id: i.id });
   for (const p of peers) {
-    if (p.headline?.word === "Needs you") needsYou.push({ mac: p.name, text: p.headline.detail, action: p.headline.action ?? "" });
+    // A paired Mac on a newer taskbox: its Update is this Mac's, so it is asked here, not as steps for that Mac.
+    if (p.headline?.word === "Needs you") needsYou.push({ mac: p.headline.here ? m.self.name : p.name, text: p.headline.detail, action: p.headline.action ?? "" });
     const read = m.peers[p.name]!.read;
     // It still trusts this Mac's old approval key, and no handover can be made for it (src/shell/handover.ts).
     if (m.peers[p.name]!.pairing === "paired" && m.peers[p.name]!.handover === "lost") needsYou.push({ mac: p.name, text: say("mac.handover-lost", { mac: p.name }), action: "" });

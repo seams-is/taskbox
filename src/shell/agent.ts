@@ -174,7 +174,7 @@ export class Agent {
   // the log as it is written, and of anything that leaves this Mac.
   private jobSecrets = new Map<string, string[]>();
   // When and why this process started: boot, a restart after a crash, an update.
-  started = { at: 0, why: "" };
+  started: { at: number; why: string; clean?: true } = { at: 0, why: "" };
   // A restart asked for while work runs: who asked. It happens at the first turn with none.
   private restartFor?: string;
   // When the engine last took a step or a turn's timer fired, while the turns run: a gap past WOKE_MS is a sleep
@@ -237,12 +237,12 @@ export class Agent {
     const boot = await this.d.host.boot().catch(() => "");
     const crashed = this.shell.running && !!boot && this.shell.boot === boot;
     const damaged = got?.damaged;
-    this.started = {
-      at: this.now,
-      why: damaged
-        ? say(damaged.from === "previous" ? "started.damaged-previous" : "started.damaged-fresh")
-        : !got ? say("started.first") : got.model.install.version !== this.d.version ? say("started.updated", { version: got.model.install.version }) : crashed ? say("started.crashed") : boot && this.shell.boot !== boot ? say("started.boot") : say("started.restarted"),
-    };
+    const why = damaged
+      ? say(damaged.from === "previous" ? "started.damaged-previous" : "started.damaged-fresh")
+      : !got ? say("started.first") : got.model.install.version !== this.d.version ? say("started.updated", { version: got.model.install.version }) : crashed ? say("started.crashed") : boot && this.shell.boot !== boot ? say("started.boot") : say("started.restarted");
+    // A start after its own asked-for restart or an update: the last process ended on purpose, so launchd's last exit (1 or service.ts's RESTART_EXIT) isn't a crash.
+    const clean = !damaged && !!got && !crashed && (got.model.install.version !== this.d.version || !(boot && this.shell.boot !== boot));
+    this.started = { at: this.now, why, ...(clean ? { clean: true as const } : {}) };
     if (damaged) this.damaged(damaged);
     if (crashed) this.shell.starts.push(this.now);
     this.shell.starts = this.shell.starts.filter((t) => this.now - t <= RESTARTS_WINDOW_MS);

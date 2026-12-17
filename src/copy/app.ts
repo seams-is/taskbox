@@ -67,6 +67,8 @@ export const APP = {
   "app.item.step": { kind: "label", text: "Step {n}", app: true },
   "app.item.step-named": { kind: "label", text: "Step {n}: {name}", app: true },
   "app.row.about": { kind: "label", text: "About this Mac", app: true },
+  "app.row.why": { kind: "label", text: "Why?", app: true },
+  "app.row.less-why": { kind: "label", text: "Hide", app: true },
   "app.row.log": { kind: "label", text: "Log", app: true },
   "app.row.report": { kind: "label", text: "Make a report", app: true },
   "app.row.pause-now": { kind: "label", text: "Pause now…", app: true },

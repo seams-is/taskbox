@@ -5,6 +5,7 @@ import Foundation
 struct Headline: Decodable, Equatable {
   let word: String
   let detail: String
+  let more: String? // the whole explanation, when detail is kept short to fit the row
   let action: String?
   let since: Double?
   let asOf: Double?
