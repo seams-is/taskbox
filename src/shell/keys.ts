@@ -7,9 +7,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Clock } from "./clock.ts";
-import type { Runner } from "./run.ts";
+import type { RunResult, Runner } from "./run.ts";
 import { type Handover, handoverOf } from "./handover.ts";
-import { signsInProcess, skKeyProblem } from "./sshsig.ts";
+import { parseSshsig, signsInProcess, skKeyProblem } from "./sshsig.ts";
 import { say } from "../copy/copy.ts";
 import { appProblem, type AppTrust } from "./update/app.ts";
 
@@ -23,6 +23,7 @@ export const PEER_NS = "taskbox-peer";
 // with it (person.ts, app/Sources/PersonKey.swift), and only the app reads it, from its protected keychain.
 export const PERSON_ARG = "--person-key";
 const SIGN_MS = 20_000;
+const SIGN_TRIES = 2;
 const LOCKED_MS = 10_000;
 // A new device key's label: taskbox-device, or taskbox-dev-device in a dev build, then a random tag, so no two
 // keys share one: ssh-keygen -K names its files by label, and a dev build's keys are never the install's.
@@ -57,14 +58,37 @@ export async function enclaveKey(run: Runner, dir: string, o: { uid: number; clo
   }
   const key = readFileSync(`${handle}.pub`, "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
   if (skKeyProblem(key)) return { why: say("key.not-enclave", { handle }) };
+  // One sign at a time, and a sign that fails is tried once more. While signs ran side by side (a log being
+  // followed, the 15 s peer reads, replies), Apple's provider now and then gave back exit 0 and a signature that
+  // didn't check, or exit 255. A retried sign is said in the log with what came back; a timed-out one isn't retried.
+  let turn: Promise<unknown> = Promise.resolve();
+  const signOnce = (message: string) => run([SSH_KEYGEN, "-Y", "sign", "-n", PEER_NS, "-f", handle], { limitMs: SIGN_MS, maxBytes: 8_000, stdin: new TextEncoder().encode(message), env: { SSH_SK_PROVIDER: SK_PROVIDER } });
   return {
     key,
-    async sign(message) {
-      const r = await run([SSH_KEYGEN, "-Y", "sign", "-n", PEER_NS, "-f", handle], { limitMs: SIGN_MS, maxBytes: 8_000, stdin: new TextEncoder().encode(message), env: { SSH_SK_PROVIDER: SK_PROVIDER } });
-      if (r.code !== 0 || !verify(key, message, r.stdout)) throw new Error(say("key.didnt-sign", { code: String(r.code) }));
-      return r.stdout;
+    sign(message) {
+      const mine = turn.then(async () => {
+        let r = await signOnce(message);
+        for (let tries = 1; ; tries++) {
+          if (r.code === 0 && verify(key, message, r.stdout)) return r.stdout;
+          if (r.timedOut || tries >= SIGN_TRIES) break;
+          o.log(say("key.signed-again", { what: signedWhat(r) }));
+          r = await signOnce(message);
+        }
+        throw new Error(say("key.didnt-sign", { what: signedWhat(r) }));
+      });
+      turn = mine.catch(() => undefined);
+      return mine;
     },
   };
+}
+
+// What a sign that didn't check gave back, for the log: its exit and ssh-keygen's last words, or the signature's
+// flags and counter (neither is secret) when it parsed but didn't check, so a provider fault can be told apart.
+function signedWhat(r: RunResult): string {
+  if (r.timedOut) return say("key.sign-timeout", { s: String(SIGN_MS / 1000) });
+  if (r.code !== 0) return say("key.sign-exit", { code: String(r.code), said: r.stderr.trim().split("\n").at(-1)?.slice(0, 200) || say("words.said-nothing") });
+  const p = parseSshsig(r.stdout);
+  return p ? say("key.sign-unchecked", { flags: String(p.flags), counter: String(p.counter.readUInt32BE(0)) }) : say("key.sign-unreadable", { bytes: String(r.stdout.length) });
 }
 
 // This Mac's person key, as the app at app prints it (Taskbox --person-key): its line, and changed when it isn't

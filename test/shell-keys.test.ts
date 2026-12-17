@@ -3,10 +3,10 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appPersonKey, deviceLabel, enclaveKey, IOREG, PERSON_ARG, PERSON_EVERY_MS, PersonReader, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
+import { appPersonKey, deviceLabel, enclaveKey, verify, IOREG, PEER_NS, PERSON_ARG, PERSON_EVERY_MS, PersonReader, pointHash, SC_AUTH, screenLocked, SSH_KEYGEN } from "../src/shell/keys.ts";
 import { CODESIGN, RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
 import type { RunResult, Runner } from "../src/shell/run.ts";
-import { keyPair } from "./sshsig.ts";
+import { keyPair, sshsig } from "./sshsig.ts";
 import { tmp } from "./tmpclean.ts";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false, tooBig: false });
@@ -26,11 +26,11 @@ const sessions = (locked: boolean) => `+-o Root  <class IORegistryEntry, id 0x10
 // file per label and, asked to write over one, reads its answer from stdin; and a key made while the Mac is
 // locked isn't published to the keychain, so -K never lists it, though sc_auth does.
 function enclave(o: { keygen?: number; locked?: boolean } = {}) {
-  const ids: { hash: string; label: string; key: string; hidden: boolean }[] = [];
+  const ids: { hash: string; label: string; key: string; hidden: boolean; pair: ReturnType<typeof keyPair> }[] = [];
   const state = { locked: o.locked ?? false, lockOnMake: false };
   const add = (label: string) => {
-    const key = keyPair().key;
-    ids.push({ hash: pointHash(key), label, key, hidden: state.locked });
+    const pair = keyPair();
+    ids.push({ hash: pointHash(pair.key), label, key: pair.key, hidden: state.locked, pair });
   };
   const run: Runner = async (argv, opts) => {
     if (argv[0] === IOREG) {
@@ -161,6 +161,68 @@ describe("this Mac's device key", () => {
     expect(screenLocked(line(true), 502)).toBe(false);
     expect(screenLocked(line(true), 50)).toBe(false);
     expect(screenLocked("", UID)).toBe(false);
+  });
+});
+
+// Signing with the device key, against a fake ssh-keygen -Y sign that signs with the made key's test pair:
+// answers says what each sign gives back (a good signature unless it says otherwise).
+type Answer = "good" | "bad" | "garbled" | RunResult;
+async function signer(answers: Answer[] = []) {
+  const e = enclave();
+  const w = waits();
+  const seen = { at: 0, most: 0, runs: 0 };
+  const run: Runner = async (argv, opts) => {
+    if (argv[0] !== SSH_KEYGEN || argv[1] !== "-Y") return e.run(argv, opts);
+    expect(argv).toEqual([SSH_KEYGEN, "-Y", "sign", "-n", PEER_NS, "-f", expect.stringMatching(/\/device$/)]);
+    seen.runs++;
+    seen.most = Math.max(seen.most, ++seen.at);
+    for (let i = 0; i < 5; i++) await Promise.resolve(); // a sign that takes a while: others asked meanwhile would overlap it
+    seen.at--;
+    const a = answers.shift() ?? "good";
+    if (typeof a === "object") return a;
+    if (a === "garbled") return ok("-----BEGIN SSH SIGNATURE-----\n");
+    const pair = e.ids[0]!.pair;
+    const signedOver = a === "bad" ? new TextEncoder().encode("another message") : opts.stdin!;
+    return ok(sshsig(pair, signedOver, { namespace: PEER_NS, flags: 0 }));
+  };
+  const key = await enclaveKey(run, join(tmp("keys-"), "key"), w.o);
+  if ("why" in key) throw new Error(key.why);
+  return { key, seen, lines: w.lines };
+}
+
+describe("signing with this Mac's device key", () => {
+  test("signs run one at a time, however many are asked for at once, and each checks", async () => {
+    const s = await signer();
+    const msgs = Array.from({ length: 6 }, (_, i) => `{"n":${i}}`);
+    const sigs = await Promise.all(msgs.map((m) => s.key.sign(m)));
+    expect(s.seen.most).toBe(1);
+    sigs.forEach((sig, i) => expect(verify(s.key.key, msgs[i]!, sig)).toBe(true));
+  });
+
+  test("exit 0 with a signature that doesn't check is signed again, and the log says what came back", async () => {
+    const s = await signer(["bad"]);
+    const sig = await s.key.sign("hello");
+    expect(verify(s.key.key, "hello", sig)).toBe(true);
+    expect(s.seen.runs).toBe(2);
+    expect(s.lines).toEqual(["this Mac's key didn't sign (ssh-keygen exit 0, but the signature didn't check: flags 0, counter 1), so it signed again"]);
+  });
+
+  test("an exit 255 is signed again too", async () => {
+    const s = await signer([{ code: 255, stdout: "", stderr: "sign_and_send_pubkey: signing failed\n", timedOut: false, tooBig: false }]);
+    expect(verify(s.key.key, "hi", await s.key.sign("hi"))).toBe(true);
+    expect(s.lines).toEqual(["this Mac's key didn't sign (ssh-keygen exit 255: sign_and_send_pubkey: signing failed), so it signed again"]);
+  });
+
+  test("two failures in a row are a bug that says what came back, and the next sign still goes", async () => {
+    const s = await signer(["bad", "garbled"]);
+    await expect(s.key.sign("x")).rejects.toThrow("this Mac's key didn't sign (ssh-keygen exit 0, but its 30 characters weren't a signature): a bug to report");
+    expect(verify(s.key.key, "y", await s.key.sign("y"))).toBe(true);
+  });
+
+  test("a sign that timed out isn't tried again", async () => {
+    const s = await signer([{ code: null, stdout: "", stderr: "", timedOut: true, tooBig: false }]);
+    await expect(s.key.sign("x")).rejects.toThrow("this Mac's key didn't sign (ssh-keygen gave no signature within 20 s)");
+    expect(s.seen.runs).toBe(1);
   });
 });
 
