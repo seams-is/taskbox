@@ -1,9 +1,10 @@
-// macOS's Local Network permission on the direct path (src/shell/lan.ts), with a fake probe and clock: nothing is
-// sent and no alert can show. The alert is brought up only by a dial the person started, after the line saying why;
-// a first dial refused while they decide waits for their Allow and is tried once more; refused, it says what to do.
+// macOS's Local Network permission on the direct path (src/shell/lan.ts), with a fake probe, resolver and clock:
+// nothing is sent and no alert can show. The alert is brought up only by a dial the person started, after the line
+// saying why; a first dial refused while they decide waits for their Allow and is tried once more. Nothing is taken
+// as denied: a refusal once the permission is on is the other Mac's, and no Allow in time is said as likely.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { ALLOW_POLL_MS, ALLOW_WAIT_MS, blocked, LocalNetwork } from "../src/shell/lan.ts";
+import { ALLOW_POLL_MS, ALLOW_WAIT_MS, blocked, LocalNetwork, MDNS_GROUP } from "../src/shell/lan.ts";
 import { type Io, main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
@@ -13,26 +14,29 @@ import { tmp } from "./tmpclean.ts";
 
 const refused = () => Object.assign(new Error("Unable to connect. Is the computer able to access the url?"), { code: "ECONNREFUSED" });
 const IP = "192.168.1.30";
+const direct = (ip: string) => ip.startsWith("192.168.") || ip === MDNS_GROUP;
 
-// A fake macOS: the alert shows at the first probe; the person answers after `after` polls (or never).
-function world(o: { answer?: "allow" | "deny"; after?: number; pairedDirect?: boolean } = {}) {
-  const w = { probes: 0, slept: 0, alert: false, allowed: false, dials: 0 };
+// A fake macOS: the alert shows at the first probe; the person answers after `after` polls (or never). The other
+// Mac answers once this process may reach it, unless it is closed (Add a Mac not open there).
+function world(o: { answer?: "allow"; after?: number; closed?: boolean; names?: Record<string, string>; probeMs?: number } = {}) {
+  const w = { probes: [] as string[], slept: 0, alert: false, allowed: false, dials: 0, t: 0 };
   let polls = 0;
   const lan = new LocalNetwork({
     probe: async (ip) => {
-      expect(ip).toBe(IP);
-      w.probes++;
+      w.probes.push(ip);
       w.alert = true;
+      w.t += o.probeMs ?? 0;
       if (o.answer === "allow" && polls >= (o.after ?? 0)) w.allowed = true;
       return w.allowed;
     },
-    sleep: async (ms) => void ((w.slept += ms), polls++),
-    pairedDirect: () => o.pairedDirect === true,
+    sleep: async (ms) => void ((w.slept += ms), (w.t += ms), polls++),
+    now: () => w.t,
+    resolve: async (name) => o.names?.[name],
+    direct,
   });
-  // The Mac being added: refused while macOS hasn't allowed this process, then it answers.
   const dial = async () => {
     w.dials++;
-    if (!w.allowed) throw refused();
+    if (!w.allowed || o.closed) throw refused();
     return { taskbox: 1 };
   };
   return { w, lan, dial };
@@ -42,67 +46,72 @@ describe("Local Network, on a dial the person started", () => {
   test("first time: the alert is brought up before the dial; refused while they decide, it waits for Allow and dials once more", async () => {
     const x = world({ answer: "allow", after: 3 });
     expect(x.lan.line()).toBe("To reach Macs on this network directly, taskbox needs macOS's Local Network permission: when macOS asks, choose Allow.");
-    expect(await x.lan.dial(IP, x.dial)).toEqual({ taskbox: 1 });
-    expect([x.w.dials, x.w.slept, x.lan.state, x.lan.line()]).toEqual([2, 3 * ALLOW_POLL_MS, "allowed", undefined]);
+    expect(await x.lan.dialTo(IP, x.dial)).toEqual({ taskbox: 1 });
+    expect([x.w.probes[0], x.w.dials, x.w.slept, x.lan.state, x.lan.line()]).toEqual([IP, 2, 3 * ALLOW_POLL_MS, "allowed", undefined]);
     // Allowed: no probe, no wait, ever again.
-    const probes = x.w.probes;
-    await x.lan.dial(IP, x.dial);
-    expect(x.w.probes).toBe(probes);
+    const probes = x.w.probes.length;
+    await x.lan.dialTo(`${IP}:47821`, x.dial);
+    expect(x.w.probes.length).toBe(probes);
   });
 
-  test("allowed already (a Mac paired directly, or a dial that went): no probe, so nothing can bring up the alert", async () => {
-    const x = world({ pairedDirect: true });
-    x.w.allowed = true;
-    await x.lan.dial(IP, x.dial);
-    expect([x.w.probes, x.w.alert, x.lan.line()]).toEqual([0, false, undefined]);
+  test("the permission on and the other Mac refusing: says to open Add a Mac there, never that Local Network is off", async () => {
+    const x = world({ answer: "allow", closed: true });
+    const e = (await x.lan.dialTo(IP, x.dial).catch((e) => e)) as Error & { code: string };
+    expect([e.code, e.message]).toEqual(["LOCAL_NETWORK", "192.168.1.30 refused the connection: open Add a Mac on that Mac too (it takes a pairing only while Add a Mac is open there), then try again."]);
+    expect([x.w.dials, x.w.slept, x.lan.state]).toEqual([2, ALLOW_POLL_MS, "unknown"]);
   });
 
-  test("denied, or no answer within the wait: it says how to turn it on; later dials don't wait again", async () => {
-    const x = world({ answer: "deny" });
-    const e = await x.lan.dial(IP, x.dial).catch((e) => e);
-    expect([e.code, e.message]).toEqual(["LOCAL_NETWORK", "macOS's Local Network permission is off for taskbox, so this Mac can't reach Macs on this network directly: turn it on in System Settings > Privacy & Security > Local Network, then try again. Or set up Tailscale on both Macs."]);
-    expect([x.w.slept, x.w.dials, x.lan.state]).toEqual([ALLOW_WAIT_MS, 1, "denied"]);
-    expect(x.lan.line()).toBe(e.message);
-    const slept = x.w.slept;
-    expect((await x.lan.dial(IP, x.dial).catch((e) => e)).code).toBe("LOCAL_NETWORK");
-    expect(x.w.slept).toBe(slept);
-    // Turned on in System Settings: the next dial goes, and it is allowed.
+  test("no Allow within the wait: says what is likely, and stays unknown, so the next dial asks and waits again", async () => {
+    const x = world();
+    const e = (await x.lan.dialTo(IP, x.dial).catch((e) => e)) as Error & { code: string };
+    expect(e.code).toBe("LOCAL_NETWORK");
+    expect(e.message).toBe("192.168.1.30 can't be reached yet, and macOS may not have let taskbox use the local network: if macOS asked, choose Allow; if you chose Don't Allow, turn taskbox on in System Settings > Privacy & Security > Local Network. Then try again.");
+    expect([x.w.slept, x.lan.state]).toEqual([ALLOW_WAIT_MS, "unknown"]);
+    expect(x.lan.line()).toContain("choose Allow");
+    // Allowed later in System Settings: the next dial goes.
     x.w.allowed = true;
-    await x.lan.dial(IP, x.dial);
+    await x.lan.dialTo(IP, x.dial);
     expect(x.lan.state).toBe("allowed");
   });
 
-  test("retried once only: refused again after Allow is the other Mac's refusal, said as it is", async () => {
-    const x = world({ answer: "allow" });
-    let n = 0;
-    const e = await x.lan.dial(IP, async () => {
-      n++;
-      throw refused();
-    }).catch((e) => e);
-    expect([n, e.code]).toEqual([2, "ECONNREFUSED"]);
-    expect(x.lan.state).toBe("unknown");
+  test("the wait counts real time: a slow probe doesn't stretch it past ALLOW_WAIT_MS", async () => {
+    const x = world({ probeMs: 2_000 });
+    await x.lan.dialTo(IP, x.dial).catch(() => {});
+    expect(x.w.t).toBeLessThanOrEqual(ALLOW_WAIT_MS + 3_000);
   });
 
-  test("a timeout isn't the permission: no wait, the error as it is", async () => {
+  test("a typed name goes the same way: by the address it resolves to, or a .local that doesn't resolve by mDNS's group", async () => {
+    const x = world({ answer: "allow", names: { "studio.local": IP } });
+    await x.lan.dialTo("studio.local", x.dial);
+    expect(x.w.probes[0]).toBe(IP);
+    const y = world({ answer: "allow", after: 1 });
+    let n = 0;
+    await y.lan.dialTo("studio.local", async () => {
+      if (n++ === 0) throw Object.assign(new Error("getaddrinfo ENOTFOUND studio.local"), { code: "ENOTFOUND" });
+      return { taskbox: 1 };
+    });
+    expect([y.w.probes[0], n, y.lan.state]).toEqual([MDNS_GROUP, 2, "allowed"]);
+    // A tailnet name or address, or a name that resolves off the direct path, is dialled as it is: no probe.
+    const z = world({ names: { "mac-b": "100.64.0.2" } });
+    z.w.allowed = true;
+    await z.lan.dialTo("mac-b", z.dial);
+    await z.lan.dialTo("100.64.0.2", z.dial);
+    await z.lan.dialTo("nowhere", z.dial);
+    expect(z.w.probes).toEqual([]);
+  });
+
+  test("retried once only; a timeout isn't the permission", async () => {
     const x = world();
     const slow = Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
-    expect(await x.lan.dial(IP, async () => Promise.reject(slow)).catch((e) => e)).toBe(slow);
+    expect(await x.lan.dialTo(IP, async () => Promise.reject(slow)).catch((e) => e)).toBe(slow);
     expect(x.w.slept).toBe(0);
     expect([blocked(refused()), blocked({ code: "EHOSTUNREACH" }), blocked({ message: "connect EPERM 192.168.1.30:47821" }), blocked(slow), blocked(undefined)]).toEqual([true, true, true, false, false]);
-  });
-
-  test("Bonjour's word counts: found is allowed, refused is denied", () => {
-    const x = world();
-    x.lan.said("denied");
-    expect(x.lan.state).toBe("denied");
-    x.lan.said("allowed");
-    expect(x.lan.line()).toBeUndefined();
   });
 });
 
 describe("Add a Mac and taskbox pair, on the direct path", () => {
   const empty: NetworkRead = { ok: true, state: { running: true, state: "direct", machines: [], local: true, self: "192.168.1.20" } };
-  async function cli(o: { denied?: boolean } = {}) {
+  async function cli(o: { denied?: boolean; read?: NetworkRead } = {}) {
     const a = mac("mac-a");
     await a.agent.start();
     installed(a.agent);
@@ -111,10 +120,11 @@ describe("Add a Mac and taskbox pair, on the direct path", () => {
     const calls: string[] = [];
     const LINE = "To reach Macs on this network directly, taskbox needs macOS's Local Network permission: when macOS asks, choose Allow.";
     const h = {
-      nearby: async () => (calls.push("nearby"), empty),
+      nearby: async (n: { withoutTailscale?: boolean }) => (calls.push(`nearby${n?.withoutTailscale ? " without" : ""}`), o.read ?? empty),
       directAddress: () => "192.168.1.20",
       lan: () => LINE,
       discover: () => void calls.push("discover"),
+      undiscover: () => void calls.push("undiscover"),
       dialDirect: async <T>(address: string, go: () => Promise<T>) => {
         calls.push(`dial ${address}`);
         if (o.denied) throw Object.assign(new Error("Local Network is off: turn it on."), { code: "LOCAL_NETWORK" });
@@ -135,6 +145,24 @@ describe("Add a Mac and taskbox pair, on the direct path", () => {
     const r = await x.call({ op: "macs" });
     expect([r.ok, r.local, r.lan, r.here]).toEqual([true, true, x.LINE, "192.168.1.20"]);
     expect(x.calls).toEqual(["nearby", "discover"]);
+  });
+
+  test("Tailscale's read shown (installed, signed out): no Bonjour; Without Tailscale chosen is passed to the read", async () => {
+    const x = await cli({ read: { ok: false, why: "unreadable", detail: "logged out" } });
+    const r = await x.call({ op: "macs" });
+    expect(r.ok).toBe(false);
+    expect(x.calls).toEqual(["nearby"]);
+    x.a.agent.model.install.setup.tailscale = { state: "skipped" };
+    await x.call({ op: "macs" });
+    expect(x.calls.at(-1)).toBe("nearby without");
+  });
+
+  test("Add a Mac closed stops Bonjour at once; taskbox pair says so when it ends", async () => {
+    const x = await cli();
+    expect((await x.call({ op: "macs-closed" })).ok).toBe(true);
+    expect(x.calls).toEqual(["undiscover"]);
+    await x.go("pair");
+    expect(x.calls.at(-1)).toBe("undiscover");
   });
 
   test("hello on the direct path goes through the permission; refused, it says what to do, with its code", async () => {

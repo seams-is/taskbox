@@ -442,6 +442,7 @@ async function setup(c: Ctx): Promise<number> {
   let offers: Offers | string | undefined = typeof flags.offer === "string" ? offersOf(flags.offer) : undefined;
   if (typeof offers === "string") return c.fail(offers);
   let account = flags.yes === true;
+  if (flags.later === true && flags.tailscale === true) return c.fail(say("cli.setup.tailscale-both"));
   let tailscale: "install" | "later" | undefined = flags.later === true ? "later" : flags.tailscale === true ? "install" : undefined;
   // The whole-Mac account, by name; "add" opens System Settings to add one.
   let whole = typeof flags["whole-mac-account"] === "string" ? flags["whole-mac-account"] : undefined;
@@ -481,7 +482,9 @@ async function setup(c: Ctx): Promise<number> {
     if (!ask) return io.out(say("cli.setup.waiting")), 0;
     if (ask.tailscale) {
       if (!io.tty) return io.out(say("cli.setup.tailscale-waiting")), 0;
-      const t = (await io.prompt(`${say("cli.setup.tailscale-prompt")} `)).trim().toLowerCase();
+      let t = (await io.prompt(`${say("cli.setup.tailscale-prompt")} `)).trim().toLowerCase();
+      // Another word isn't Return: it is named, and asked again.
+      while (t && t !== "later" && t !== "tailscale") t = (await io.prompt(`${say("cli.setup.tailscale-unknown", { word: t })} `)).trim().toLowerCase();
       tailscale = t === "later" ? "later" : t === "tailscale" ? "install" : undefined;
       continue;
     }
@@ -730,7 +733,7 @@ export const COMMANDS: Command[] = [
     name: "pair", args: "[MAC]", max: 1, group: 4, help: () => say("cli.help.pair"),
     async run(c) {
       if (!c.rest[0]) for (const p of ((await c.view()).pairing as { peer: string; code: string; grants?: string }[]) ?? []) c.io.out(pairingLine(p.peer, p.code, p.grants));
-      return pairPicked(c.io, c.now, c.rest[0]);
+      return pairPicked(c.io, c.now, c.rest[0]).finally(() => c.io.call({ op: "macs-closed" }).catch(() => {}));
     },
   },
   {
@@ -1185,7 +1188,10 @@ async function pairPicked(io: Io, now: () => number, typed?: string, told = fals
   const lan = typeof list.lan === "string" && !told ? list.lan : undefined;
   const macs: MacRow[] = list.ok && Array.isArray(list.macs) ? list.macs : [];
   const width = Math.max(12, ...macs.map((m) => m.name.length)) + 2;
-  const listing = () => (macs.length ? macs.map((m, i) => `  ${String(i + 1).padStart(2)}  ${rowLine(m, now(), width)}${m.why && !m.paired ? `  (${m.why})` : ""}`) : [`  ${EMPTY_HINT}`]);
+  // Found nearby (Bonjour): said so, each with its address, and the empty list says to open Add a Mac there.
+  const local = list.ok && list.local === true;
+  const empty = local ? say("app.add.empty-nearby") : EMPTY_HINT;
+  const listing = () => (macs.length ? macs.map((m, i) => `  ${String(i + 1).padStart(2)}  ${rowLine(m, now(), width, local)}${m.why && !m.paired ? `  (${m.why})` : ""}`) : [`  ${empty}`]);
   const available = () => macs.filter((m) => !m.why).map((m) => m.name);
   if (typed) {
     if (!list.ok) return pairWhenReady(io, typed, typed, lan);
@@ -1193,13 +1199,13 @@ async function pairPicked(io: Io, now: () => number, typed?: string, told = fals
     if (!p && (!macs.length || isAddress(typed))) return pairWhenReady(io, typed.trim(), typed.trim(), lan);
     if (!p) {
       const a = available();
-      return fail(say("cli.pair.no-mac", { mac: typed, then: a.length ? say("cli.pair.available", { list: a.join(", ") }) : EMPTY_HINT }));
+      return fail(say(local ? "cli.pair.no-mac-nearby" : "cli.pair.no-mac", { mac: typed, then: a.length ? say("cli.pair.available", { list: a.join(", ") }) : empty }));
     }
     if ("why" in p) return fail(say("cli.pair.why", { why: p.why }));
     return pairWhenReady(io, p.mac.address!, p.mac.name, lan);
   }
   if (!list.ok) return fail(say("cli.pair.list-failed", { why: whyOf(r) }));
-  io.out(say("cli.pair.listing"));
+  io.out(say(local ? "cli.pair.listing-nearby" : "cli.pair.listing"));
   for (const l of listing()) io.out(l);
   if (list.here) io.out(indent(say("app.add.here", { address: list.here })));
   if (lan && list.local) io.out(indent(lan));
@@ -1215,7 +1221,9 @@ async function pairPicked(io: Io, now: () => number, typed?: string, told = fals
 // Waits for the Mac at host to answer and finish its setup, showing where it is, then pairs.
 async function pairWhenReady(io: Io, host: string, name = host, lan?: string): Promise<number> {
   let last = "";
-  if (lan && isDirectAddress(host.replace(/:\d+$/, ""))) io.out(indent(lan));
+  // On the direct path: an address on it, or a name on this network (.local); never a tailnet one.
+  const h0 = host.replace(/:\d+$/, "");
+  if (lan && (isDirectAddress(h0) || /\.local\.?$/i.test(h0))) io.out(indent(lan));
   for (;;) {
     const r = await io.call({ op: "hello", address: host });
     const h = r.hello as { name?: string; install?: string; setup?: { n: number; of: number; waiting?: string } } | undefined;

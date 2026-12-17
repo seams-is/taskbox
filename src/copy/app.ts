@@ -122,6 +122,7 @@ export const APP = {
   },
   "app.add.list": { kind: "label", text: "Macs on this tailnet", app: true },
   "app.add.list-nearby": { kind: "label", text: "Macs on this network", app: true },
+  "app.add.empty-nearby": { kind: "fix", text: "No Macs found on this network yet. Open Add a Mac on the other Mac too: it shows here while Add a Mac is open there. Or type the address it shows.", app: true },
   "app.add.reading": { kind: "progress", text: "Reading Tailscale's list of Macs…", app: true },
   "app.add.type": { kind: "label", text: "Or type its name or address", app: true },
   "app.add.here": { kind: "label", text: "This Mac's address: {address}. For 5 min after this shows, a Mac on this network can pair with it by that address.", app: true },

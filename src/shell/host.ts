@@ -106,15 +106,16 @@ export interface SetupHost {
   tailscale(): Promise<"up" | "no-app" | "not-up">;
   // The network's machines, read now, for Add a Mac (macs.ts): Tailscale's while it runs, else the direct path's
   // (nobody found: the person types an address).
-  nearby?(): Promise<NetworkRead>;
+  nearby?(o?: { withoutTailscale?: boolean }): Promise<NetworkRead>;
   // This Mac's address on the direct path, to type on another Mac: its first LAN address.
   directAddress?(): string | undefined;
   // macOS's Local Network permission on the direct path (lan.ts): the line Add a Mac shows until it is allowed,
   // and a dial the person started (hello), brought through it.
   lan?(): string | undefined;
   dialDirect?<T>(address: string, go: () => Promise<T>): Promise<T>;
-  // Add a Mac is open: Bonjour advertises this Mac and looks for others for a while (bonjour.ts).
+  // Add a Mac is open: Bonjour advertises this Mac and looks for others for a while (bonjour.ts); closed, it stops.
   discover?(): void;
+  undiscover?(): void;
   // The direct path's TLS key file couldn't be read (check tls-key): set it aside and start again with a new one.
   newTlsKey?(): { ok: true; said: string } | { ok: false; why: string };
   // Opens what the network needs next (Tailscale, its checked installer or its App Store page), and says what the
@@ -268,19 +269,20 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async openUsers() {
       await run([OPEN, USERS_SETTINGS], { limitMs: 10_000, maxBytes: 4_096 });
     },
-    // The first network running: Tailscale's while it is up; else the direct path's (the Macs Bonjour found).
-    // Tailscale installed but not connected, with no Mac found nearby, says so, so Add a Mac says what to do.
-    async nearby() {
-      let first: NetworkRead | undefined;
+    // Tailscale's read whenever it is installed, running or not, so Add a Mac says when it isn't connected; the
+    // direct path's (the Macs Bonjour found) only with no Tailscale, or once the person chose Without Tailscale and
+    // Tailscale isn't up.
+    async nearby(o = {}) {
+      let installed: NetworkRead | undefined;
       let local: NetworkRead | undefined;
       for (const n of networks) {
-        const r = await n.nearby();
-        if (r.ok && r.state.running && !r.state.local) return r;
-        if (r.ok && r.state.local) local = r;
-        if (!first && (r.ok || r.why !== "absent")) first = r;
+        const got = await n.nearby();
+        if (got.ok && got.state.local) local ??= got;
+        else if (got.ok && got.state.running) return got;
+        else if (!installed && (got.ok || got.why !== "absent")) installed = got;
       }
-      if (local?.ok && local.state.machines.length) return local;
-      return first ?? local ?? { ok: false, why: "absent", detail: "" };
+      if (local && (!installed || o.withoutTailscale)) return local;
+      return installed ?? local ?? { ok: false, why: "absent", detail: "" };
     },
     // taskbox about shows this word, so absent stays "no-app" here.
     async tailscale() {

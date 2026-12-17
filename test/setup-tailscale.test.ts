@@ -56,26 +56,29 @@ async function box(tty = false, answers: string[] = []) {
   const b = fileBinding(join(dir, "binding.json"), join(dir, "none"));
   const handle = localHandler(a.agent, h, b, "4.0.0");
   const out: string[] = [];
+  const prompts: string[] = [];
   const io: Io = {
     call: (req) => new Promise((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {})),
     stream: async () => {},
     out: (l) => void out.push(l),
     tty,
-    prompt: async () => answers.shift() ?? "later",
+    prompt: async (q: string) => (prompts.push(q), answers.shift() ?? "later"),
     sleep: async () => {},
   };
-  return { a, h, b, out, go: (...argv: string[]) => main(argv, io, () => a.agent.now) };
+  return { a, h, b, out, prompts, go: (...argv: string[]) => main(argv, io, () => a.agent.now) };
 }
 
 describe("setup's Tailscale step", () => {
-  const WITH = "With Tailscale: your Macs find and reach each other from any network, and removing a Mac from the tailnet cuts it off at once.";
-  const WITHOUT = "Without Tailscale: Macs pair directly, usually only on the same network, where Add a Mac lists them or you type an address; macOS asks to allow Local Network access; away from that network they can't be reached; guest or office Wi-Fi that keeps devices apart blocks it; and there's no instant cut-off: unpair a Mac to cut it off.";
+  const WITH = "With Tailscale on both Macs: reach them from any network; removing one from your tailnet cuts it off.";
+  const WITHOUT = "Without Tailscale: only Macs on this network, with Add a Mac open on both; macOS asks for Local Network access.";
+  const OFFER = `Tailscale is recommended, and optional. ${WITH} ${WITHOUT} Choose Set up Tailscale, or Without Tailscale.`;
 
   test("no Tailscale: it is offered, with and without, and nothing opens until the person chooses it", async () => {
     const x = await box();
     expect(await x.go("setup", "--offer", "none", "--yes")).toBe(0);
     expect(x.a.agent.model.install.state).toBe("setting-up");
-    expect(x.a.agent.model.install.setup.tailscale).toEqual({ state: "waiting-on-you", detail: `Tailscale is recommended, and optional. ${WITH} ${WITHOUT} Choose Set up Tailscale, or Without Tailscale to pair directly.` });
+    expect(x.a.agent.model.install.setup.tailscale).toEqual({ state: "waiting-on-you", detail: OFFER });
+    expect(OFFER.split(/\s+/).length).toBeLessThan(60);
     expect(x.out.at(-1)).toBe("Setup waits on Tailscale (above): run taskbox setup --tailscale to set it up, or taskbox setup --later to pair directly without it. Once Tailscale is up, the step ticks itself off.");
     // Each turn re-judges it, and still opens nothing.
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
@@ -104,17 +107,33 @@ describe("setup's Tailscale step", () => {
     const x = await box();
     expect(await x.go("setup", "--offer", "none", "--yes", "--later")).toBe(0);
     expect(x.a.agent.model.install.state).toBe("installed");
-    expect(x.a.agent.model.install.setup.tailscale).toEqual({ state: "skipped", detail: `Skipped: this Mac pairs with others directly. ${WITHOUT} Set up Tailscale any time to reach your Macs from anywhere.` });
+    expect(x.a.agent.model.install.setup.tailscale).toEqual({ state: "skipped", detail: "Skipped: this Mac pairs directly with Macs on its network, with Add a Mac open on both. Away from that network they can't be reached, Wi-Fi that keeps devices apart blocks it, and unpairing is the only cut-off. Set up Tailscale any time to reach your Macs from anywhere." });
     await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
     expect(x.h.opened).toBe(0);
   });
 
-  test("at a terminal: Return checks again, tailscale opens it (again too), later finishes", async () => {
-    const x = await box(true, ["none", "yes", "", "tailscale", "", "tailscale", "later"]);
+  test("--tailscale with --later is refused, saying which does what; nothing opens", async () => {
+    const x = await box();
+    expect(await x.go("setup", "--offer", "none", "--yes", "--tailscale", "--later")).toBe(1);
+    expect(x.out.at(-1)).toBe("--tailscale and --later ask for opposite things: use --tailscale to set up Tailscale, or --later to pair directly without it.");
+    expect(x.h.opened).toBe(0);
+  });
+
+  test("a step waiting with an older version's words shows the offer as it is now", async () => {
+    const x = await box();
+    expect(await x.go("setup", "--offer", "none", "--yes")).toBe(0);
+    x.a.agent.model.install.setup.tailscale.detail = "Tailscale's installer is open. Tailscale is optional and recommended. Or choose Later to pair directly, by address.";
+    await resumeSetup(x.a.agent, x.h, x.b, "4.0.0");
+    expect(x.a.agent.model.install.setup.tailscale.detail).toBe(OFFER);
+  });
+
+  test("at a terminal: Return checks again, another word is named and asked again, tailscale opens it (again too), later finishes", async () => {
+    const x = await box(true, ["none", "yes", "", "again", "tailscale", "", "tailscale", "later"]);
     expect(await x.go("setup")).toBe(0);
     expect(x.h.opened).toBe(2);
     expect(x.a.agent.model.install.state).toBe("installed");
     expect(x.out.at(-1)).toBe("taskbox is set up on this Mac.");
+    expect(x.prompts).toContain("again isn't a choice. Type tailscale, later, or press Return to check again: ");
   });
 
   test("Tailscale already up: done at once, nothing opened", async () => {

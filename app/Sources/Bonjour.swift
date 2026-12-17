@@ -28,7 +28,7 @@ enum BonjourLine {
   static func args(_ argv: [String]) -> (name: String, port: UInt16, interfaces: [String])? {
     guard let i = argv.firstIndex(of: BonjourHelper.arg), argv.count > i + 3 else { return nil }
     let name = argv[i + 1]
-    guard !name.isEmpty, name.utf8.count <= 63, let port = UInt16(argv[i + 2]), port > 0 else { return nil }
+    guard isName(name), let port = UInt16(argv[i + 2]), port > 0 else { return nil }
     return (name, port, Array(argv[(i + 3)...]))
   }
 
@@ -48,14 +48,24 @@ enum BonjourLine {
 
   static func isDenied(_ code: DNSServiceErrorType) -> Bool { Int(code) == kDNSServiceErr_PolicyDenied }
 
+  // A name taskbox advertises: a Mac's LocalHostName, one DNS label of ASCII letters, digits and hyphens (bonjour.ts
+  // isInstanceName). Any other is a look-alike, never listed.
+  static func isName(_ s: String) -> Bool {
+    let u = Array(s.utf8)
+    guard (1...63).contains(u.count), u.first != UInt8(ascii: "-"), u.last != UInt8(ascii: "-") else { return false }
+    return u.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) || (0x61...0x7A).contains($0) || $0 == UInt8(ascii: "-") }
+  }
+
   private static func json(_ v: [String: Any]) -> String {
     guard let d = try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys]), let s = String(data: d, encoding: .utf8) else { return "{}" }
     return s
   }
 }
 
-// One service found: resolved to its host and port, then that host to its IPv4 addresses on the interface it was
-// found on. Its dns_sd references live on the main queue, as DNSServiceSetDispatchQueue requires, until it goes.
+// One service found on one interface: resolved to its host and port, then that host to its IPv4 addresses there.
+// The resolve ends at its first answer, as dns_sd.h asks of DNSServiceResolve; the address query stays, so an
+// address change still shows. Its dns_sd references live on the main queue, as DNSServiceSetDispatchQueue
+// requires, and are deallocated there, outside their callbacks.
 @MainActor
 final class BonjourResolve {
   let name: String
@@ -64,7 +74,6 @@ final class BonjourResolve {
   private var addrRef: DNSServiceRef?
   private var port = 0
   private var addresses: [String] = []
-  private var said = ""
 
   init?(name: String, type: String, domain: String, interface: UInt32) {
     self.name = name
@@ -82,10 +91,12 @@ final class BonjourResolve {
 
   private func resolved(code: DNSServiceErrorType, host: String, port: Int, index: UInt32) {
     guard code == kDNSServiceErr_NoError else { return BonjourHelper.say(BonjourHelper.problem(code)) }
+    guard addrRef == nil else { return }
     self.port = port
-    if let a = addrRef { DNSServiceRefDeallocate(a) }
-    addrRef = nil
-    addresses = []
+    // The desired result is here: the resolve ends (after this callback returns).
+    let r = resolveRef
+    resolveRef = nil
+    DispatchQueue.main.async { if let r { DNSServiceRefDeallocate(r) } }
     let ctx = Unmanaged.passUnretained(self).toOpaque()
     let err = DNSServiceGetAddrInfo(&addrRef, 0, index, DNSServiceProtocol(kDNSServiceProtocol_IPv4), host, { _, flags, _, code, _, address, _, ctx in
       guard let ctx else { return }
@@ -95,7 +106,10 @@ final class BonjourResolve {
       let added = flags & DNSServiceFlags(kDNSServiceFlagsAdd) != 0
       MainActor.assumeIsolated { me.address(ip, added: added, more: more) }
     }, ctx)
-    guard err == kDNSServiceErr_NoError, let a = addrRef else { return BonjourHelper.say(BonjourHelper.problem(err)) }
+    guard err == kDNSServiceErr_NoError, let a = addrRef else {
+      addrRef = nil
+      return BonjourHelper.say(BonjourHelper.problem(err))
+    }
     DNSServiceSetDispatchQueue(a, DispatchQueue.main)
   }
 
@@ -105,15 +119,14 @@ final class BonjourResolve {
       if !added { addresses.removeAll { $0 == ip } }
     }
     guard !more else { return }
-    let line = addresses.isEmpty ? BonjourLine.lost(name) : BonjourLine.found(name, addresses, port)
-    if line != said { said = line; BonjourHelper.say(line) }
+    BonjourHelper.update(name, interface, addresses: addresses, port: port)
   }
 
   func cancel() {
-    if let a = addrRef { DNSServiceRefDeallocate(a) }
-    if let r = resolveRef { DNSServiceRefDeallocate(r) }
+    let refs = [addrRef, resolveRef].compactMap { $0 }
     addrRef = nil
     resolveRef = nil
+    DispatchQueue.main.async { for r in refs { DNSServiceRefDeallocate(r) } }
   }
 }
 
@@ -121,17 +134,24 @@ final class BonjourResolve {
 enum BonjourHelper {
   nonisolated static let arg = "--bonjour"
   static let lifetime: Double = 600 // at most; the background process starts it again while it is wanted
+  static let most = 32 // Macs held at once (bonjour.ts BONJOUR_MAX): a flood of adverts holds no more
 
   private static var adverts: [DNSServiceRef] = []
   private static var browser: NWBrowser?
-  private static var found: [String: BonjourResolve] = [:]
+  // Each Mac by name, then by the interface it was seen on: kept while any interface still sees it.
+  private static var found: [String: [UInt32: BonjourResolve]] = [:]
+  private static var heard: [String: [UInt32: (addresses: [String], port: Int)]] = [:]
+  private static var said: [String: String] = [:]
   private static var input: DispatchSourceRead?
   private static var deniedSaid = false
 
+  // One line; never an empty one.
   static func say(_ line: String) {
+    guard !line.isEmpty else { return }
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
   }
 
+  // "" once Local Network's refusal is said: it is said once.
   static func problem(_ code: DNSServiceErrorType) -> String {
     if BonjourLine.isDenied(code) {
       if deniedSaid { return "" }
@@ -139,6 +159,22 @@ enum BonjourHelper {
       return BonjourLine.denied
     }
     return BonjourLine.failed("dns_sd \(code)")
+  }
+
+  // What one interface's resolve heard: the Mac's line, from every interface that sees it, when it changes.
+  static func update(_ name: String, _ interface: UInt32, addresses: [String], port: Int) {
+    heard[name, default: [:]][interface] = (addresses, port)
+    tell(name)
+  }
+
+  private static func tell(_ name: String) {
+    let all = (heard[name] ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+    let addresses = all.flatMap(\.addresses).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+    let line = addresses.isEmpty ? BonjourLine.lost(name) : BonjourLine.found(name, addresses, all.first { !$0.addresses.isEmpty }?.port ?? 0)
+    if said[name] == line { return }
+    if addresses.isEmpty && said[name] == nil { return }
+    said[name] = addresses.isEmpty ? nil : line
+    say(line)
   }
 
   static func run(_ argv: [String]) -> Never {
@@ -166,12 +202,11 @@ enum BonjourHelper {
       let err = BonjourLine.txt.withUnsafeBytes { txt in
         DNSServiceRegister(&ref, 0, index, name, BonjourLine.service, nil, nil, port.bigEndian, UInt16(txt.count), txt.baseAddress, { _, _, code, _, _, _, _ in
           guard code != kDNSServiceErr_NoError else { return }
-          MainActor.assumeIsolated { let l = BonjourHelper.problem(code); if !l.isEmpty { BonjourHelper.say(l) } }
+          MainActor.assumeIsolated { BonjourHelper.say(BonjourHelper.problem(code)) }
         }, nil)
       }
       guard err == kDNSServiceErr_NoError, let r = ref else {
-        let l = problem(err)
-        if !l.isEmpty { say(l) }
+        say(problem(err))
         continue
       }
       DNSServiceSetDispatchQueue(r, DispatchQueue.main)
@@ -185,7 +220,7 @@ enum BonjourHelper {
       MainActor.assumeIsolated {
         switch state {
         case let .waiting(e), let .failed(e):
-          if case let .dns(code) = e { let l = problem(code); if !l.isEmpty { say(l) } } else { say(BonjourLine.failed(e.debugDescription)) }
+          if case let .dns(code) = e { say(problem(code)) } else { say(BonjourLine.failed(e.debugDescription)) }
         default: break
         }
       }
@@ -206,20 +241,24 @@ enum BonjourHelper {
     browser = b
   }
 
-  // A result by its service name, resolved on the interface it was seen on. A Mac on Wi-Fi and Ethernet shows on
-  // both: the last one seen is kept, and it is lost only when that one goes.
+  // A result by its service name and the interface it was seen on. A name that isn't one taskbox advertises
+  // (BonjourLine.isName) is never resolved, nor one past the most held.
   private static func add(_ r: NWBrowser.Result) {
-    guard case let .service(name, type, domain, _) = r.endpoint else { return }
+    guard case let .service(name, type, domain, _) = r.endpoint, BonjourLine.isName(name) else { return }
     let index = indexOf(r)
-    found[name]?.cancel()
-    found[name] = BonjourResolve(name: name, type: type, domain: domain, interface: index)
+    if found[name] == nil, found.count >= most { return }
+    found[name]?[index]?.cancel()
+    found[name, default: [:]][index] = BonjourResolve(name: name, type: type, domain: domain, interface: index)
   }
 
+  // Gone from one interface: lost only once no interface sees it.
   private static func remove(_ r: NWBrowser.Result) {
-    guard case let .service(name, _, _, _) = r.endpoint, let f = found[name], f.interface == indexOf(r) else { return }
-    found[name] = nil
-    f.cancel()
-    say(BonjourLine.lost(name))
+    guard case let .service(name, _, _, _) = r.endpoint else { return }
+    let index = indexOf(r)
+    found[name]?.removeValue(forKey: index)?.cancel()
+    heard[name]?.removeValue(forKey: index)
+    if found[name]?.isEmpty == true { found[name] = nil; heard[name] = nil }
+    tell(name)
   }
 
   private static func indexOf(_ r: NWBrowser.Result) -> UInt32 {

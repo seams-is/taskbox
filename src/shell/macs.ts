@@ -57,6 +57,8 @@ export function macsOf(t: NetworkRead, known: Known, answers: Record<string, Hel
     if ((p.os !== "macOS" && p.os !== BONJOUR_OS) || !p.name) continue;
     if (p.id === t.state.selfId || (p.address && p.address === t.state.self)) continue;
     const said = p.address ? answers[p.address] : undefined;
+    // Found nearby, it answers to the name it advertised, or it isn't listed: a look-alike advert is no row.
+    if (t.state.local && typeof said?.name === "string" && said.name.toLowerCase() !== p.name.toLowerCase()) continue;
     const paired = (p.address !== null && addrs.has(p.address)) || addrs.has(p.name.toLowerCase()) || (typeof said?.name === "string" && names.has(said.name.toLowerCase()));
     const taskbox = taskboxOf(said);
     const why = paired ? say("macs.paired") : !p.online ? say("macs.offline") : !p.address ? say("macs.no-ipv4") : undefined;
@@ -78,11 +80,12 @@ export function pick(macs: MacRow[], typed: string): { mac: MacRow } | { why: st
   return m.why ? { why: say("macs.is", { mac: m.name, why: m.why }) } : { mac: m };
 }
 
-// Each Mac's line, for the CLI: "mac-b        online, taskbox set up".
-export function rowLine(m: MacRow, now: number, width = 14): string {
+// Each Mac's line, for the CLI: "mac-b        online, taskbox set up". One found nearby shows its address too, as
+// names on a shared network prove nothing.
+export function rowLine(m: MacRow, now: number, width = 14, local = false): string {
   const where = m.online ? say("macs.online") : m.lastSeen ? say("macs.last-seen", { when: since(now, m.lastSeen) }) : say("macs.offline-row");
   const tb = m.taskbox === "installed" ? say("macs.set-up") : m.taskbox === "setting-up" ? say("macs.setting-up") : m.taskbox === "not-set-up" ? say("macs.not-set-up") : m.online && !m.paired ? say("macs.not-answering") : "";
-  return `${m.name.padEnd(width)} ${m.paired ? say("macs.paired") : [where, tb].filter(Boolean).join(", ")}`;
+  return `${m.name.padEnd(width)} ${m.paired ? say("macs.paired") : [where, tb, local && m.address ? m.address : ""].filter(Boolean).join(", ")}`;
 }
 
 export function since(now: number, t: number): string {
@@ -93,20 +96,40 @@ export function since(now: number, t: number): string {
   return say("time.d-ago", { n: Math.round(s / 86400) });
 }
 
-// The one read with side effects: the network's list, then hello to each Mac that could be picked, at once and briefly.
+// The one read with side effects: the network's list, then hello to each Mac that could be picked, HELLO_AT_ONCE at
+// a time and briefly (the caller keeps each answer a while: service.ts).
+export const HELLO_AT_ONCE = 8;
 export async function listMacs(read: () => Promise<NetworkRead>, hello: (address: string) => Promise<unknown>, known: Known): Promise<MacList> {
   const t = await read();
   const first = macsOf(t, known);
   if (!first.ok) return first;
   const ask = first.macs.filter((m) => !m.paired && m.online && m.address).map((m) => m.address!);
   const answers: Record<string, Hello> = {};
-  await Promise.all(
-    ask.map(async (a) => {
-      try {
-        const h = (await hello(a)) as Record<string, unknown> | undefined;
-        if (h && h.taskbox === 1) answers[a] = { name: h.name, install: h.install };
-      } catch {}
-    }),
-  );
+  for (let i = 0; i < ask.length; i += HELLO_AT_ONCE)
+    await Promise.all(
+      ask.slice(i, i + HELLO_AT_ONCE).map(async (a) => {
+        try {
+          const h = (await hello(a)) as Record<string, unknown> | undefined;
+          if (h && h.taskbox === 1) answers[a] = { name: h.name, install: h.install };
+        } catch {}
+      }),
+    );
   return macsOf(t, known, answers);
+}
+
+// Each address's hello kept for HELLO_KEPT_MS, answer or failure, so Add a Mac's read every 5 s dials each at
+// most twice a minute.
+export const HELLO_KEPT_MS = 30_000;
+export function keptHello(hello: (address: string) => Promise<unknown>, now: () => number): (address: string) => Promise<unknown> {
+  const kept = new Map<string, { at: number; got: Promise<unknown> }>();
+  return (address) => {
+    const t = now();
+    for (const [a, k] of kept) if (t - k.at >= HELLO_KEPT_MS) kept.delete(a);
+    const k = kept.get(address);
+    if (k) return k.got;
+    const got = hello(address);
+    got.catch(() => {});
+    kept.set(address, { at: t, got });
+    return got;
+  };
 }

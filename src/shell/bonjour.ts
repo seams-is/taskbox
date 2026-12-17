@@ -18,15 +18,21 @@ export const BONJOUR_SERVICE = "_taskbox._tcp";
 export const BONJOUR_RETRY_MS = 60_000;
 // taskbox pair reads the list again this long after the read that started Bonjour, which finds a Mac within ms.
 export const BONJOUR_SETTLE_MS = 3_000;
-const NAME_MAX = 63; // a DNS label: an instance name is one
+// The most Macs it holds at once (the helper holds as many): a flood of adverts on a shared network fills no more.
+export const BONJOUR_MAX = 32;
 
 // One line from the helper, as it means it: a Mac advertising (its IPv4 addresses, resolved), one gone, Local
 // Network denied (kDNSServiceErr_PolicyDenied), or a failure to log.
 export type BonjourEvent = { found: string; addresses: string[]; port: number } | { lost: string } | { denied: true } | { failed: string };
 
-// Text from the network is data: control and format characters out, cut to a label's length.
+// An instance name taskbox advertises: a Mac's LocalHostName, one DNS label of letters, digits and hyphens. Any
+// other name is dropped, never rewritten, so a look-alike (another script, an invisible character) can't take or
+// remove a real Mac's entry. Names are matched as they are written.
+export const isInstanceName = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(v);
+
+// A failure's words from the helper are data: control and format characters out, cut short.
 const UNSAFE = new RegExp("[\\p{Cc}\\p{Cf}\\u2028\\u2029]+", "gu");
-const clean = (v: unknown, max = NAME_MAX): string => (typeof v === "string" ? v.replace(UNSAFE, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
+const clean = (v: string): string => v.replace(UNSAFE, " ").replace(/\s+/g, " ").trim().slice(0, 300);
 
 export function eventOf(line: string): BonjourEvent | undefined {
   let v: unknown;
@@ -38,11 +44,11 @@ export function eventOf(line: string): BonjourEvent | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
   if (o.denied === true) return { denied: true };
-  if (typeof o.failed === "string") return { failed: clean(o.failed, 300) };
-  if (typeof o.lost === "string" && clean(o.lost)) return { lost: clean(o.lost) };
-  if (typeof o.found === "string" && clean(o.found) && Array.isArray(o.addresses)) {
+  if (typeof o.failed === "string") return { failed: clean(o.failed) };
+  if (isInstanceName(o.lost)) return { lost: o.lost };
+  if (isInstanceName(o.found) && Array.isArray(o.addresses)) {
     const port = Number.isInteger(o.port) && (o.port as number) > 0 && (o.port as number) < 65536 ? (o.port as number) : PEER_PORT;
-    return { found: clean(o.found), addresses: o.addresses.filter(isDirectAddress).slice(0, 8), port };
+    return { found: o.found, addresses: o.addresses.filter(isDirectAddress).slice(0, 8), port };
   }
   return undefined;
 }
@@ -50,7 +56,7 @@ export function eventOf(line: string): BonjourEvent | undefined {
 // A running helper, as the engine holds it: its lines come to onLine; kill ends it; exited says when it ended.
 export interface Helper {
   kill(): void;
-  exited: Promise<unknown>;
+  exited: Promise<number | null>; // its exit code
 }
 export type SpawnHelper = (argv: string[], onLine: (line: string) => void) => Helper | undefined;
 
@@ -67,8 +73,6 @@ export interface BonjourDeps {
   spawn: SpawnHelper;
   now(): number;
   log(line: string): void;
-  // Local Network said: allowed once anything is found (finding needs it), denied by the helper's word.
-  said?(lan: "allowed" | "denied"): void;
 }
 
 export class Bonjour {
@@ -76,11 +80,15 @@ export class Bonjour {
   private running: string | undefined; // the argv it runs with, joined
   private ended = -Infinity; // when a helper last ended by itself
   private found = new Map<string, { addresses: string[]; port: number }>();
+  private failedSaid = false; // a failure is logged once a run
+  // The helper's own word that macOS refused it Local Network access: a hint for Add a Mac's line only, as the
+  // helper's decision may not be this process's.
   denied = false;
 
   constructor(private d: BonjourDeps) {}
 
-  // Each turn, and when Add a Mac opens: what to advertise now, or undefined to stop. A change starts it afresh.
+  // Each turn, and when Add a Mac opens or closes: what to advertise now, or undefined to stop. A change starts it
+  // afresh.
   want(w: Advert | undefined): void {
     const argv = w && this.d.app && w.interfaces.length ? [`${this.d.app}/Contents/MacOS/Taskbox`, BONJOUR_ARG, w.name, String(w.port), ...w.interfaces] : undefined;
     const key = argv?.join("\0");
@@ -91,11 +99,13 @@ export class Bonjour {
     if (!h) return void (this.ended = this.d.now());
     this.helper = h;
     this.running = key;
-    void h.exited.then(() => {
+    this.failedSaid = false;
+    void h.exited.then((code) => {
       if (this.helper !== h) return; // stopped on purpose
       this.helper = this.running = undefined;
       this.found.clear();
       this.ended = this.d.now();
+      if (code !== 0) this.d.log(say("bonjour.ended", { code: String(code) }));
     });
   }
 
@@ -116,13 +126,14 @@ export class Bonjour {
     if ("denied" in e) {
       if (!this.denied) this.d.log(say("bonjour.denied"));
       this.denied = true;
-      this.d.said?.("denied");
-    } else if ("failed" in e) this.d.log(say("bonjour.failed", { why: e.failed }));
-    else if ("lost" in e) this.found.delete(e.lost);
-    else if (e.addresses.length) {
+    } else if ("failed" in e) {
+      if (!this.failedSaid) this.d.log(say("bonjour.failed", { why: e.failed }));
+      this.failedSaid = true;
+    } else if ("lost" in e) this.found.delete(e.lost);
+    else if (!e.addresses.length) this.found.delete(e.found);
+    else if (this.found.has(e.found) || this.found.size < BONJOUR_MAX) {
       this.found.set(e.found, { addresses: e.addresses, port: e.port });
       this.denied = false;
-      this.d.said?.("allowed");
     }
   }
 
@@ -163,5 +174,5 @@ export const spawnHelper: SpawnHelper = (argv, onLine) => {
       while ((i = part.indexOf("\n")) >= 0) onLine(part.slice(0, i)), (part = part.slice(i + 1));
     }
   })().catch(() => {});
-  return { kill: () => p.kill(), exited: p.exited };
+  return { kill: () => p.kill(), exited: p.exited.then((c) => c, () => null) };
 };

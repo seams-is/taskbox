@@ -1,5 +1,6 @@
 // The app's Bonjour helper (app/Sources/Bonjour.swift), its pure part only: the lines it writes are the ones the
-// background process reads (src/shell/bonjour.ts eventOf), its arguments, its TXT record and IPv4 text. Nothing here
+// background process reads (src/shell/bonjour.ts eventOf), never an empty one; its arguments, the names it takes,
+// its TXT record and IPv4 text. Nothing here
 // advertises, browses or resolves: no Bonjour and no Local Network on this Mac.
 import { describe, expect, test } from "bun:test";
 import { eventOf } from "../src/shell/bonjour.ts";
@@ -10,6 +11,8 @@ const MAIN = `import Foundation
 import Network
 import dnssd
 
+// say() writes straight to the pipe: print() too, so the lines come in order.
+setvbuf(stdout, nil, _IONBF, 0)
 print(BonjourLine.found("mac-b", ["192.168.1.30", "10.0.0.9"], 47821))
 print(BonjourLine.lost("mac-b"))
 print(BonjourLine.denied)
@@ -29,6 +32,14 @@ v6.sin6_family = sa_family_t(AF_INET6)
 let a = withUnsafePointer(to: &v4) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { BonjourLine.ipv4($0) } }
 let b = withUnsafePointer(to: &v6) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { BonjourLine.ipv4($0) } }
 print(a ?? "nil", b ?? "nil")
+print(["mac-b", "Mac-Studio", "Mac-Studio\u{200B}", "M\u{0430}c", "mac b", "-mac", String(repeating: "x", count: 64)].map { BonjourLine.isName($0) ? "y" : "n" }.joined())
+// No empty line: a problem already said comes back "", and say() writes nothing for it.
+MainActor.assumeIsolated {
+  BonjourHelper.say("")
+  BonjourHelper.say(BonjourHelper.problem(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)))
+  BonjourHelper.say(BonjourHelper.problem(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)))
+}
+print("end")
 `;
 
 describe.skipIf(!SWIFTC)("the app's Bonjour helper, its lines", () => {
@@ -37,8 +48,10 @@ describe.skipIf(!SWIFTC)("the app's Bonjour helper, its lines", () => {
     expect(warnings).not.toContain("Bonjour.swift");
     const r = await run([bin], { timeoutMs: 20_000 });
     expect(r.code).toBe(0);
-    const lines = r.stdout.trim().split("\n");
+    const raw = r.stdout.split("\n");
+    expect(raw.slice(0, -1).filter((l) => l === "")).toEqual([]);
+    const lines = raw.slice(0, -1);
     expect(lines.slice(0, 4).map(eventOf)).toEqual([{ found: "mac-b", addresses: ["192.168.1.30", "10.0.0.9"], port: 47821 }, { lost: "mac-b" }, { denied: true }, { failed: "dns_sd -65537" }]);
-    expect(lines.slice(4)).toEqual(["true false", "3,118,61,49", "args mac-a 47821 en0,en1", "args nil", "args nil", "args nil", "args nil", "192.168.1.30 nil"]);
+    expect(lines.slice(4)).toEqual(["true false", "3,118,61,49", "args mac-a 47821 en0,en1", "args nil", "args nil", "args nil", "args nil", "192.168.1.30 nil", "yynnnnn", '{"denied":true}', "end"]);
   }, 120_000);
 });

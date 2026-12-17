@@ -139,14 +139,15 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
     const t = await h.tailscale();
     if (t === "up") return { state: "done", detail: say("setup.tailscale-up") };
     const cur = a.model.install.setup.tailscale;
-    const later = say("setup.tailscale-later", { without: say("network.without-tailscale") });
+    const later = say("setup.tailscale-later");
     if (ans.tailscale === "later") return { state: "skipped", detail: later };
     if (ans.tailscale === "install") {
       const opened = h.installTailscale ? await h.installTailscale() : say("tailscale.install");
       return { state: "waiting-on-you", detail: `${opened} ${say("setup.tailscale-opened")}`, ask: { tailscale: true } };
     }
     if (cur.state === "skipped") return { state: "skipped", detail: cur.detail ?? later };
-    if (cur.state === "waiting-on-you" && cur.detail) return { state: "waiting-on-you", detail: cur.detail, ask: { tailscale: true } };
+    // Opened, it keeps saying what was opened; any other wait (an older version's words) shows the offer as it is now.
+    if (cur.state === "waiting-on-you" && cur.detail?.endsWith(say("setup.tailscale-opened"))) return { state: "waiting-on-you", detail: cur.detail, ask: { tailscale: true } };
     return { state: "waiting-on-you", detail: say("setup.tailscale-offer", { with: say("network.with-tailscale"), without: say("network.without-tailscale") }), ask: { tailscale: true } };
   },
   agent: async () => ({ state: "done", detail: say("setup.agent-done") }),
