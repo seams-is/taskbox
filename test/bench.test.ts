@@ -178,23 +178,51 @@ async function idlePair(fm: FakeMac, tls: boolean) {
   const { here, box } = await twoMacs(fm, undefined, undefined, { tls });
   // runAgent's own jobs (GitHub's probe, the restarter, the bundle watch), on the same timer as there.
   for (const ms of [TURN_MS, TURN_MS, 2 * TURN_MS]) box.agent.ticker.every(ms, () => {});
-  for (let s = 0; s < 30; s++) await fm.advance(1_000), await Bun.sleep(1);
   const signs = { here: 0, box: 0 };
   for (const [k, m] of [["here", here], ["box", box]] as const) {
     const key = m.agent.d.key;
     const sign = key.sign.bind(key);
     key.sign = (t: string) => (signs[k]++, sign(t));
   }
-  const woke = { here: here.agent.ticker.wakeups, box: box.agent.ticker.wakeups };
-  const launched = fm.argvs.length;
-  for (let s = 0; s < 60; s++) await fm.advance(1_000), await Bun.sleep(1);
-  const wakeups = { here: here.agent.ticker.wakeups - woke.here, box: box.agent.ticker.wakeups - woke.box };
-  const ps = fm.argvs.slice(launched).filter((a) => a[0] === "/bin/ps").length;
-  console.log(`bench: an idle minute: wakeups ${JSON.stringify(wakeups)}, ps ${ps}, signatures ${JSON.stringify(signs)}`);
-  expect(wakeups).toEqual({ here: 12, box: 12 });
-  expect(everys).toBe(0); // nothing periodic runs on a timer of its own
-  expect(ps).toBe(0);
-  expect(signs).toEqual({ here: 8, box: 8 });
+  // A signed exchange takes real time (the TLS handshake, the sockets) that fake time doesn't, so a second advanced
+  // over one in flight moved its signatures into the next second, or past the minute's end. Each exchange signs twice
+  // (the request, then the reply) and is done when its fetch has answered, so after every fake second this waits,
+  // by those counts and not by a wall-clock sleep, until every exchange that began has finished.
+  let answered = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const exchange = String(url).endsWith("/v1") && init?.method === "POST";
+    try {
+      return await realFetch(url, init);
+    } finally {
+      if (exchange) answered++;
+    }
+  }) as typeof fetch;
+  const second = async () => {
+    await fm.advance(1_000);
+    for (let spins = 0, calm = 0; calm < 2; spins++) {
+      if (spins > 5_000) throw new Error(`an exchange never finished: ${signs.here + signs.box} signatures, ${answered} answered`);
+      await Bun.sleep(1);
+      calm = signs.here + signs.box === 2 * answered ? calm + 1 : 0;
+    }
+  };
+  try {
+    for (let s = 0; s < 30; s++) await second();
+    const signed = { ...signs };
+    const woke = { here: here.agent.ticker.wakeups, box: box.agent.ticker.wakeups };
+    const launched = fm.argvs.length;
+    for (let s = 0; s < 60; s++) await second();
+    const wakeups = { here: here.agent.ticker.wakeups - woke.here, box: box.agent.ticker.wakeups - woke.box };
+    const counted = { here: signs.here - signed.here, box: signs.box - signed.box };
+    const ps = fm.argvs.slice(launched).filter((a) => a[0] === "/bin/ps").length;
+    console.log(`bench: an idle minute: wakeups ${JSON.stringify(wakeups)}, ps ${ps}, signatures ${JSON.stringify(counted)}`);
+    expect(wakeups).toEqual({ here: 12, box: 12 });
+    expect(everys).toBe(0); // nothing periodic runs on a timer of its own
+    expect(ps).toBe(0);
+    expect(counted).toEqual({ here: 8, box: 8 });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 }
 
 
