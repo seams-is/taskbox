@@ -4,10 +4,10 @@
 // row's hello is kept a while; and with no helper, or with Tailscale installed, everything works as before.
 import { describe, expect, test } from "bun:test";
 import type { NetworkInterfaceInfo } from "node:os";
-import { Bonjour, BONJOUR_ARG, BONJOUR_MAX, BONJOUR_RETRY_MS, BONJOUR_SERVICE, eventOf, type Helper, isInstanceName, type SpawnHelper } from "../src/shell/bonjour.ts";
+import { advertBase, Bonjour, BONJOUR_ARG, Openers, BONJOUR_HELD, BONJOUR_MAX, BONJOUR_RETRY_MS, BONJOUR_SERVICE, eventOf, type Helper, isInstanceName, type SpawnHelper } from "../src/shell/bonjour.ts";
 import { directNetwork } from "../src/shell/direct.ts";
 import { realHost } from "../src/shell/host.ts";
-import { HELLO_AT_ONCE, HELLO_KEPT_MS, keptHello, listMacs, macsOf, rowLine } from "../src/shell/macs.ts";
+import { HELLO_AT_ONCE, HELLO_FAILED_KEPT_MS, HELLO_KEPT_MS, keptHello, listMacs, macsOf, rowLine } from "../src/shell/macs.ts";
 import type { Machine, Network, NetworkRead } from "../src/shell/network.ts";
 import { PEER_PORT } from "../src/shell/wire.ts";
 
@@ -119,22 +119,36 @@ describe("the helper, while wanted", () => {
     say({ found: "mac-c", addresses: ["10.0.0.9"], port: 47999 });
     say({ found: "far", addresses: ["172.16.0.9"], port: PEER_PORT });
     const keep = (ip: string) => ip.startsWith("192.168.1.") || ip.startsWith("10.0.0.");
+    // Newest first: the order their hellos go in.
     expect(x.b.machines("mac-a", keep)).toEqual([
-      { id: "bonjour:mac-b", online: true, address: "192.168.1.30", name: "mac-b", os: "taskbox" },
       { id: "bonjour:mac-c", online: true, address: "10.0.0.9:47999", name: "mac-c", os: "taskbox" },
+      { id: "bonjour:mac-b", online: true, address: "192.168.1.30", name: "mac-b", os: "taskbox" },
     ]);
     say({ lost: "mac-c" });
     say({ found: "mac-b", addresses: [] });
     expect(x.b.machines("mac-a", keep)).toEqual([]);
   });
 
-  test("a flood holds at most BONJOUR_MAX, and a Mac already held is still updated", () => {
+  test("a flood holds at most BONJOUR_HELD, the oldest going for the newest: a Mac that advertises after it is held", () => {
     const x = bonjour();
     x.b.want(ADVERT);
     for (let i = 0; i < 200; i++) x.runs[0]!.say(JSON.stringify({ found: `fake-${i}`, addresses: [`192.168.1.${(i % 200) + 30}`] }));
-    expect(x.b.machines("mac-a", all).length).toBe(BONJOUR_MAX);
-    x.runs[0]!.say(JSON.stringify({ found: "fake-0", addresses: ["192.168.1.250"] }));
-    expect(x.b.machines("mac-a", all).find((m) => m.name === "fake-0")!.address).toBe("192.168.1.250");
+    expect(x.b.machines("mac-a", all).length).toBe(BONJOUR_HELD);
+    x.runs[0]!.say(JSON.stringify({ found: "fake-199", addresses: ["192.168.1.250"] }));
+    expect(x.b.machines("mac-a", all).find((m) => m.name === "fake-199")!.address).toBe("192.168.1.250");
+    x.runs[0]!.say(JSON.stringify({ found: "mac-b", addresses: ["192.168.1.9"] }));
+    const held = x.b.machines("mac-a", all);
+    expect([held.length, held[0]!.name, held.some((m) => m.name === "fake-72")]).toEqual([BONJOUR_HELD, "mac-b", false]);
+  });
+
+  test("an advert macOS renamed on a conflict is held, by the name it is for; this Mac's own renamed one isn't", () => {
+    expect([isInstanceName("mac-b (2)"), isInstanceName("mac-b (999)"), isInstanceName("mac-b (1)"), isInstanceName("mac-b (02)"), isInstanceName("mac-b(2)"), isInstanceName("mac-b (2) (3)")]).toEqual([true, true, false, false, false, false]);
+    expect(advertBase("mac-b (2)")).toBe("mac-b");
+    const x = bonjour();
+    x.b.want(ADVERT);
+    x.runs[0]!.say(JSON.stringify({ found: "mac-b (2)", addresses: ["192.168.1.30"] }));
+    x.runs[0]!.say(JSON.stringify({ found: "mac-a (2)", addresses: ["192.168.1.31"] }));
+    expect(x.b.machines("mac-a", all).map((m) => m.name)).toEqual(["mac-b (2)"]);
   });
 
   test("Local Network denied is logged once; failures are logged once a run, however many come", () => {
@@ -150,6 +164,18 @@ describe("the helper, while wanted", () => {
     x.runs[0]!.say(JSON.stringify({ found: "mac-b", addresses: ["192.168.1.30"] }));
     expect(x.b.denied).toBe(false);
   });
+});
+
+test("Bonjour runs while any opener has Add a Mac open: taskbox pair ending leaves the app's on; each lapses", () => {
+  const o = new Openers();
+  o.open("app", 300_000);
+  o.open("cli-123", 300_000);
+  o.close("cli-123");
+  expect(o.any(1_000)).toBe(true);
+  o.close("app");
+  expect(o.any(1_000)).toBe(false);
+  o.open("cli-9", 300_000);
+  expect([o.any(299_999), o.any(300_000)]).toEqual([true, false]);
 });
 
 describe("Add a Mac's list, with Bonjour", () => {
@@ -170,6 +196,46 @@ describe("Add a Mac's list, with Bonjour", () => {
     expect(r).toEqual({ ok: true, local: true, macs: [{ name: "mac-b", address: "192.168.1.30", online: true, paired: false, taskbox: "installed" }] });
     if (!r.ok) throw new Error(r.why);
     expect(rowLine(r.macs[0]!, 0, 14, true)).toBe("mac-b          online, taskbox set up, 192.168.1.30");
+  });
+
+  test("nearby rows: listed only once their hello answered with the advertised name; at most BONJOUR_MAX, answered first", async () => {
+    const r = (name: string, ip: string): Machine => ({ id: `bonjour:${name}`, online: true, address: ip, name, os: "taskbox" });
+    const read = local([r("mac-b (2)", "192.168.1.30"), r("mac-b", "192.168.1.66"), r("silent", "192.168.1.67")]);
+    // The renamed advert is the real one: its hello says mac-b. The other mac-b is silent, as is "silent".
+    const list = macsOf(read, { names: [], addresses: [] }, { "192.168.1.30": { name: "mac-b", install: "installed" } });
+    expect(list).toEqual({ ok: true, local: true, macs: [{ name: "mac-b", address: "192.168.1.30", online: true, paired: false, taskbox: "installed" }] });
+    // A flood of silent adverts and one Mac that answers: the Mac is listed, none of the flood.
+    const flood = Array.from({ length: BONJOUR_HELD }, (_, i) => r(`a-fake-${i}`, `10.0.${i >> 8}.${i & 255}`));
+    const big = await listMacs(async () => local([r("zz-mac", "192.168.1.30"), ...flood]), async (a) => (a === "192.168.1.30" ? { taskbox: 1, name: "zz-mac", install: "installed" } : Promise.reject(new Error("refused"))), { names: [], addresses: [] });
+    expect(big.ok && big.macs.map((m) => m.name)).toEqual(["zz-mac"]);
+    // Many that answer: at most BONJOUR_MAX listed.
+    const many = Array.from({ length: 40 }, (_, i) => r(`m${i}`, `192.168.2.${i + 1}`));
+    const answers = Object.fromEntries(many.map((m) => [m.address!, { name: m.name, install: "installed" }]));
+    const capped = macsOf(local(many), { names: [], addresses: [] }, answers);
+    expect(capped.ok && capped.macs.length).toBe(BONJOUR_MAX);
+  });
+
+  test("hellos: a pool of HELLO_AT_ONCE, newest advert first; the read waits no longer than its cap", async () => {
+    const r = (i: number): Machine => ({ id: `bonjour:m${i}`, online: true, address: `192.168.1.${100 + i}`, name: `m${i}`, os: "taskbox" });
+    const asked: string[] = [];
+    const slow = new Map<string, () => void>();
+    let cap!: () => void;
+    const wait = new Promise<void>((res) => (cap = res));
+    // m0 hangs; the others answer at once: a pool, not batches, so all but m0 are asked while it hangs.
+    const going = listMacs(
+      async () => local(Array.from({ length: 20 }, (_, i) => r(i))),
+      (a) => {
+        asked.push(a);
+        return a === "192.168.1.100" ? new Promise((res) => slow.set(a, () => res(undefined))) : Promise.resolve({ taskbox: 1, name: `m${Number(a.split(".")[3]) - 100}`, install: "installed" });
+      },
+      { names: [], addresses: [] },
+      wait,
+    );
+    await settle();
+    expect([asked[0], asked.length]).toEqual(["192.168.1.100", 20]);
+    cap();
+    const list = await going;
+    expect(list.ok && list.macs.length).toBe(19);
   });
 
   test("hellos: at most HELLO_AT_ONCE at a time, and each address at most once per HELLO_KEPT_MS", async () => {
@@ -193,6 +259,33 @@ describe("Add a Mac's list, with Bonjour", () => {
     t += HELLO_KEPT_MS;
     await listMacs(async () => local(many), hello, { names: [], addresses: [] });
     expect(dials).toBe(60);
+  });
+
+  test("a failed hello is kept only HELLO_FAILED_KEPT_MS: a Mac that opens Add a Mac just after shows at the next read", async () => {
+    let t = 0;
+    let ready = false;
+    let dials = 0;
+    const hello = keptHello(async () => {
+      dials++;
+      if (!ready) throw new Error("refused");
+      return { taskbox: 1, name: "mac-b" };
+    }, () => t);
+    await hello("192.168.1.30").catch(() => {});
+    await settle();
+    ready = true;
+    t += 1_000;
+    await hello("192.168.1.30").catch(() => {});
+    expect(dials).toBe(1);
+    t += HELLO_FAILED_KEPT_MS;
+    expect(await hello("192.168.1.30")).toEqual({ taskbox: 1, name: "mac-b" });
+    expect(dials).toBe(2);
+    // Not taskbox's answer counts as a failure too.
+    const other = keptHello(async () => ((dials += 1), { hello: "someone else" }), () => t);
+    await other("192.168.1.40");
+    await settle();
+    t += HELLO_FAILED_KEPT_MS;
+    await other("192.168.1.40");
+    expect(dials).toBe(4);
   });
 
   // Tailscale's read and the direct path's, in turn.

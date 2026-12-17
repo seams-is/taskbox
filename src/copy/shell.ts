@@ -174,6 +174,8 @@ export const SHELL = {
   "lan.why": { kind: "progress", text: "To reach Macs on this network directly, taskbox needs macOS's Local Network permission: when macOS asks, choose Allow." },
   "lan.no-answer": { kind: "fix", text: "{address} can't be reached yet, and macOS may not have let taskbox use the local network: if macOS asked, choose Allow; if you chose Don't Allow, turn taskbox on in System Settings > Privacy & Security > Local Network. Then try again." },
   "lan.not-open": { kind: "fix", text: "{address} refused the connection: open Add a Mac on that Mac too (it takes a pairing only while Add a Mac is open there), then try again." },
+  "lan.no-name": { kind: "fix", text: "Nothing on this network answers to {address}: check the name, and that the Mac is awake and on this network. Or type the address Add a Mac shows on it." },
+  "lan.stopped": { kind: "fix", text: "Stopped waiting to reach {address}: the request was closed. Try again from Add a Mac or taskbox pair." },
   "bonjour.denied": { kind: "fix", text: "Add a Mac can't list Macs on this network: macOS's Local Network permission is off for taskbox. Turn it on in System Settings > Privacy & Security > Local Network, or type the other Mac's address." },
   "bonjour.ended": { kind: "fix", text: "Add a Mac's search for Macs on this network stopped (exit {code}); it starts again within a minute while Add a Mac is open. Meanwhile, type the other Mac's address." },
   "bonjour.failed": { kind: "fix", text: "Add a Mac can't list Macs on this network just now ({why}): type the other Mac's address." },

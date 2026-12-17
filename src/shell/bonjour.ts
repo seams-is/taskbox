@@ -18,7 +18,10 @@ export const BONJOUR_SERVICE = "_taskbox._tcp";
 export const BONJOUR_RETRY_MS = 60_000;
 // taskbox pair reads the list again this long after the read that started Bonjour, which finds a Mac within ms.
 export const BONJOUR_SETTLE_MS = 3_000;
-// The most Macs it holds at once (the helper holds as many): a flood of adverts on a shared network fills no more.
+// The most adverts it holds at once (the helper resolves as many): when full, the oldest goes for the newest, as a
+// Mac's own advert starts only when Add a Mac opens there, after any that were already up. At most BONJOUR_MAX
+// are listed, and only those whose hello answered with their name (macs.ts).
+export const BONJOUR_HELD = 128;
 export const BONJOUR_MAX = 32;
 
 // One line from the helper, as it means it: a Mac advertising (its IPv4 addresses, resolved), one gone, Local
@@ -28,7 +31,11 @@ export type BonjourEvent = { found: string; addresses: string[]; port: number } 
 // An instance name taskbox advertises: a Mac's LocalHostName, one DNS label of letters, digits and hyphens. Any
 // other name is dropped, never rewritten, so a look-alike (another script, an invisible character) can't take or
 // remove a real Mac's entry. Names are matched as they are written.
-export const isInstanceName = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(v);
+// One that macOS renamed on a conflict ("mac-b (2)", DNSServiceRegister without NoAutoRename) is taken too: its
+// hello's name decides which is the real Mac (macs.ts).
+export const isInstanceName = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?: \([2-9]\d{0,2}\))?$/.test(v);
+// The name an advert is for: without macOS's " (2)".
+export const advertBase = (name: string): string => name.replace(/ \(\d+\)$/, "");
 
 // A failure's words from the helper are data: control and format characters out, cut short.
 const UNSAFE = new RegExp("[\\p{Cc}\\p{Cf}\\u2028\\u2029]+", "gu");
@@ -131,7 +138,8 @@ export class Bonjour {
       this.failedSaid = true;
     } else if ("lost" in e) this.found.delete(e.lost);
     else if (!e.addresses.length) this.found.delete(e.found);
-    else if (this.found.has(e.found) || this.found.size < BONJOUR_MAX) {
+    else {
+      if (!this.found.has(e.found) && this.found.size >= BONJOUR_HELD) this.found.delete(this.found.keys().next().value!);
       this.found.set(e.found, { addresses: e.addresses, port: e.port });
       this.denied = false;
     }
@@ -139,15 +147,32 @@ export class Bonjour {
 
   // The Macs advertising now, as the direct network lists them: never this Mac (by its name or an address of its
   // own), and only at an address keep(ip) takes: one on a network this Mac is directly on, never a VM bridge.
+  // Newest first: the order their hellos go in (macs.ts listMacs).
   machines(self: string, keep: (ip: string) => boolean): Machine[] {
     const out: Machine[] = [];
-    for (const [name, f] of this.found) {
-      if (name.toLowerCase() === self.toLowerCase()) continue;
+    for (const [name, f] of [...this.found].reverse()) {
+      if (advertBase(name).toLowerCase() === self.toLowerCase()) continue;
       const ip = f.addresses.find(keep);
       if (!ip) continue;
       out.push({ id: `bonjour:${name}`, online: true, address: f.port === PEER_PORT ? ip : `${ip}:${f.port}`, name, os: BONJOUR_OS });
     }
-    return out.sort((a, b) => a.name.localeCompare(b.name));
+    return out;
+  }
+}
+
+// Who has Add a Mac open (the app, each taskbox pair), each until its window lapses: Bonjour runs while any is, so
+// one closing (taskbox pair ending) stops nobody else's.
+export class Openers {
+  private until = new Map<string, number>();
+  open(opener: string, until: number): void {
+    this.until.set(opener, until);
+  }
+  close(opener: string): void {
+    this.until.delete(opener);
+  }
+  any(now: number): boolean {
+    for (const [o, t] of this.until) if (now >= t) this.until.delete(o);
+    return this.until.size > 0;
   }
 }
 

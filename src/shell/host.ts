@@ -112,10 +112,11 @@ export interface SetupHost {
   // macOS's Local Network permission on the direct path (lan.ts): the line Add a Mac shows until it is allowed,
   // and a dial the person started (hello), brought through it.
   lan?(): string | undefined;
-  dialDirect?<T>(address: string, go: () => Promise<T>): Promise<T>;
-  // Add a Mac is open: Bonjour advertises this Mac and looks for others for a while (bonjour.ts); closed, it stops.
-  discover?(): void;
-  undiscover?(): void;
+  dialDirect?<T>(address: string, go: () => Promise<T>, cancelled?: () => boolean): Promise<T>;
+  // Add a Mac is open, in the app or a taskbox pair (each its own opener): Bonjour advertises this Mac and looks for
+  // others for a while (bonjour.ts); it stops when the last opener closes.
+  discover?(opener: string): void;
+  undiscover?(opener: string): void;
   // The direct path's TLS key file couldn't be read (check tls-key): set it aside and start again with a new one.
   newTlsKey?(): { ok: true; said: string } | { ok: false; why: string };
   // Opens what the network needs next (Tailscale, its checked installer or its App Store page), and says what the

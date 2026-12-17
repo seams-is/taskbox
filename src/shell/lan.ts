@@ -41,7 +41,14 @@ export interface LanDeps {
   direct(ip: string): boolean;
 }
 
-const fail = (key: "lan.no-answer" | "lan.not-open", address: string) => Object.assign(new Error(say(key, { address })), { code: "LOCAL_NETWORK" });
+// A name that didn't resolve (getaddrinfo's ENOTFOUND, or Bun's DNS words): a typo, or a Mac asleep or away.
+const NOT_FOUND = /ENOTFOUND|EAI_NONAME|EAI_AGAIN|getaddrinfo|DNS/i;
+export const notFound = (x: unknown): boolean => {
+  const e = (x ?? {}) as { code?: unknown; message?: unknown };
+  return NOT_FOUND.test(`${String(e.code ?? "")} ${String(e.message ?? "")}`);
+};
+
+const fail = (key: "lan.no-answer" | "lan.not-open" | "lan.no-name" | "lan.stopped", address: string) => Object.assign(new Error(say(key, { address })), { code: "LOCAL_NETWORK" });
 
 export class LocalNetwork {
   private seen: LanState = "unknown";
@@ -60,19 +67,27 @@ export class LocalNetwork {
   // A dial the person started, to address. On the direct path it goes through the permission: an IP as it is; a
   // name by the address it resolves to; a .local name that doesn't resolve by mDNS's group, as resolving it needs
   // the permission too. Anything else is dialled as it is.
-  async dialTo<T>(address: string, go: () => Promise<T>): Promise<T> {
+  // cancelled: the person stopped asking (the request's connection closed): the wait for Allow ends there.
+  async dialTo<T>(address: string, go: () => Promise<T>, cancelled: () => boolean = () => false): Promise<T> {
     const h = address.replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1");
-    if (isIP(h)) return this.d.direct(h) ? this.dial(h, address, go) : go();
+    if (isIP(h)) return this.d.direct(h) ? this.dial(h, address, go, blocked, cancelled) : go();
     const ip = await this.d.resolve(h).catch(() => undefined);
-    if (ip) return this.d.direct(ip) ? this.dial(ip, address, go) : go();
-    return /\.local\.?$/i.test(h) ? this.dial(MDNS_GROUP, address, go, () => true) : go();
+    if (ip) return this.d.direct(ip) ? this.dial(ip, address, go, blocked, cancelled) : go();
+    if (!/\.local\.?$/i.test(h)) return go();
+    // Unresolved, it may be the permission (resolving .local needs it too) or no such Mac: a name still not found
+    // once a probe went is said as that (a typo, or a Mac asleep or away), never as a refusal.
+    return this.dial(MDNS_GROUP, address, go, (e) => blocked(e) || notFound(e), cancelled).catch((e: unknown) => {
+      throw notFound(e) ? fail("lan.no-name", address) : e;
+    });
   }
 
   // Until a dial from here has gone, the alert is brought up first (a UDP socket connected to target). A dial
   // refused then waits for the person's Allow (a connect that goes) and is tried once more; refused again, the
   // permission is on and the other Mac refused. No Allow within the wait says what to do, and the next dial waits
   // again: nothing is taken as denied for good.
-  async dial<T>(target: string, address: string, go: () => Promise<T>, isBlocked: (e: unknown) => boolean = blocked): Promise<T> {
+  // waits: what failure of the first dial may be the permission, and so waits for Allow. Once a probe went, only a
+  // refusal is said as one (lan.not-open); any other failure is the dial's own.
+  async dial<T>(target: string, address: string, go: () => Promise<T>, waits: (e: unknown) => boolean = blocked, cancelled: () => boolean = () => false): Promise<T> {
     if (this.seen === "allowed") return go();
     await this.d.probe(target).catch(() => false);
     try {
@@ -80,16 +95,17 @@ export class LocalNetwork {
       this.seen = "allowed";
       return r;
     } catch (e) {
-      if (!isBlocked(e)) throw e;
+      if (!waits(e)) throw e;
       for (const end = this.d.now() + ALLOW_WAIT_MS; this.d.now() < end; ) {
         await this.d.sleep(ALLOW_POLL_MS);
+        if (cancelled()) throw fail("lan.stopped", address);
         if (!(await this.d.probe(target).catch(() => false))) continue;
         try {
           const r = await go();
           this.seen = "allowed";
           return r;
         } catch (e2) {
-          if (!isBlocked(e2)) throw e2;
+          if (!blocked(e2)) throw e2;
           throw fail("lan.not-open", address);
         }
       }

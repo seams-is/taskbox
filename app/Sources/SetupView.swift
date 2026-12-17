@@ -232,14 +232,14 @@ struct AddMacView: View {
     .frame(width: 440)
     .task(id: phase == .pick) {
       while phase == .pick && !Task.isCancelled {
-        list = await Agent.ask(["op": "macs"])
+        list = await Agent.ask(["op": "macs", "opener": "app"])
         try? await Task.sleep(for: .seconds(5))
       }
     }
     .onDisappear {
       waiting?.cancel()
       // Bonjour stops with the window (src/shell/service.ts macs-closed).
-      Task { _ = await Agent.ask(["op": "macs-closed"]) }
+      Task { _ = await Agent.ask(["op": "macs-closed", "opener": "app"]) }
     }
   }
 

@@ -22,7 +22,7 @@ import { httpTransport, peerListener } from "./net.ts";
 import type { Reach } from "./network.ts";
 import { tailscaleNetwork } from "./tailnet.ts";
 import { directNetwork } from "./direct.ts";
-import { Bonjour, spawnHelper } from "./bonjour.ts";
+import { Bonjour, Openers, spawnHelper } from "./bonjour.ts";
 import { LocalNetwork, udpProbe } from "./lan.ts";
 import { PAIR_WINDOW_MS } from "./peer.ts";
 import { lookup } from "node:dns/promises";
@@ -48,6 +48,7 @@ import { dropInstaller, openTailscale } from "./setup/tailscale.ts";
 // a crash, or this, when it restarts on purpose. 0 is a stop that lasts: Quit, until Taskbox opens or next login.
 export const RESTART_EXIT = 75;
 const MAC_HELLO_MS = 3_000; // each listed Mac's hello: the sheet refreshes, so a slow one just shows next time
+const MACS_WAIT_MS = 4_000; // a macs read's hellos, in all
 
 export const SHELL_VERSION = "4.0.0-rc.6";
 
@@ -60,6 +61,9 @@ const githubOf = (g: NeedRec) => ({ state: g.state, ...(g.detail ? { detail: g.d
 // password), its answer to an ask from the command line, and how its update check went. The socket takes them only
 // from Taskbox.app, by code signature (socket.ts Gate); every other request, from any process of this user.
 export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof !== undefined || req.op === "answer-ask" || req.op === "update-said";
+
+// Who has Add a Mac open: the app, or one taskbox pair by its pid; a caller that doesn't say is one opener.
+const openerOf = (req: Record<string, unknown>): string => (typeof req.opener === "string" ? req.opener.slice(0, 64) : "");
 
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
   // Add a Mac's hellos, each address's kept a while (macs.ts keptHello).
@@ -198,16 +202,19 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         const here = a.peers.tls ? h.directAddress?.() : undefined;
         // On the direct path, until macOS allows it: the one line saying why macOS will ask (lan.ts).
         const lan = a.peers.tls ? h.lan?.() : undefined;
-        const list = await listMacs(read, hello, known);
+        // The hellos wait at most MACS_WAIT_MS in all: a slow one shows at the next read.
+        const stop = new AbortController();
+        const list = await listMacs(read, hello, known, a.d.clock.sleep(MACS_WAIT_MS, stop.signal)).finally(() => stop.abort());
         write({ ...list, ...(here ? { here } : {}), ...(lan ? { lan } : {}) });
         // Then, with that line shown, Bonjour looks for Macs on this network (bonjour.ts), and the next read lists
         // them: only when the list is the direct path's.
-        if (list.ok && list.local) h.discover?.();
+        if (list.ok && list.local) h.discover?.(openerOf(req));
         return end();
       }
-      // Add a Mac closed (or taskbox pair is done): Bonjour stops now, not when the pairing window ends.
+      // Add a Mac closed (or taskbox pair is done): Bonjour stops now, not when the pairing window ends, unless
+      // another is still open.
       case "macs-closed":
-        h.undiscover?.();
+        h.undiscover?.(openerOf(req));
         write({ ok: true });
         return end();
       // Check tls-key's fix, from its button in Taskbox or taskbox tls reset.
@@ -220,7 +227,7 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         const address = String(req.address);
         const go = () => a.d.transport.hello(address, 10_000);
         try {
-          write({ ok: true, hello: await (h.dialDirect ? h.dialDirect(address, go) : go()) });
+          write({ ok: true, hello: await (h.dialDirect ? h.dialDirect(address, go, () => peer?.closed?.() === true) : go()) });
         } catch (e) {
           const lan = (e as { code?: unknown }).code === "LOCAL_NETWORK";
           write({ ok: false, why: lan ? (e as Error).message : say("service.nothing-answered", { address, why: (e as Error).message }), ...(lan ? { code: "local-network" } : {}) });
@@ -596,11 +603,12 @@ export async function runAgent(exe: string): Promise<never> {
     direct: (ip) => direct.allows(ip),
   });
   const bonjour = new Bonjour({ app: bundleOf(exe) ?? "", spawn: spawnHelper, now: realClock.now, log });
-  let discoverUntil = 0;
+  // Each opener of Add a Mac keeps Bonjour on for the pairing window from its last read.
+  const openers = new Openers();
   const direct = directNetwork({ now: realClock.now, found: (keep) => bonjour.machines(agent?.model.self.name ?? "", keep) });
   // Advertises and looks while Add a Mac has asked within the pairing window and the direct listener is up.
   const discoverTurn = () => {
-    const on = agent !== undefined && realClock.now() < discoverUntil && agent.peers.openForPairing && agent.peers.tls !== undefined;
+    const on = agent !== undefined && openers.any(realClock.now()) && agent.peers.openForPairing && agent.peers.tls !== undefined;
     bonjour.want(on ? { name: agent!.model.self.name, port: PEER_PORT, interfaces: direct.interfaces() } : undefined);
   };
   ticker.every(TURN_MS, discoverTurn);
@@ -631,16 +639,16 @@ export async function runAgent(exe: string): Promise<never> {
   const host = { ...base, directAddress: () => direct.listen()[0], newTlsKey,
   // Bonjour's own refusal says why the list stays empty; else the line before macOS can ask (lan.ts).
   lan: () => (bonjour.denied ? say("bonjour.denied") : lan.line()),
-  discover: () => {
-    discoverUntil = realClock.now() + PAIR_WINDOW_MS;
+  discover: (opener: string) => {
+    openers.open(opener, realClock.now() + PAIR_WINDOW_MS);
     discoverTurn();
   },
-  undiscover: () => {
-    discoverUntil = 0;
+  undiscover: (opener: string) => {
+    openers.close(opener);
     discoverTurn();
   },
   // A dial the person started, to an address or name on the direct path, goes through macOS's permission (lan.ts).
-  dialDirect: <T>(address: string, go: () => Promise<T>) => lan.dialTo(address, go),
+  dialDirect: <T>(address: string, go: () => Promise<T>, cancelled?: () => boolean) => lan.dialTo(address, go, cancelled),
   facts: async () => {
     const f = await base.facts();
     const signing = handover()?.state === "due" && Object.values(agent?.model.peers ?? {}).some((p) => p.pairing === "paired");

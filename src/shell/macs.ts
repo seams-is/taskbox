@@ -3,7 +3,7 @@
 // shows them: two machines with one name (an old node and a new one) are two rows, never merged.
 import { isIP } from "node:net";
 import type { NetworkRead } from "./network.ts";
-import { BONJOUR_OS } from "./bonjour.ts";
+import { advertBase, BONJOUR_MAX, BONJOUR_OS } from "./bonjour.ts";
 import { say } from "../copy/copy.ts";
 
 export interface MacRow {
@@ -43,8 +43,8 @@ export const isAddress = (typed: string): boolean => isIP(label(typed)) !== 0;
 
 const taskboxOf = (h: Hello): MacRow["taskbox"] => (h === undefined ? undefined : h.install === "installed" ? "installed" : h.install === "setting-up" ? "setting-up" : "not-set-up");
 
-// The network's read to rows. Pure: hello answers come in by address.
-export function macsOf(t: NetworkRead, known: Known, answers: Record<string, Hello> = {}): MacList {
+// The network's read to rows. Pure: hello answers come in by address; none yet (undefined) lists every one, to ask.
+export function macsOf(t: NetworkRead, known: Known, answers?: Record<string, Hello>): MacList {
   if (!t.ok) {
     if (t.why === "absent") return { ok: false, why: say("macs.no-tailscale") };
     return { ok: false, why: t.detail ? say("macs.unread-why", { why: t.detail }) : say("macs.unread") };
@@ -56,18 +56,21 @@ export function macsOf(t: NetworkRead, known: Known, answers: Record<string, Hel
   for (const p of t.state.machines) {
     if ((p.os !== "macOS" && p.os !== BONJOUR_OS) || !p.name) continue;
     if (p.id === t.state.selfId || (p.address && p.address === t.state.self)) continue;
-    const said = p.address ? answers[p.address] : undefined;
-    // Found nearby, it answers to the name it advertised, or it isn't listed: a look-alike advert is no row.
-    if (t.state.local && typeof said?.name === "string" && said.name.toLowerCase() !== p.name.toLowerCase()) continue;
-    const paired = (p.address !== null && addrs.has(p.address)) || addrs.has(p.name.toLowerCase()) || (typeof said?.name === "string" && names.has(said.name.toLowerCase()));
+    const said = p.address ? answers?.[p.address] : undefined;
+    const name = t.state.local ? advertBase(p.name) : p.name;
+    const paired = (p.address !== null && addrs.has(p.address)) || addrs.has(name.toLowerCase()) || (typeof said?.name === "string" && names.has(said.name.toLowerCase()));
+    // Found nearby, it is listed once its hello answered with the name it advertised: a look-alike advert, or one
+    // at an address that stays silent, is no row.
+    if (t.state.local && answers && !paired && (typeof said?.name !== "string" || said.name.toLowerCase() !== name.toLowerCase())) continue;
     const taskbox = taskboxOf(said);
     const why = paired ? say("macs.paired") : !p.online ? say("macs.offline") : !p.address ? say("macs.no-ipv4") : undefined;
-    rows.push({ name: p.name, address: p.address, online: p.online, ...(p.lastSeen ? { lastSeen: p.lastSeen } : {}), paired, ...(taskbox ? { taskbox } : {}), ...(why ? { why } : {}) });
+    rows.push({ name, address: p.address, online: p.online, ...(p.lastSeen ? { lastSeen: p.lastSeen } : {}), paired, ...(taskbox ? { taskbox } : {}), ...(why ? { why } : {}) });
   }
   // Ones to pick first, then offline ones, then paired; by name, online before offline within a name.
   const rank = (r: MacRow) => (r.paired ? 2 : r.why ? 1 : 0);
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || Number(b.online) - Number(a.online));
-  return { ok: true, macs: rows, ...(t.state.local ? { local: true as const } : {}) };
+  if (t.state.local) return { ok: true, macs: answers ? rows.slice(0, BONJOUR_MAX) : rows, local: true };
+  return { ok: true, macs: rows };
 }
 
 // A typed name (or tailnet name, or address) to its row: the Mac, why it can't be picked, or nothing by that name.
@@ -96,40 +99,52 @@ export function since(now: number, t: number): string {
   return say("time.d-ago", { n: Math.round(s / 86400) });
 }
 
-// The one read with side effects: the network's list, then hello to each Mac that could be picked, HELLO_AT_ONCE at
-// a time and briefly (the caller keeps each answer a while: service.ts).
+// The one read with side effects: the network's list, then hello to each Mac that could be picked, in the
+// network's order (the direct path's: newest advert first), HELLO_AT_ONCE at a time, until wait (the caller's cap on
+// the whole read): one not answered by then shows as not answering, and its answer, kept by the caller
+// (keptHello), shows at the next read.
 export const HELLO_AT_ONCE = 8;
-export async function listMacs(read: () => Promise<NetworkRead>, hello: (address: string) => Promise<unknown>, known: Known): Promise<MacList> {
+export async function listMacs(read: () => Promise<NetworkRead>, hello: (address: string) => Promise<unknown>, known: Known, wait?: Promise<unknown>): Promise<MacList> {
   const t = await read();
   const first = macsOf(t, known);
-  if (!first.ok) return first;
-  const ask = first.macs.filter((m) => !m.paired && m.online && m.address).map((m) => m.address!);
+  if (!first.ok || !t.ok) return first;
+  const open = new Set(first.macs.filter((m) => !m.paired && m.online && m.address).map((m) => m.address!));
+  const ask = [...new Set(t.state.machines.map((m) => m.address).filter((a): a is string => a !== null && open.has(a)))];
   const answers: Record<string, Hello> = {};
-  for (let i = 0; i < ask.length; i += HELLO_AT_ONCE)
-    await Promise.all(
-      ask.slice(i, i + HELLO_AT_ONCE).map(async (a) => {
-        try {
-          const h = (await hello(a)) as Record<string, unknown> | undefined;
-          if (h && h.taskbox === 1) answers[a] = { name: h.name, install: h.install };
-        } catch {}
-      }),
-    );
+  let late = false;
+  const over = wait?.then(() => void (late = true), () => void (late = true));
+  const one = async (a: string) => {
+    try {
+      const h = (await (over ? Promise.race([hello(a), over.then(() => undefined)]) : hello(a))) as Record<string, unknown> | undefined;
+      if (h && h.taskbox === 1) answers[a] = { name: h.name, install: h.install };
+    } catch {}
+  };
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(HELLO_AT_ONCE, ask.length) }, async () => {
+      while (!late && next < ask.length) await one(ask[next++]!);
+    }),
+  );
   return macsOf(t, known, answers);
 }
 
-// Each address's hello kept for HELLO_KEPT_MS, answer or failure, so Add a Mac's read every 5 s dials each at
-// most twice a minute.
+// Each address's hello kept a while, so Add a Mac's read every 5 s dials each seldom: an answer HELLO_KEPT_MS, a
+// failure (no answer, or not taskbox's) only HELLO_FAILED_KEPT_MS, so a Mac that opens Add a Mac just after shows
+// at the next read.
 export const HELLO_KEPT_MS = 30_000;
+export const HELLO_FAILED_KEPT_MS = 4_000;
 export function keptHello(hello: (address: string) => Promise<unknown>, now: () => number): (address: string) => Promise<unknown> {
-  const kept = new Map<string, { at: number; got: Promise<unknown> }>();
+  const kept = new Map<string, { until: number; got: Promise<unknown> }>();
   return (address) => {
     const t = now();
-    for (const [a, k] of kept) if (t - k.at >= HELLO_KEPT_MS) kept.delete(a);
+    for (const [a, k] of kept) if (t >= k.until) kept.delete(a);
     const k = kept.get(address);
     if (k) return k.got;
     const got = hello(address);
-    got.catch(() => {});
-    kept.set(address, { at: t, got });
+    const entry = { until: t + HELLO_KEPT_MS, got };
+    const failed = () => void (entry.until = Math.min(entry.until, now() + HELLO_FAILED_KEPT_MS));
+    got.then((h) => ((h as { taskbox?: unknown } | undefined)?.taskbox === 1 ? undefined : failed()), failed);
+    kept.set(address, entry);
     return got;
   };
 }

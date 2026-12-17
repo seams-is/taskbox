@@ -28,7 +28,7 @@ enum BonjourLine {
   static func args(_ argv: [String]) -> (name: String, port: UInt16, interfaces: [String])? {
     guard let i = argv.firstIndex(of: BonjourHelper.arg), argv.count > i + 3 else { return nil }
     let name = argv[i + 1]
-    guard isName(name), let port = UInt16(argv[i + 2]), port > 0 else { return nil }
+    guard isLabel(name), let port = UInt16(argv[i + 2]), port > 0 else { return nil }
     return (name, port, Array(argv[(i + 3)...]))
   }
 
@@ -48,9 +48,16 @@ enum BonjourLine {
 
   static func isDenied(_ code: DNSServiceErrorType) -> Bool { Int(code) == kDNSServiceErr_PolicyDenied }
 
-  // A name taskbox advertises: a Mac's LocalHostName, one DNS label of ASCII letters, digits and hyphens (bonjour.ts
-  // isInstanceName). Any other is a look-alike, never listed.
+  // A name taskbox advertises: a Mac's LocalHostName, one DNS label of ASCII letters, digits and hyphens, or one
+  // macOS renamed on a conflict, "name (2)" (bonjour.ts isInstanceName). Any other is a look-alike, never listed.
   static func isName(_ s: String) -> Bool {
+    guard let open = s.range(of: " (", options: .backwards), s.hasSuffix(")") else { return isLabel(s) }
+    let n = s[open.upperBound..<s.index(before: s.endIndex)]
+    guard (1...3).contains(n.count), n.first != "0", n != "1", n.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+    return isLabel(String(s[..<open.lowerBound]))
+  }
+
+  static func isLabel(_ s: String) -> Bool {
     let u = Array(s.utf8)
     guard (1...63).contains(u.count), u.first != UInt8(ascii: "-"), u.last != UInt8(ascii: "-") else { return false }
     return u.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) || (0x61...0x7A).contains($0) || $0 == UInt8(ascii: "-") }
@@ -62,10 +69,31 @@ enum BonjourLine {
   }
 }
 
+// What dns_sd's callbacks reach: a resolve by a number, never by a pointer to it. A callback dns_sd had already
+// queued on the main queue when its resolve was cancelled finds no resolve and does nothing, so nothing is used
+// after it is freed, whenever the deallocation runs (dns_sd.h promises no callback after DNSServiceRefDeallocate
+// returns, not before it is called).
+@MainActor
+enum BonjourLive {
+  private static var next = 0
+  private static var live: [Int: AnyObject] = [:]
+  static func add(_ o: AnyObject) -> UnsafeMutableRawPointer {
+    next += 1
+    live[next] = o
+    return UnsafeMutableRawPointer(bitPattern: next)!
+  }
+  static func get<T: AnyObject>(_ ctx: UnsafeMutableRawPointer?) -> T? {
+    guard let ctx else { return nil }
+    return live[Int(bitPattern: ctx)] as? T
+  }
+  static func remove(_ ctx: UnsafeMutableRawPointer) { live[Int(bitPattern: ctx)] = nil }
+  static var count: Int { live.count }
+}
+
 // One service found on one interface: resolved to its host and port, then that host to its IPv4 addresses there.
 // The resolve ends at its first answer, as dns_sd.h asks of DNSServiceResolve; the address query stays, so an
 // address change still shows. Its dns_sd references live on the main queue, as DNSServiceSetDispatchQueue
-// requires, and are deallocated there, outside their callbacks.
+// requires, and are deallocated there.
 @MainActor
 final class BonjourResolve {
   let name: String
@@ -74,37 +102,38 @@ final class BonjourResolve {
   private var addrRef: DNSServiceRef?
   private var port = 0
   private var addresses: [String] = []
+  private var ctx: UnsafeMutableRawPointer?
 
   init?(name: String, type: String, domain: String, interface: UInt32) {
     self.name = name
     self.interface = interface
-    let ctx = Unmanaged.passUnretained(self).toOpaque()
+    let ctx = BonjourLive.add(self)
+    self.ctx = ctx
     let err = DNSServiceResolve(&resolveRef, 0, interface, name, type, domain, { _, _, index, code, _, host, port, _, _, ctx in
-      guard let ctx, let host else { return }
-      let me = Unmanaged<BonjourResolve>.fromOpaque(ctx).takeUnretainedValue()
+      guard let host else { return }
       let h = String(cString: host)
-      MainActor.assumeIsolated { me.resolved(code: code, host: h, port: Int(UInt16(bigEndian: port)), index: index) }
+      let p = Int(UInt16(bigEndian: port))
+      MainActor.assumeIsolated { (BonjourLive.get(ctx) as BonjourResolve?)?.resolved(code: code, host: h, port: p, index: index) }
     }, ctx)
-    guard err == kDNSServiceErr_NoError, let r = resolveRef else { return nil }
+    guard err == kDNSServiceErr_NoError, let r = resolveRef else {
+      BonjourLive.remove(ctx)
+      return nil
+    }
     DNSServiceSetDispatchQueue(r, DispatchQueue.main)
   }
 
   private func resolved(code: DNSServiceErrorType, host: String, port: Int, index: UInt32) {
     guard code == kDNSServiceErr_NoError else { return BonjourHelper.say(BonjourHelper.problem(code)) }
-    guard addrRef == nil else { return }
+    guard addrRef == nil, let ctx else { return }
     self.port = port
-    // The desired result is here: the resolve ends (after this callback returns).
-    let r = resolveRef
+    // The desired result is here: the resolve ends, once this callback has returned.
+    if let r = resolveRef { DispatchQueue.main.async { DNSServiceRefDeallocate(r) } }
     resolveRef = nil
-    DispatchQueue.main.async { if let r { DNSServiceRefDeallocate(r) } }
-    let ctx = Unmanaged.passUnretained(self).toOpaque()
     let err = DNSServiceGetAddrInfo(&addrRef, 0, index, DNSServiceProtocol(kDNSServiceProtocol_IPv4), host, { _, flags, _, code, _, address, _, ctx in
-      guard let ctx else { return }
-      let me = Unmanaged<BonjourResolve>.fromOpaque(ctx).takeUnretainedValue()
       let ip = code == kDNSServiceErr_NoError ? address.flatMap(BonjourLine.ipv4) : nil
       let more = flags & DNSServiceFlags(kDNSServiceFlagsMoreComing) != 0
       let added = flags & DNSServiceFlags(kDNSServiceFlagsAdd) != 0
-      MainActor.assumeIsolated { me.address(ip, added: added, more: more) }
+      MainActor.assumeIsolated { (BonjourLive.get(ctx) as BonjourResolve?)?.address(ip, added: added, more: more) }
     }, ctx)
     guard err == kDNSServiceErr_NoError, let a = addrRef else {
       addrRef = nil
@@ -122,11 +151,15 @@ final class BonjourResolve {
     BonjourHelper.update(name, interface, addresses: addresses, port: port)
   }
 
+  // On the main queue, never from this resolve's own callback (NWBrowser's handler calls it): its references end
+  // now, and a callback already queued finds nothing (BonjourLive).
   func cancel() {
-    let refs = [addrRef, resolveRef].compactMap { $0 }
+    if let ctx { BonjourLive.remove(ctx) }
+    ctx = nil
+    if let a = addrRef { DNSServiceRefDeallocate(a) }
+    if let r = resolveRef { DNSServiceRefDeallocate(r) }
     addrRef = nil
     resolveRef = nil
-    DispatchQueue.main.async { for r in refs { DNSServiceRefDeallocate(r) } }
   }
 }
 
@@ -134,12 +167,13 @@ final class BonjourResolve {
 enum BonjourHelper {
   nonisolated static let arg = "--bonjour"
   static let lifetime: Double = 600 // at most; the background process starts it again while it is wanted
-  static let most = 32 // Macs held at once (bonjour.ts BONJOUR_MAX): a flood of adverts holds no more
+  static let most = 128 // adverts resolved at once (bonjour.ts BONJOUR_HELD): when full, the oldest goes for the newest
 
   private static var adverts: [DNSServiceRef] = []
   private static var browser: NWBrowser?
   // Each Mac by name, then by the interface it was seen on: kept while any interface still sees it.
   private static var found: [String: [UInt32: BonjourResolve]] = [:]
+  private static var order: [String] = [] // names in found, oldest first
   private static var heard: [String: [UInt32: (addresses: [String], port: Int)]] = [:]
   private static var said: [String: String] = [:]
   private static var input: DispatchSourceRead?
@@ -246,9 +280,20 @@ enum BonjourHelper {
   private static func add(_ r: NWBrowser.Result) {
     guard case let .service(name, type, domain, _) = r.endpoint, BonjourLine.isName(name) else { return }
     let index = indexOf(r)
-    if found[name] == nil, found.count >= most { return }
+    if found[name] == nil, found.count >= most, let oldest = order.first { drop(oldest) }
     found[name]?[index]?.cancel()
+    if found[name] == nil { order.append(name) }
     found[name, default: [:]][index] = BonjourResolve(name: name, type: type, domain: domain, interface: index)
+    if found[name]?.isEmpty == true { found[name] = nil; order.removeAll { $0 == name } }
+  }
+
+  // Every interface's resolve of name ends, and the background process hears it is lost.
+  private static func drop(_ name: String) {
+    for r in (found[name] ?? [:]).values { r.cancel() }
+    found[name] = nil
+    heard[name] = nil
+    order.removeAll { $0 == name }
+    tell(name)
   }
 
   // Gone from one interface: lost only once no interface sees it.
@@ -257,7 +302,7 @@ enum BonjourHelper {
     let index = indexOf(r)
     found[name]?.removeValue(forKey: index)?.cancel()
     heard[name]?.removeValue(forKey: index)
-    if found[name]?.isEmpty == true { found[name] = nil; heard[name] = nil }
+    if found[name]?.isEmpty == true { found[name] = nil; heard[name] = nil; order.removeAll { $0 == name } }
     tell(name)
   }
 

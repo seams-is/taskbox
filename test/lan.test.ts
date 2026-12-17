@@ -100,6 +100,30 @@ describe("Local Network, on a dial the person started", () => {
     expect(z.w.probes).toEqual([]);
   });
 
+  test("a .local name that never resolves, a typo or a Mac asleep, is said as that, never as a refusal", async () => {
+    const enotfound = () => Object.assign(new Error("getaddrinfo ENOTFOUND studoi.local"), { code: "ENOTFOUND" });
+    const x = world({ answer: "allow", after: 1 });
+    const e = (await x.lan.dialTo("studoi.local", async () => Promise.reject(enotfound())).catch((e) => e)) as Error & { code: string };
+    const said = "Nothing on this network answers to studoi.local: check the name, and that the Mac is awake and on this network. Or type the address Add a Mac shows on it.";
+    expect([e.code, e.message]).toEqual(["LOCAL_NETWORK", said]);
+    // Allowed already: the same words, at once.
+    const again = (await x.lan.dialTo("studoi.local", async () => Promise.reject(enotfound())).catch((e) => e)) as Error;
+    expect(again.message).toBe(said);
+    // It resolved but nothing answered in time: the dial's own words, not a refusal.
+    const y = world({ answer: "allow", after: 1 });
+    let n = 0;
+    const slow = Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+    const got = await y.lan.dialTo("studio.local", async () => Promise.reject(n++ === 0 ? enotfound() : slow)).catch((e) => e);
+    expect(got).toBe(slow);
+  });
+
+  test("the wait for Allow stops when the request is closed", async () => {
+    const x = world();
+    let polls = 0;
+    const e = (await x.lan.dialTo(IP, x.dial, () => ++polls > 2).catch((e) => e)) as Error & { code: string };
+    expect([e.code, e.message, x.w.slept]).toEqual(["LOCAL_NETWORK", "Stopped waiting to reach 192.168.1.30: the request was closed. Try again from Add a Mac or taskbox pair.", 3 * ALLOW_POLL_MS]);
+  });
+
   test("retried once only; a timeout isn't the permission", async () => {
     const x = world();
     const slow = Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
@@ -123,8 +147,8 @@ describe("Add a Mac and taskbox pair, on the direct path", () => {
       nearby: async (n: { withoutTailscale?: boolean }) => (calls.push(`nearby${n?.withoutTailscale ? " without" : ""}`), o.read ?? empty),
       directAddress: () => "192.168.1.20",
       lan: () => LINE,
-      discover: () => void calls.push("discover"),
-      undiscover: () => void calls.push("undiscover"),
+      discover: (o: string) => void calls.push(`discover ${o}`),
+      undiscover: (o: string) => void calls.push(`undiscover ${o}`),
       dialDirect: async <T>(address: string, go: () => Promise<T>) => {
         calls.push(`dial ${address}`);
         if (o.denied) throw Object.assign(new Error("Local Network is off: turn it on."), { code: "LOCAL_NETWORK" });
@@ -144,7 +168,9 @@ describe("Add a Mac and taskbox pair, on the direct path", () => {
     const x = await cli();
     const r = await x.call({ op: "macs" });
     expect([r.ok, r.local, r.lan, r.here]).toEqual([true, true, x.LINE, "192.168.1.20"]);
-    expect(x.calls).toEqual(["nearby", "discover"]);
+    expect(x.calls).toEqual(["nearby", "discover "]);
+    await x.call({ op: "macs", opener: "app" });
+    expect(x.calls.at(-1)).toBe("discover app");
   });
 
   test("Tailscale's read shown (installed, signed out): no Bonjour; Without Tailscale chosen is passed to the read", async () => {
@@ -159,10 +185,11 @@ describe("Add a Mac and taskbox pair, on the direct path", () => {
 
   test("Add a Mac closed stops Bonjour at once; taskbox pair says so when it ends", async () => {
     const x = await cli();
-    expect((await x.call({ op: "macs-closed" })).ok).toBe(true);
-    expect(x.calls).toEqual(["undiscover"]);
+    expect((await x.call({ op: "macs-closed", opener: "app" })).ok).toBe(true);
+    expect(x.calls).toEqual(["undiscover app"]);
     await x.go("pair");
-    expect(x.calls.at(-1)).toBe("undiscover");
+    expect(x.calls.filter((c) => c.startsWith("discover")).at(-1)).toBe(`discover cli-${process.pid}`);
+    expect(x.calls.at(-1)).toBe(`undiscover cli-${process.pid}`);
   });
 
   test("hello on the direct path goes through the permission; refused, it says what to do, with its code", async () => {

@@ -733,7 +733,7 @@ export const COMMANDS: Command[] = [
     name: "pair", args: "[MAC]", max: 1, group: 4, help: () => say("cli.help.pair"),
     async run(c) {
       if (!c.rest[0]) for (const p of ((await c.view()).pairing as { peer: string; code: string; grants?: string }[]) ?? []) c.io.out(pairingLine(p.peer, p.code, p.grants));
-      return pairPicked(c.io, c.now, c.rest[0]).finally(() => c.io.call({ op: "macs-closed" }).catch(() => {}));
+      return pairPicked(c.io, c.now, c.rest[0]).finally(() => c.io.call({ op: "macs-closed", opener: OPENER }).catch(() => {}));
     },
   },
   {
@@ -1175,13 +1175,16 @@ async function serve({ io, now, rest, flags, fail, command = [] }: Ctx): Promise
 
 // taskbox pair [MAC]: the tailnet's Macs from Tailscale, then the one named or picked. Without Tailscale's
 // list a typed name is still tried as it is, and so is a typed address that isn't in it (the direct path).
+// This taskbox pair, as one opener of Add a Mac's search (service.ts): its ending stops nobody else's.
+const OPENER = `cli-${process.pid}`;
+
 async function pairPicked(io: Io, now: () => number, typed?: string, told = false): Promise<number> {
   const fail = (why: string) => (io.out(why), 1);
-  let r = await io.call({ op: "macs" });
+  let r = await io.call({ op: "macs", opener: OPENER });
   // Nobody nearby yet: Bonjour starts with that read (bonjour.ts), so it is read once more, a moment later.
   if (!typed && r.ok === true && r.local === true && Array.isArray(r.macs) && !r.macs.length) {
     await io.sleep(BONJOUR_SETTLE_MS);
-    r = await io.call({ op: "macs" });
+    r = await io.call({ op: "macs", opener: OPENER });
   }
   const list = r as unknown as MacList;
   // Why macOS will ask for Local Network access, once, before a dial on the direct path can bring it up (lan.ts).

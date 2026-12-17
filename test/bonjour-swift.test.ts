@@ -32,14 +32,30 @@ v6.sin6_family = sa_family_t(AF_INET6)
 let a = withUnsafePointer(to: &v4) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { BonjourLine.ipv4($0) } }
 let b = withUnsafePointer(to: &v6) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { BonjourLine.ipv4($0) } }
 print(a ?? "nil", b ?? "nil")
-print(["mac-b", "Mac-Studio", "Mac-Studio\u{200B}", "M\u{0430}c", "mac b", "-mac", String(repeating: "x", count: 64)].map { BonjourLine.isName($0) ? "y" : "n" }.joined())
+print(["mac-b", "Mac-Studio", "Mac-Studio\u{200B}", "M\u{0430}c", "mac b", "-mac", String(repeating: "x", count: 64), "mac-b (2)", "mac-b (12)", "mac-b (1)", "mac-b (02)", "mac-b (2) (3)", "mac-b(2)", "mac-b (\u{0662})"].map { BonjourLine.isName($0) ? "y" : "n" }.joined())
 // No empty line: a problem already said comes back "", and say() writes nothing for it.
 MainActor.assumeIsolated {
   BonjourHelper.say("")
   BonjourHelper.say(BonjourHelper.problem(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)))
   BonjourHelper.say(BonjourHelper.problem(DNSServiceErrorType(kDNSServiceErr_PolicyDenied)))
 }
-print("end")
+// A callback dns_sd had queued before its resolve was cancelled finds nothing: the resolve is reached by number.
+final class Probe { var hits = 0 }
+MainActor.assumeIsolated {
+  let p = Probe()
+  let ctx = BonjourLive.add(p)
+  print((BonjourLive.get(ctx) as Probe?) === p, BonjourLive.count)
+  DispatchQueue.main.async {
+    MainActor.assumeIsolated {
+      (BonjourLive.get(ctx) as Probe?)?.hits += 1
+      print("queued", p.hits, BonjourLive.count)
+      print("end")
+      exit(0)
+    }
+  }
+  BonjourLive.remove(ctx) // cancel, before the queued callback runs
+}
+dispatchMain()
 `;
 
 describe.skipIf(!SWIFTC)("the app's Bonjour helper, its lines", () => {
@@ -52,6 +68,6 @@ describe.skipIf(!SWIFTC)("the app's Bonjour helper, its lines", () => {
     expect(raw.slice(0, -1).filter((l) => l === "")).toEqual([]);
     const lines = raw.slice(0, -1);
     expect(lines.slice(0, 4).map(eventOf)).toEqual([{ found: "mac-b", addresses: ["192.168.1.30", "10.0.0.9"], port: 47821 }, { lost: "mac-b" }, { denied: true }, { failed: "dns_sd -65537" }]);
-    expect(lines.slice(4)).toEqual(["true false", "3,118,61,49", "args mac-a 47821 en0,en1", "args nil", "args nil", "args nil", "args nil", "192.168.1.30 nil", "yynnnnn", '{"denied":true}', "end"]);
+    expect(lines.slice(4)).toEqual(["true false", "3,118,61,49", "args mac-a 47821 en0,en1", "args nil", "args nil", "args nil", "args nil", "192.168.1.30 nil", "yynnnnnyynnnnn", '{"denied":true}', "true 1", "queued 0 0", "end"]);
   }, 120_000);
 });
