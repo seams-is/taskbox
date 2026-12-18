@@ -124,7 +124,6 @@ describe("a dev build is its own app", () => {
     expect(readFileSync(join(REPO, "release/build.sh"), "utf8")).toContain("KIND=release BUILD=");
     // The engine of a dev build runs from wherever it was built, whoever signed it.
     expect(readFileSync(join(REPO, "src/shell/bin.ts"), "utf8")).toContain("const stray = DEV ? undefined : await misplaced(realRun, exe);");
-    expect(readFileSync(join(REPO, "release/selftest-kit.ts"), "utf8")).toContain('KIND: "release"');
     // The define is read by name, so the engine stays the installed one without it.
     expect(readFileSync(join(REPO, "src/shell/dev.ts"), "utf8")).toContain('typeof TASKBOX_DEV !== "undefined" && TASKBOX_DEV === true');
   });

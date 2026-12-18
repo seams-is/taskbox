@@ -1,13 +1,12 @@
 #!/bin/sh
-# The VM self-test, inside a fresh macOS VM: sh selftest-guest.sh fresh|upgrade|move, from the kit's folder
-# (selftest-kit.ts built it; selftest-mac.sh copied it in). It runs as the image's user, the one logged in at
+# The VM self-test, inside a fresh macOS VM: sh selftest-guest.sh fresh|upgrade, from the kit's folder
+# (selftest-kit.ts collected the release run's pkgs into it; selftest-mac.sh copied it in). It runs as the image's user, the one logged in at
 # the VM's screen, which needs sudo without a password. sudo installer stands in for the person who opens the
 # pkg and approves it in Installer.app; nothing after that uses sudo.
 #   fresh:   1 the candidate's pkg on a fresh Mac, 4 commands, 6 the user's environment, 7 Remove
-#   upgrade: the app release below the candidate installed from its pkg and set up, then 2 the candidate's pkg
+#   upgrade: the last published release installed from its pkg and set up, then 2 the candidate's pkg
 #            over it, the agent restarting on the new app by itself, 4 commands
-#   move:    taskbox v3 (the last good release) installed with its install.sh, then 5 the candidate's pkg
-#            removes v3's root parts, says what it removed, and leaves a person's things alone
+# The pkgs are the release run's own, Developer ID signed and notarized; the guest checks that too.
 # Every step prints done or failed; a failed step prints what to do and the end of its log. The last line
 # is "selftest MODE: passed" or "selftest MODE: failed".
 set -u
@@ -47,42 +46,6 @@ step() {
   return 1
 }
 
-# A real terminal: expect(1) runs CMD as the new user under a pty. answers holds "prompt|text" lines; each
-# time a prompt shows, its text is typed one key every 50 ms, then Return, as a person types. Typed text
-# that sudo doesn't echo never reaches the log.
-pty_run() {
-  log=$1 cmd=$2 answers=$3 limit=${4:-2400}
-  : > "$log"
-  TTY_CMD=$cmd TTY_ANSWERS=$answers /usr/bin/expect -f - "$log" "$limit" $TTY_AS <<'EXPECT'
-set log [lindex $argv 0]
-set limit [lindex $argv 1]
-set as [lrange $argv 2 end]
-log_user 0
-log_file -a $log
-set timeout $limit
-set send_slow {1 .05}
-set body {}
-foreach line [split $env(TTY_ANSWERS) "\n"] {
-  set i [string first "|" $line]
-  if {$i < 1} continue
-  set p [string range $line 0 [expr {$i - 1}]]
-  set t [string range $line [expr {$i + 1}] end]
-  lappend body -ex $p "send -s -- [list "$t\r"]; exp_continue"
-}
-lappend body eof {} timeout {send_user "(the command didn't end within $limit s)\n"; exit 124}
-eval spawn -noecho $as [list $env(TTY_CMD)]
-expect {*}$body
-lassign [wait] pid spawnid oserr code
-exit $code
-EXPECT
-  code=$?
-  /bin/cat "$log"
-  return $code
-}
-
-# --pty-test KIT LOG CMD ANSWERS: the terminal as this user, for the unit test.
-if [ "${1:-}" = --pty-test ]; then KIT=$2 TTY_AS="/bin/sh -c"; pty_run "$3" "$4" "$5" 20; exit $?; fi
-
 # Scenario 6: the person's environment is as it was, and no shim ran.
 shims_for_me() {
   /bin/mkdir -p "$HOME/shims"
@@ -98,39 +61,6 @@ env_same() {
   if ! /usr/bin/diff "$LOGS/env.before" "$LOGS/env.after"; then echo "the environment changed (< before, > after)"; return 1; fi
   if [ -s "$HOME/shim-calls.log" ]; then echo "taskbox ran tools by name, not by full path:"; /bin/cat "$HOME/shim-calls.log"; return 1; fi
   echo "PATH, which ssh and the rest, ~/.ssh and the shell files are as they were; no shim ran"
-}
-
-# The move from v3: a new admin user, with a password sudo asks for, who installs v3 as v3's install.sh asks.
-make_user() {
-  /usr/bin/sudo -n /usr/bin/true || { echo "the image's user needs sudo without a password"; return 1; }
-  TUSER="tbtest$(/usr/bin/od -An -N3 -tu4 /dev/urandom | /usr/bin/tr -d ' ')"
-  TPASS="$(/usr/bin/head -c 32 /dev/urandom | /usr/bin/base64 | /usr/bin/tr -dc 'A-Za-z0-9' | /usr/bin/cut -c1-16)Aa1"
-  /usr/bin/sudo -n /usr/sbin/sysadminctl -addUser "$TUSER" -password "$TPASS" -admin || return 1
-  /usr/bin/sudo -n /usr/sbin/createhomedir -c -u "$TUSER" > /dev/null || return 1
-  TTY_AS="/usr/bin/sudo -n /usr/bin/su -l $TUSER -c"
-  home="/Users/$TUSER"
-  /usr/bin/sudo -n /bin/mkdir -p "$home/shims"
-  for s in $SHIMS; do
-    printf '#!/bin/sh\necho "%s $*" >> "%s/shim-calls.log"\n[ -x "/usr/bin/%s" ] && exec "/usr/bin/%s" "$@"\nexit 127\n' "$s" "$home" "$s" "$s" | /usr/bin/sudo -n /usr/bin/tee "$home/shims/$s" > /dev/null
-    /usr/bin/sudo -n /bin/chmod 755 "$home/shims/$s"
-  done
-  printf 'export PATH="$HOME/shims:$PATH"\n' | /usr/bin/sudo -n /usr/bin/tee "$home/.zprofile" > /dev/null
-  for r in lastgood; do
-    /usr/bin/sudo -n /bin/mkdir -p "$home/$r"
-    /usr/bin/sudo -n /bin/cp "$KIT/$r/"* "$home/$r/"
-    /usr/bin/sudo -n /usr/bin/tar -xzf "$home/$r/"taskbox-v*.tar.gz -C "$home/$r"
-  done
-  /usr/bin/sudo -n /usr/sbin/chown -R "$TUSER:staff" "$home"
-  echo "made the admin user $TUSER, with shims for: $SHIMS"
-}
-
-# install.sh as a person types it, the password typed into sudo's prompt.
-install_release() {
-  r=$1
-  repo=$(/bin/cat "$KIT/$r/settings-repo")
-  pty_run "$LOGS/$r-install.tty" "cd ~/$r && sh taskbox/install.sh --settings $repo --guest-test" "Password for|$TPASS
-Type yes to|yes" || return 1
-  /usr/bin/grep -q 'Installed .* as a guest test' "$LOGS/$r-install.tty" || { echo "install.sh ended without saying the release was installed"; return 1; }
 }
 
 # The app: the image's user is the one logged in, as a person who installs taskbox is.
@@ -158,6 +88,11 @@ wait_for() {
 pkg_install() {
   /usr/bin/sudo -n /usr/sbin/installer -pkg "$1" -target / || return 1
   find_app
+}
+# What Installer and Gatekeeper ask of the pkg: Developer ID Installer, notarized (the ticket stapled, so no network).
+pkg_trusted() {
+  /usr/sbin/pkgutil --check-signature "$1" || return 1
+  /usr/sbin/spctl --assess --type install "$1" || { echo "Gatekeeper refuses $1"; return 1; }
 }
 # Scenario 1's checks: what the pkg placed, whose it is, and that the app alone registered the agent.
 placed_right() {
@@ -243,44 +178,12 @@ removed_all() {
   [ $ok -eq 0 ] && echo "Remove took away the app, the agent, the CLI link, Softnet, the account record, the receipt and this account's files"
   return $ok
 }
-# Scenario 5: v3 is on this Mac, as install.sh left it. What the candidate's pkg must take away.
-v3_parts() {
-  for f in /opt/taskbox /opt/taskbox-state /Library/LaunchDaemons/local.taskbox.* /Library/LaunchAgents/local.taskbox.* /etc/sudoers.d/taskbox* /etc/paths.d/taskbox; do
-    [ -e "$f" ] && echo "$f"
-  done
-  for a in com.apple/250.taskbox com.apple/240.taskbox-ws; do
-    [ -n "$(/usr/bin/sudo -n /sbin/pfctl -a "$a" -s rules 2>/dev/null)" ] && echo "pf rules in $a"
-  done
-  /bin/launchctl print system 2>/dev/null | /usr/bin/grep -o 'local\.taskbox\.[a-z-]*' | /usr/bin/sort -u
-}
-v3_installed() {
-  install_release lastgood || return 1
-  v3_parts > "$LOGS/v3.parts"
-  /bin/cat "$LOGS/v3.parts"
-  [ -s "$LOGS/v3.parts" ] || { echo "install.sh placed nothing this test knows to look for"; return 1; }
-  /usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '$2 >= 400 && $2 < 500' > "$LOGS/v3.accounts"
-  echo "taskbox v3 is installed; its accounts:"; /bin/cat "$LOGS/v3.accounts"
-  echo mine | /usr/bin/sudo -n /usr/bin/tee "/Users/$TUSER/mine.txt" > /dev/null
-}
-moved() {
-  ok=0
-  left=$(v3_parts)
-  [ -z "$left" ] || { echo "v3's parts still here after the pkg:"; echo "$left"; ok=1; }
-  r="$SUPPORT/moved-from-v3.txt"
-  [ -s "$r" ] || { echo "no $r: the person isn't told what was removed"; return 1; }
-  /bin/cat "$r"
-  /usr/bin/grep -q '^Removed:' "$r" || { echo "$r doesn't say what was removed"; ok=1; }
-  [ "$(/usr/bin/sudo -n /bin/cat "/Users/$TUSER/mine.txt")" = mine ] || { echo "a person's file in $TUSER's home changed"; ok=1; }
-  /usr/bin/id "$TUSER" > /dev/null || { echo "the person $TUSER who installed v3 lost their account"; ok=1; }
-  return $ok
-}
-
 MODE=${1:-}
-case "$MODE" in fresh|upgrade|move) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade|move"; exit 2 ;; esac
+case "$MODE" in fresh|upgrade) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade"; exit 2 ;; esac
 KIT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 LOGS="$KIT/logs/$MODE"
 /bin/mkdir -p "$LOGS"
-read -r CANDIDATE LASTGOOD APPFROM < "$KIT/versions"
+read -r CANDIDATE APPFROM < "$KIT/versions"
 FAILED=0
 FIX_BUG="This is a bug in the release: fix it and build a new candidate."
 CAND_PKG=$(/bin/ls "$KIT"/app/candidate/Taskbox-v*.pkg)
@@ -291,7 +194,7 @@ fresh)
   say "selftest fresh: v$CANDIDATE's pkg on a fresh Mac"
   step env-before "This is a bug in the self-test: report it." shims_for_me || { say "selftest fresh: failed"; exit 1; }
   say "scenario 1: a fresh install from the pkg"
-  if step install "$FIX_BUG" pkg_install "$CAND_PKG" && step placed "$FIX_BUG" placed_right && step agent "$FIX_BUG" agent_answers && step setup "$FIX_BUG" set_up; then
+  if step signed "$FIX_BUG The release run must leave a Developer ID signed, notarized pkg." pkg_trusted "$CAND_PKG" && step install "$FIX_BUG" pkg_install "$CAND_PKG" && step placed "$FIX_BUG" placed_right && step agent "$FIX_BUG" agent_answers && step setup "$FIX_BUG" set_up; then
     say "scenario 4: the basic commands"
     step commands "$FIX_BUG" app_commands "$CANDIDATE"
     say "scenario 6: the person's environment"
@@ -299,7 +202,7 @@ fresh)
     say "scenario 7: Remove"
     step remove "$FIX_BUG Remove must take away everything taskbox placed, and say what it removed." removed_all
   else
-    say "scenarios 4 and 6: not run, since the install failed"
+    say "scenarios 4, 6 and 7: not run, since the pkg or its install failed"
   fi ;;
 upgrade)
   say "selftest upgrade: candidate v$CANDIDATE, from the app v$APPFROM"
@@ -312,13 +215,6 @@ upgrade)
     else
       say "scenario 4: not run, since the update failed"
     fi
-  fi ;;
-move)
-  say "selftest move: v$LASTGOOD (taskbox v3) to v$CANDIDATE's pkg"
-  step user "The base image must let its user run sudo without a password and make users: pick another image in the self-test settings." make_user || { say "selftest move: failed"; exit 1; }
-  if step v3 "v$LASTGOOD's install.sh didn't finish in this VM: see its log." v3_installed; then
-    say "scenario 5: the pkg moves the Mac from v3"
-    step install "$FIX_BUG" pkg_install "$CAND_PKG" && step moved "$FIX_BUG The pkg must take v3's root parts away, say so, and leave a person's things." moved && step agent "$FIX_BUG" agent_answers
   fi ;;
 esac
 if [ $FAILED -eq 0 ]; then say "selftest $MODE: passed"; exit 0; fi

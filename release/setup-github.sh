@@ -40,9 +40,24 @@ on_exit() {
     printf 'STOPPED while %s (exit %s). This is a bug in release/setup-github.sh: report it with the lines above.\n' "$CURRENT" "$code" >&2
   fi
 }
-trap on_exit EXIT
-# try CMD ...: the command's own error shows live (it never holds a secret); a failure adds what to do.
-try() { "$@" || fail "the GitHub call didn't work (its message is above). Check you can administer $REPO (gh auth status, then gh repo view $REPO), then run this again: it sets the same values."; }
+ERRF=$(/usr/bin/mktemp)
+trap 'on_exit; /bin/rm -f "$ERRF"' EXIT
+# gh_run gh ARGS...: gh as it is, its own error shown live (it never holds a secret) and kept for why_gh.
+gh_run() { local c=0; "$@" 2> "$ERRF" || c=$?; /bin/cat "$ERRF" >&2; return "$c"; }
+# why_gh: what gh's last error means, so the fix is the right one (a 404 is not a missing permission).
+why_gh() {
+  case "$(/bin/cat "$ERRF")" in
+    *"needs the"*"scope"*) echo "this gh login lacks a scope: run the gh auth refresh command above" ;;
+    *"rate limit"*) echo "GitHub is rate-limiting this login: wait a few minutes (gh api rate_limit shows the reset), then run this again" ;;
+    *"HTTP 401"*|*"Bad credentials"*) echo "GitHub rejected this gh login: run gh auth login" ;;
+    *"HTTP 404"*|*"Not Found"*) echo "not found: that setting doesn't exist or is turned off on $REPO, or this login can't see the repo (gh repo view $REPO)" ;;
+    *"HTTP 403"*) echo "this login isn't allowed to do that: it needs admin rights on $REPO (gh auth status)" ;;
+    *"error connecting"*|*"dial tcp"*|*"no such host"*|*"timeout"*) echo "gh couldn't reach GitHub: check the network" ;;
+    *) echo "GitHub gave an answer this script doesn't know (above)" ;;
+  esac
+}
+# try CMD ...: a failure adds why and what to do.
+try() { gh_run "$@" || fail "the GitHub call didn't work (its message is above): $(why_gh); then run this again: it sets the same values."; }
 
 # Only from an up-to-date main (release/clone.ts); release/setup.ts checked it already when it runs this.
 if [ "${TASKBOX_CLONE_CHECKED:-}" != 1 ]; then
@@ -99,8 +114,8 @@ b64() {
 # put NAME VALUE: the value goes to gh on its standard input (printf is part of the shell: no process shows it).
 put() {
   step "storing the release secret $1"
-  printf '%s' "$2" | gh secret set "$1" --env release --repo "$REPO" > /dev/null ||
-    fail "GitHub didn't take the secret $1 (its message is above). Check you can administer $REPO (gh auth status, then gh repo view $REPO), then run this again: it sets the same values."
+  printf '%s' "$2" | gh_run gh secret set "$1" --env release --repo "$REPO" > /dev/null ||
+    fail "GitHub didn't take the secret $1 (its message is above): $(why_gh); then run this again: it sets the same values."
   echo "set $1"
 }
 
@@ -108,14 +123,14 @@ if [ "$MODE" = check ]; then
   PROBLEMS=0
   ok() { echo "  ok       $1"; }
   bad() { PROBLEMS=$((PROBLEMS + 1)); echo "  MISSING  $1"; }
-  read_gh() { gh "$@" || fail "GitHub didn't answer gh $1 $2 (its message is above). Check you can administer $REPO (gh auth status), then run this again."; }
+  read_gh() { gh_run gh "$@" || fail "GitHub didn't answer gh $1 $2 (its message is above): $(why_gh); then run this again."; }
   step "reading the release environment's secrets (names and dates only)"
   have=$(read_gh secret list --env release --repo "$REPO" --json name,updatedAt --jq '.[] | "\(.name) \(.updatedAt[0:10])"')
   for s in $SECRETS; do
     if line=$(grep "^$s " <<< "$have"); then ok "$s, set ${line#* }"; else bad "$s in the release environment: bash release/setup-github.sh stores it"; fi
   done
   step "reading the repo's secrets (names only)"
-  if grep -qx NAME_SEARCH <<< "$(read_gh secret list --repo "$REPO" --json name --jq '.[].name')"; then ok "NAME_SEARCH (the PR check's private word list)"; else bad "NAME_SEARCH: gh secret set NAME_SEARCH --repo $REPO < WORDS_FILE (one word a line)"; fi
+  if grep -qx NAME_SEARCH <<< "$(read_gh secret list --repo "$REPO" --json name --jq '.[].name')"; then ok "NAME_SEARCH (private words the PR check blocks from this public repo)"; else bad "NAME_SEARCH, the private words the PR check blocks from this public repo: gh secret set NAME_SEARCH --repo $REPO < WORDS_FILE (one word a line)"; fi
   step "reading the release environment's rules"
   if grep -qx 'tag v\*' <<< "$(read_gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')"; then ok "the release environment takes v* tags only"; else bad "the release environment's v* tag rule: bash release/setup-github.sh sets it"; fi
   step "reading the workflows' default token"
@@ -180,16 +195,16 @@ EOF
 tag_only() {
   local ids
   step "making the $1 environment take v* tags only"
-  ids=$(gh api "repos/$REPO/environments/$1/deployment-branch-policies" --jq '.branch_policies[] | select(.type == "tag" and .name == "v*") | .id') ||
-    fail "GitHub wouldn't list the $1 environment's tag rules (its message is above). Check you can administer $REPO, then run this again."
+  ids=$(gh_run gh api "repos/$REPO/environments/$1/deployment-branch-policies" --jq '.branch_policies[] | select(.type == "tag" and .name == "v*") | .id') ||
+    fail "GitHub wouldn't list the $1 environment's tag rules (its message is above): $(why_gh); then run this again."
   if [ -n "$ids" ]; then echo "the $1 environment takes v* tags already"; else try gh api -X POST "repos/$REPO/environments/$1/deployment-branch-policies" -f name='v*' -f type=tag > /dev/null; fi
 }
 tag_only release
 echo "set the release environment: v* tags only, no approval step"
 # main: PRs only, the CI checks passing, no force-push, no deletion.
 step "reading the repo's branch ruleset"
-id=$(gh api "repos/$REPO/rulesets" --jq '[.[] | select(.target == "branch") | .id][0] // empty') ||
-  fail "GitHub wouldn't list the repo's rulesets (its message is above). Check you can administer $REPO, then run this again."
+id=$(gh_run gh api "repos/$REPO/rulesets" --jq '[.[] | select(.target == "branch") | .id][0] // empty') ||
+  fail "GitHub wouldn't list the repo's rulesets (its message is above): $(why_gh); then run this again."
 checks=$(jq -n --arg c "$REQUIRED_CHECKS" '[$c | split(" ")[] | {context: .}]')
 rules=$(jq -n --argjson checks "$checks" '[{type:"deletion"},{type:"non_fast_forward"},{type:"pull_request",parameters:{allowed_merge_methods:["merge","squash","rebase"],dismiss_stale_reviews_on_push:false,require_code_owner_review:false,require_last_push_approval:false,required_approving_review_count:0,required_review_thread_resolution:false}},{type:"required_status_checks",parameters:{strict_required_status_checks_policy:false,required_status_checks:$checks}}]')
 # The branch ruleset there is keeps its name and branches; with none, a new one covers main.

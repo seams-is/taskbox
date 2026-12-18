@@ -118,7 +118,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
-          flags=(--draft --verify-tag --title "taskbox ${VERSION}" --notes "taskbox ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}.")
+          flags=(--draft --verify-tag --title "taskbox ${VERSION}" --notes "taskbox ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}. A Mac checks for updates hourly: run taskbox update on it to take this now.")
           [[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)
           gh release create "v${VERSION}" "${flags[@]}" "$out"/*
           {

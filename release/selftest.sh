@@ -1,15 +1,16 @@
 #!/bin/sh
-# The VM self-test of a release candidate: release/selftest.sh VERSION, from a checkout holding the tag
-# vVERSION. Run it before approving the release run; exit 0 means the candidate passed.
-# It builds the candidate and the last published release, signed by a key made for this run
-# (selftest-kit.ts), sends them over ssh to the Mac with selftest-mac.sh, which runs them in fresh macOS
-# VMs from the pinned image (selftest-guest.sh) and always deletes the VMs. Nothing is installed on the Mac.
+# The VM self-test of a release candidate: release/selftest.sh VERSION, from an up-to-date clone, once the release run
+# has left the draft of vVERSION and before bun release/publish.ts VERSION. Exit 0 means the candidate passed.
+# It downloads the draft's pkg and the last published release's pkg (selftest-kit.ts, with gh as publish.ts uses it:
+# the pkgs the release run signed and notarized, nothing built or signed here), sends them over ssh to the Mac
+# with selftest-mac.sh, which runs them in fresh macOS VMs from the pinned image (selftest-guest.sh) and always
+# deletes the VMs. Nothing is installed on the Mac.
 # Settings, asked for once and kept in ~/.config/taskbox/selftest:
 #   MAC    the ssh address of the account that runs the Mac's VMs, as ACCOUNT@HOST
 #   IMAGE  the pinned macOS image, NAME@sha256:DIGEST, which that account has pulled
 #   TART   Tart's path on the Mac
 set -u
-USAGE="Type release/selftest.sh VERSION, with VERSION the candidate's, like 3.0.0-rc.11."
+USAGE="Type release/selftest.sh VERSION, with VERSION the candidate's, like 4.0.0-rc.7."
 VERSION=${1:-}
 case "$VERSION" in
   v*) VERSION=${VERSION#v} ;;
@@ -50,9 +51,9 @@ trap '/bin/rm -rf "$WORK"' EXIT
 
 {
   echo "release self-test of v$VERSION on $MAC, from $IMAGE"
-  echo "building the kit ..."
+  echo "collecting the pkgs ..."
   if ! (cd "$HERE/.." && bun --no-install "$HERE/selftest-kit.ts" "$VERSION" "$WORK/kit"); then
-    echo "selftest v$VERSION: failed: the kit couldn't be built (above)"
+    echo "selftest v$VERSION: failed: the pkgs couldn't be collected (above)"
     exit 1
   fi
   /bin/cp "$HERE/selftest-mac.sh" "$HERE/selftest-guest.sh" "$WORK/kit/"
