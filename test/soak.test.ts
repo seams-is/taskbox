@@ -15,7 +15,7 @@ const WARM = LONG ? 200 : 40;
 const SAMPLE = LONG ? 10 : 1;
 // The heap is a sawtooth, rising 10-20 KB a turn for tens of turns before a drop, so the short soak's 20 turns
 // hold it only to a loose slope and catch a big leak (100 items kept a watch line); the long soak holds it to
-// 2 KB a turn and catches three items a watch line. Today, short: the slope 4-5 KB a turn, the leak 240-275 KB.
+// 2 KB a turn and catches three items a watch line. Today, short: the slope 4-9 KB a turn, the leak 170-275 KB.
 // Long (1,000 turns): the heap 9 MB, its slope 110-120 B a turn, the leak's 7.3-7.7 KB; resident 55-90 MB from
 // sample to sample, its halves' medians 3 MB down to 5 MB up (the short soak's within 3.4 MB), the leak's 9-17 MB.
 const HEAP_SLOPE = LONG ? 2_000 : 50_000;
@@ -45,8 +45,14 @@ const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length % 2 ? s[s.length >> 1]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2;
 };
-// The median of every pair's slope (Theil-Sen): one sample caught mid-burst doesn't move it.
-const slope = (s: Sample[]) => median(s.flatMap((a, i) => s.slice(i + 1).map((b) => (b.heap - a.heap) / (b.turn - a.turn))));
+// The heap's growth a turn, from its medians in the second half and the first of the samples (and the turns they
+// sit at): the heap also climbs about 1.3 MB over three or four samples and drops again, at a different turn on each
+// run, and a few samples caught in that move neither median, where they moved every pair's slope (Theil-Sen).
+const slope = (s: Sample[]) => {
+  const half = s.length >> 1;
+  const [a, b] = [s.slice(0, half), s.slice(half)];
+  return (median(b.map((x) => x.heap)) - median(a.map((x) => x.heap))) / (median(b.map((x) => x.turn)) - median(a.map((x) => x.turn)));
+};
 
 // After warm-up: the heap's slope in bytes a turn, and how far resident memory rose from the first half to the second.
 function flat(all: Sample[]) {

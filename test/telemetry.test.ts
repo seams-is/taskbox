@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { aboutLines } from "../src/shell/about.ts";
-import { footprint, other, read, vmRss } from "../src/shell/procstats.ts";
+import { other, read, vmRss } from "../src/shell/procstats.ts";
 import { APP_WARN_BYTES, BUCKETS_S, ENGINE_WARN_BYTES, METRICS, Recorder, resultOf, STUCK_MS } from "../src/shell/telemetry.ts";
 import { fromAppOnly, localHandler } from "../src/shell/service.ts";
 import { listen, request } from "../src/shell/socket.ts";
@@ -34,12 +34,25 @@ describe("this process's own figures", () => {
     if (process.platform === "darwin") {
       expect(a.footprint).toBeGreaterThan(1e6);
       expect(a.footprint).toBeLessThan(64e9);
-      const hold = new Float64Array(16e6).fill(1); // 128 MB, touched
-      expect(footprint()!).toBeGreaterThan(a.footprint! + 100e6);
-      expect(hold[0]).toBe(1);
     }
     // Elsewhere, RSS only.
     expect(read("win32")).not.toHaveProperty("footprint");
+  });
+
+  // In a child of its own: this file's tests run at once in one process, and what the others free or allocate
+  // between two readings moves the footprint by tens of MB. A child has nothing else running in it.
+  test("a footprint on macOS moves with memory this process holds", async () => {
+    if (process.platform !== "darwin") return;
+    const script = `import { footprint } from ${JSON.stringify(join(import.meta.dir, "..", "src", "shell", "procstats.ts"))};
+      Bun.gc(true);
+      const a = footprint();
+      const hold = new Float64Array(16e6).fill(1); // 128 MB, touched
+      console.log(JSON.stringify({ a, b: footprint(), x: hold[0] }));`;
+    const p = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "inherit" });
+    const out = JSON.parse(await new Response(p.stdout).text()) as { a: number; b: number; x: number };
+    expect(await p.exited).toBe(0);
+    expect(out.b).toBeGreaterThan(out.a + 100e6);
+    expect(out.x).toBe(1);
   });
 
   test("another process of this user's: a child this test starts, by its pid", async () => {

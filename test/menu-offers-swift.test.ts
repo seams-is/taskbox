@@ -57,6 +57,18 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
   return rep
 }
 
+// Draws until every switch is back in the column it began in (each answer is in, and a refusal's line is drawn),
+// not for a time: how long an answer takes is the runner's. Gives up after 60 s, and the test's checks say what it saw.
+@MainActor func settled(_ view: NSView, _ scale: Double, _ x0: Int, _ x1: Int, _ count: Int) -> NSBitmapImageRep {
+  let end = Date().addingTimeInterval(60)
+  while true {
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    let rep = draw(view, nil)
+    let ks = knobs(rep, scale)
+    if ks.count == count && ks.allSatisfy({ $0.x0 == x0 && $0.x1 == x1 }) || Date() > end { return rep }
+  }
+}
+
 @main struct Harness {
   @MainActor static func main() {
     NSApplication.shared.setActivationPolicy(.accessory)
@@ -97,7 +109,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     for i in found.indices {
       // Measured again before each click: a refusal's line moves the rows under it down.
-      let k = knobs(draw(view, nil), scale)[i]
+      let k = knobs(settled(view, scale, found[0].x0, found[0].x1, found.count), scale)[i]
       print("click \\(i) at \\(k)")
       let p = NSPoint(x: CGFloat(k.x0 + k.x1) / 2, y: view.bounds.height - CGFloat(k.y0 + k.y1) / 2)
       let event = { (type: NSEvent.EventType) in NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
@@ -110,7 +122,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
       window.sendEvent(up)
       RunLoop.main.run(until: Date().addingTimeInterval(1.5))
     }
-    RunLoop.main.run(until: Date().addingTimeInterval(2))
+    _ = settled(view, scale, found[0].x0, found[0].x1, found.count)
     rep = draw(view, CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil)
     print("after " + json(knobs(rep, scale)))
     print("red " + json(bands(rep, scale, red)))

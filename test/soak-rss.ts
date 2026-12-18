@@ -64,7 +64,10 @@ await box.agent.readPeers();
 const dir = mkdtempSync("/tmp/tb-soak-"); // short: the socket's path has a length limit
 process.on("exit", () => rmSync(dir, { recursive: true, force: true })); // also when a turn throws
 const sock = join(dir, "a.sock");
-const server = listen(sock, process.getuid!(), localHandler(box.agent, {} as never, fileBinding(join(box.dir, "binding.json"), join(box.dir, "none")), "4.0.0"), () => {});
+const handle = localHandler(box.agent, {} as never, fileBinding(join(box.dir, "binding.json"), join(box.dir, "none")), "4.0.0");
+// Every line the agent writes to a watcher, counted as it is queued: drained() waits for the watchers to have read that many.
+let sent = 0;
+const server = listen(sock, process.getuid!(), (req, write, end, take, peer) => handle(req, req.op === "watch" ? (v) => (sent++, write(v)) : write, end, take, peer), () => {});
 let lines = 0;
 let stopped = false;
 const kept: unknown[] = [];
@@ -76,12 +79,11 @@ const watchers = Array.from({ length: WATCHERS }, () =>
   }).catch(() => undefined),
 );
 
-// Real socket traffic settles on the event loop, not in microtasks: wait until the watchers have read every line.
+// Real socket traffic settles on the event loop, not in microtasks: wait until the watchers have read every line
+// the agent wrote, by count, not for a quiet spell (which a busy runner can outlast, sampling with lines unread).
 const drained = async () => {
-  let last = -1;
-  for (let quiet = 0, i = 0; quiet < 3 && i < 500; i++) {
-    quiet = last === lines ? quiet + 1 : 0;
-    last = lines;
+  for (const end = performance.now() + 60_000; lines < sent; ) {
+    if (performance.now() > end) throw new Error(`the watchers read ${lines} of ${sent} lines in 60 s`);
     await new Promise((r) => setTimeout(r, 1));
   }
 };
