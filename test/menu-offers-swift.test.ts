@@ -58,14 +58,17 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
 }
 
 // Draws until every switch is back in the column it began in (each answer is in, and a refusal's line is drawn),
-// not for a time: how long an answer takes is the runner's. Gives up after 60 s, and the test's checks say what it saw.
+// not for a time: how long an answer takes is the runner's. Gives up after 30 s, and the test's checks say what it saw.
 @MainActor func settled(_ view: NSView, _ scale: Double, _ x0: Int, _ x1: Int, _ count: Int) -> NSBitmapImageRep {
-  let end = Date().addingTimeInterval(60)
+  let end = Date().addingTimeInterval(30)
   while true {
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     let rep = draw(view, nil)
     let ks = knobs(rep, scale)
-    if ks.count == count && ks.allSatisfy({ $0.x0 == x0 && $0.x1 == x1 }) || Date() > end { return rep }
+    if ks.count == count && ks.allSatisfy({ $0.x0 == x0 && $0.x1 == x1 }) || Date() > end {
+      if ks.count != count || !ks.allSatisfy({ $0.x0 == x0 && $0.x1 == x1 }) { print("not settled after 30 s: " + json(ks)) }
+      return rep
+    }
   }
 }
 
@@ -109,7 +112,7 @@ func red(_ c: NSColor) -> Bool { c.redComponent - max(c.greenComponent, c.blueCo
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     for i in found.indices {
       // Measured again before each click: a refusal's line moves the rows under it down.
-      let k = knobs(settled(view, scale, found[0].x0, found[0].x1, found.count), scale)[i]
+      let k = knobs(draw(view, nil), scale)[i]
       print("click \\(i) at \\(k)")
       let p = NSPoint(x: CGFloat(k.x0 + k.x1) / 2, y: view.bounds.height - CGFloat(k.y0 + k.y1) / 2)
       let event = { (type: NSEvent.EventType) in NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
