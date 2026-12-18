@@ -19,7 +19,7 @@ set -euo pipefail
 REPO=seams-is/taskbox
 # What the release run needs, and the checks main takes changes only with: the one list of each.
 SECRETS="DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER DEVELOPER_ID_PROFILE"
-REQUIRED_CHECKS="app compiled test typecheck"
+REQUIRED_CHECKS="app compiled pr-check test typecheck"
 MODE=set
 case "${1:-}" in
   "") ;;

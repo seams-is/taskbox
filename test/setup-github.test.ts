@@ -46,7 +46,7 @@ case "$1" in
       "GET repos/seams-is/taskbox/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
       "GET repos/seams-is/taskbox/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
       "GET repos/seams-is/taskbox/rulesets/7")
-        if [[ "$all" == *enforcement* ]]; then echo "active deletion,non_fast_forward,pull_request,required_status_checks app,compiled,test,typecheck"
+        if [[ "$all" == *enforcement* ]]; then echo "active deletion,non_fast_forward,pull_request,required_status_checks app,compiled,pr-check,test,typecheck"
         elif [[ "$all" == *--jq\\ .name* ]]; then echo "Main rules"; else echo '{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}'; fi ;;
     esac
     ;;
@@ -82,8 +82,8 @@ function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: {
 // either required or named here as not, so the ruleset never lags CI. A required check is a job's name, which is its id
 // while the job sets no name of its own.
 describe("main's required checks and ci.yml", () => {
-  // Jobs that run on a PR and deliberately don't gate it: timing budgets, the long soak, and the PR-only secret and name scans.
-  const NOT_REQUIRED = ["bench", "soak", "pr-check"];
+  // Jobs that run on a PR and deliberately don't gate it: timing budgets and the long soak.
+  const NOT_REQUIRED = ["bench", "soak"];
   const root = join(import.meta.dir, "..");
   const required = (/^REQUIRED_CHECKS="([^"]*)"$/m.exec(readFileSync(join(root, "release", "setup-github.sh"), "utf8"))?.[1] ?? "").split(" ").filter(Boolean).sort();
   const ci = Bun.YAML.parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as { jobs: Record<string, { name?: string; if?: string }> };
@@ -243,7 +243,7 @@ describe("release/setup-github.sh", () => {
     const all = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" }, answers: () => [] });
     expect(all.out).toContain("GitHub: everything the release run needs is there.");
     expect(all.r.status).toBe(0);
-    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "workflow tokens read-only", "main: PRs only, app compiled test typecheck passing"]) expect(all.out).toContain(n);
+    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "workflow tokens read-only", "main: PRs only, app compiled pr-check test typecheck passing"]) expect(all.out).toContain(n);
     expect(all.secrets).toEqual({});
     expect(all.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);
     expect(all.calls).not.toContain("secret set");
