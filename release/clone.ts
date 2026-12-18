@@ -38,6 +38,8 @@ export async function cloneProblems(git: Git): Promise<string[]> {
   }
 
   if (name !== "main") return problems;
+  // Before this fetch: origin/main already ahead of main means an earlier pull fetched it and never moved main.
+  const earlier = Number((await git(["rev-list", "--count", "HEAD..origin/main"])).stdout.trim()) > 0;
   const fetch = await git(["fetch", "--quiet", "origin", "main"]);
   if (fetch.code !== 0) {
     problems.push(`git fetch origin main failed (${why(fetch)}): check the network and git remote -v, then run this again`);
@@ -51,7 +53,8 @@ export async function cloneProblems(git: Git): Promise<string[]> {
     problems.push(`main and origin/main have diverged (${plural(ahead, "commit")} ahead, ${behind} behind): main changes only by PR, so keep your commits on a branch (git branch my-work), then run git reset --keep origin/main`);
   } else if (ahead) {
     problems.push(`${plural(ahead, "commit")} ahead of origin/main: main changes only by PR, so keep them on a branch (git branch my-work), then run git reset --keep origin/main`);
-  } else if (behind) problems.push(`${plural(behind, "commit")} behind origin/main: run git pull --ff-only`);
+  } else if (behind && earlier) problems.push(`${plural(behind, "commit")} behind origin/main, and your last pull didn't finish (another fetch may have cut it short): run git pull --ff-only again`);
+  else if (behind) problems.push(`${plural(behind, "commit")} behind origin/main: run git pull --ff-only`);
   return problems;
 }
 

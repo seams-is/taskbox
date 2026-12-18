@@ -36,7 +36,7 @@ A Mac on v4.0.0-rc.5 downloads this by itself, then waits for an admin's approva
 
 At the Mac: open the Taskbox pkg its notice names, and an admin approves it in Installer.
 
-Over ssh, where Installer can't open: as an admin, run this, with ACCOUNT the Mac account taskbox runs as there:
+Over ssh, where Installer can't open: run \`taskbox update\` there first, which downloads this (a Mac checks only hourly, and without it the pkg isn't there yet). Then, as an admin, run this, with ACCOUNT the Mac account taskbox runs as there:
 
     sudo installer -pkg ~ACCOUNT/"Library/Application Support/taskbox/app/.pkg-v${version}/Taskbox-v${version}.pkg" -target /
 
@@ -78,7 +78,7 @@ export async function bridge(d: Deps, version: string): Promise<number> {
     const put = await putFeed(d, draft.feed);
     if ("problem" in put) d.out(`  FAILED ${CHANNEL} didn't take it: ${put.problem}. Put it up by hand: ${byHand(tag, REPO)}`);
     else d.out(`  PR: ${put.url} (merges itself once its CI has checked the signature, then deploys)`);
-    d.out(`published ${tag}: each Mac on rc.5 needs an admin's approval once, as it updates the VM network filter, which macOS protects; later updates install with no prompt. Over ssh, as an admin: sudo installer -pkg ~ACCOUNT/"Library/Application Support/taskbox/app/.pkg-v${version}/Taskbox-v${version}.pkg" -target / (ACCOUNT: the account taskbox runs as there), then log in there once if that account isn't (Screen Sharing works) so Taskbox opens again. The release notes say the same.`);
+    d.out(`published ${tag}: each Mac on rc.5 needs an admin's approval once, as it updates the VM network filter, which macOS protects; later updates install with no prompt. Over ssh, as an admin: sudo installer -pkg ~ACCOUNT/"Library/Application Support/taskbox/app/.pkg-v${version}/Taskbox-v${version}.pkg" -target / (ACCOUNT: the account taskbox runs as there; run taskbox update there first so the pkg is downloaded), then log in there once if that account isn't (Screen Sharing works) so Taskbox opens again. The release notes say the same.`);
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;

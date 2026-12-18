@@ -39,13 +39,14 @@ case "$1" in
     done
     n=$(ls "$FAKE/bodies" | wc -l | tr -d ' ')
     [ -z "$input" ] || cat > "$FAKE/bodies/$n-$method-\${path//\\//_}"
+    if [ -n "\${READ_ERR:-}" ] && [ "$method" = GET ]; then echo "$READ_ERR" >&2; exit 1; fi
     if [ -n "\${FAIL_API:-}" ] && [[ "$path" == *"$FAIL_API"* ]] && [ "$method" != GET ]; then echo "gh: HTTP 403 (fake)" >&2; exit 1; fi
     case "$method $path" in
       "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || { if [[ "$all" == *"(.type)"* ]]; then echo "tag v*"; else echo 41; fi; } ;;
       "GET repos/seams-is/taskbox/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
       "GET repos/seams-is/taskbox/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
       "GET repos/seams-is/taskbox/rulesets/7")
-        if [[ "$all" == *enforcement* ]]; then echo "active deletion,non_fast_forward,pull_request,required_status_checks app,compiled,test,typecheck"
+        if [[ "$all" == *enforcement* ]]; then echo "active deletion,non_fast_forward,pull_request,required_status_checks app,compiled,pr-check,test,typecheck"
         elif [[ "$all" == *--jq\\ .name* ]]; then echo "Main rules"; else echo '{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}'; fi ;;
     esac
     ;;
@@ -76,6 +77,28 @@ function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: {
   const bodies = Object.fromEntries(readdirSync(join(fake, "bodies")).map((n) => [n, readFileSync(join(fake, "bodies", n), "utf8")]));
   return { r, out: r.stdout + r.stderr, secrets, calls, bodies };
 }
+
+// The ruleset's required checks (REQUIRED_CHECKS in setup-github.sh) against ci.yml's pull-request jobs: a new job is
+// either required or named here as not, so the ruleset never lags CI. A required check is a job's name, which is its id
+// while the job sets no name of its own.
+describe("main's required checks and ci.yml", () => {
+  // Jobs that run on a PR and deliberately don't gate it: timing budgets and the long soak.
+  const NOT_REQUIRED = ["bench", "soak"];
+  const root = join(import.meta.dir, "..");
+  const required = (/^REQUIRED_CHECKS="([^"]*)"$/m.exec(readFileSync(join(root, "release", "setup-github.sh"), "utf8"))?.[1] ?? "").split(" ").filter(Boolean).sort();
+  const ci = Bun.YAML.parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as { jobs: Record<string, { name?: string; if?: string }> };
+  const onPr = Object.entries(ci.jobs).filter(([, j]) => j.if === undefined || j.if.includes("pull_request"));
+
+  test("the ruleset requires exactly ci.yml's pull-request jobs, less those named as not required", () => {
+    const jobs = onPr.map(([id, j]) => ({ id, check: j.name ?? id }));
+    expect(required.length).toBeGreaterThan(0);
+    expect(jobs.filter((j) => !NOT_REQUIRED.includes(j.id)).map((j) => j.check).sort()).toEqual(required);
+  });
+
+  test("every job named as not required is a pull-request job in ci.yml", () => {
+    expect(NOT_REQUIRED.filter((id) => !onPr.some(([job]) => job === id))).toEqual([]);
+  });
+});
 
 describe("release/setup-github.sh", () => {
   test("stores each secret from stdin, shows every step, and never prints or passes a secret as an argument", () => {
@@ -187,6 +210,28 @@ describe("release/setup-github.sh", () => {
     }
   });
 
+  test("--check says which GitHub error it was, not always no access", () => {
+    const cases: [string, string][] = [
+      ["gh: Not Found (HTTP 404)", "not found: that setting doesn't exist or is turned off"],
+      ["gh: API rate limit exceeded for user ID 1. (HTTP 403)", "rate-limiting this login"],
+      ['This API operation needs the "admin:org" scope. To request it, run:  gh auth refresh -h github.com -s admin:org', "lacks a scope"],
+      ["gh: Bad credentials (HTTP 401)", "gh auth login"],
+      ["gh: Must have admin rights to Repository. (HTTP 403)", "needs admin rights"],
+      ["error connecting to api.github.com", "couldn't reach GitHub"],
+    ];
+    for (const [err, say] of cases) {
+      const { r, out } = run({ args: ["--check"], env: { READ_ERR: err } });
+      expect({ err, status: r.status }).toEqual({ err, status: 1 });
+      expect({ err, said: out.includes(say) }).toEqual({ err, said: true });
+      if (!err.includes("admin rights")) expect(out).not.toContain("needs admin rights");
+    }
+  });
+
+  test("--check says what the name search is for", () => {
+    const { out } = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" } });
+    expect(out).toContain("NAME_SEARCH (private words the PR check blocks from this public repo)");
+  });
+
   test("nothing in the script hides a failure", () => {
     const text = readFileSync(SCRIPT, "utf8");
     expect(text).toContain("set -euo pipefail");
@@ -198,7 +243,7 @@ describe("release/setup-github.sh", () => {
     const all = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" }, answers: () => [] });
     expect(all.out).toContain("GitHub: everything the release run needs is there.");
     expect(all.r.status).toBe(0);
-    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "workflow tokens read-only", "main: PRs only, app compiled test typecheck passing"]) expect(all.out).toContain(n);
+    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "workflow tokens read-only", "main: PRs only, app compiled pr-check test typecheck passing"]) expect(all.out).toContain(n);
     expect(all.secrets).toEqual({});
     expect(all.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);
     expect(all.calls).not.toContain("secret set");

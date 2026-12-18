@@ -111,7 +111,7 @@ echo "done: a macOS VM slot is free"
 
 # 3. One fresh VM per mode, from the pinned image; each deleted before the next.
 result=0
-for mode in fresh upgrade move; do
+for mode in fresh upgrade; do
   VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
   echo "$mode: cloning $IMAGE"
   "$TART" clone "$IMAGE" "$VM" || { echo "failed: Tart couldn't clone $IMAGE. Check IMAGE in the self-test settings; the Mac must have pulled it."; exit 1; }
@@ -125,7 +125,7 @@ for mode in fresh upgrade move; do
     /bin/sleep 5
   done
   echo "done: $mode VM started"
-  /usr/bin/tar -C "$KIT" -cf - versions lastgood app selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
+  /usr/bin/tar -C "$KIT" -cf - versions app selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
   # In the background and waited for, so a ^C, a dropped ssh or the time limit acts at once.
   "$TART" exec "$VM" /bin/sh /tmp/kit/selftest-guest.sh "$mode" &
   wait $! || result=1

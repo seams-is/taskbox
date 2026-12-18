@@ -122,6 +122,15 @@ test("behind origin/main: pull", async () => {
   expect(await cloneProblems(w.git)).toEqual(["2 commits behind origin/main: run git pull --ff-only"]);
 });
 
+test("origin/main already ahead before the check's own fetch: the last pull didn't finish", async () => {
+  const w = world();
+  commit(w.other, "a");
+  sh(w.other, "push", "-q", "origin", "main");
+  // A pull's fetch moved origin/main, and the pull itself never moved main.
+  sh(w.clone, "fetch", "-q", "origin", "main");
+  expect(await cloneProblems(w.git)).toEqual(["1 commit behind origin/main, and your last pull didn't finish (another fetch may have cut it short): run git pull --ff-only again"]);
+});
+
 test("ahead of origin/main: keep the commits on a branch", async () => {
   const w = world();
   commit(w.clone, "mine");
