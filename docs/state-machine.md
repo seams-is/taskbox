@@ -267,6 +267,7 @@ stateDiagram-v2
 | P4 | unpair, peer-removed | paired | not-paired |
 | P5 | peer-answered | paired | key-changed |
 | P.read | peer-answered | paired | paired |
+| P.heard | peer-heard | paired | paired |
 | P.told | peer-told | paired | paired |
 | P6 | pair | key-changed | pairing |
 | P7 | forget | key-changed | not-paired |
@@ -290,7 +291,7 @@ stateDiagram-v2
 | Row | From | To | When |
 | --- | --- | --- | --- |
 | R1 | fresh | stale | no answer for 40 s, or this Mac cut off |
-| R2 | stale | fresh | answer |
+| R2 | stale | fresh | answer, or a signed message from it |
 | R3 | stale | offline | 3 min of this Mac awake and on its network, the network says peer offline or can't say (direct) |
 | R4 | stale | not-answering | 3 min of this Mac awake and on its network, Tailscale says peer online |
 | R5 | offline | fresh | answer |

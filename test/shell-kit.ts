@@ -159,13 +159,15 @@ export const replyOf = (r: Reply): Message & { unsigned?: true } => ("m" in r ? 
 export class Net {
   agents = new Map<string, Agent>();
   down = new Set<string>();
+  deaf = new Set<string>(); // a Mac that sends but takes nothing: its address answers no one
   tamper?: (e: Envelope) => Envelope;
   loseReplies = 0; // the next n replies are lost after the receiver acted
   sent: Envelope[] = [];
   transportFor(me: string): Transport {
     const reach = (address: string) => {
       const a = this.agents.get(address);
-      if (!a || this.down.has(address)) throw new Error("connection refused");
+      // A Mac that is down sends nothing either.
+      if (!a || this.down.has(address) || this.deaf.has(address) || this.down.has(me)) throw new Error("connection refused");
       return a;
     };
     return {

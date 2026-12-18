@@ -129,6 +129,9 @@ type Said = (body: Record<string, unknown>, extra?: Partial<Message>) => Promise
 // unsent: this Mac couldn't sign it, so it never left: the other Mac said nothing.
 export type Sent = { ok: true; key: string; body: Record<string, unknown> } | { ok: false; why: string; code?: Code; unreached?: boolean; unsigned?: boolean; unsent?: boolean };
 
+// How often a Mac's signed messages are told to the engine as proof it is alive: well inside the 40 s a read may be old.
+const HEARD_EVERY_MS = 5_000;
+
 export class Peers {
   private seen = new Seen();
   private pending = new Map<string, Pending>(); // pairing under way, by the other Mac's name
@@ -473,7 +476,16 @@ export class Peers {
     // Paired on the other Mac's screen but not confirmed here yet: say so, now that its signature checked, so it
     // doesn't take this Mac for unpaired.
     if (m.kind !== "pair-ask" && m.kind !== "pair-reveal" && this.a.model.peers[m.from]?.pairing === "pairing") return { reply: await reply(no(say("peer.still-pairing", { me, peer: m.from }), "still-pairing")) };
+    this.hear(m.from);
     return { m, key: o.key, say: reply };
+  }
+
+  // A message signed by a paired Mac's pinned key is proof it is alive (reach, observed.ts), as an answer to a read
+  // is. Told to the engine at most every HEARD_EVERY_MS, so a Mac that sends often costs nothing.
+  private hear(peer: string): void {
+    const p = this.a.model.peers[peer];
+    if (p?.pairing !== "paired" || !p.read || this.a.now - (p.read.heard ?? 0) < HEARD_EVERY_MS) return;
+    this.a.apply({ type: "peer-heard", peer });
   }
 
   private async answer(m: Message, key: string, reply: Said, from: string): Promise<Reply> {

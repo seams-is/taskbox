@@ -278,7 +278,7 @@ export interface Peer {
   codeSince?: number;
   asked?: boolean; // the other Mac asked: its person started this pairing there
   watchingSince: number;
-  read?: { at: number; protocol: number; status: StatusAnswer }; // observed: never stored
+  read?: { at: number; protocol: number; status: StatusAnswer; heard?: number }; // observed: never stored. heard: when it last sent this Mac a signed message (a request of its own), which proves it is there as an answer does
   // What this Mac sent there whose end it has told its person (P.read, P.told), the latest TOLD_KEPT: unset until
   // the first read.
   told?: string[];
@@ -454,6 +454,8 @@ export type Fact =
   | { type: "pair-asked"; peer: string; code: string; key: string; person?: string }
   | { type: "peer-answered"; peer: string; key: string; protocol: number; status: StatusAnswer }
   | { type: "peer-removed"; peer: string }
+  // A signed message from a paired Mac arrived: proof it is alive, as much as an answer to a read.
+  | { type: "peer-heard"; peer: string }
   // A paired Mac's word that something this Mac sent there ended (its tell): id and why, its own text.
   | { type: "peer-told"; peer: string; id: string; text: string }
   // This Mac's person key moved (rc.6): peer still pins the old one. lost: no handover can be made for it.

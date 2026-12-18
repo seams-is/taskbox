@@ -9,7 +9,7 @@ import notify
 import Sparkle
 
 @MainActor
-final class Updates: NSObject, SPUUpdaterDelegate {
+final class Updates: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
   static let shared = Updates()
   // The Darwin notification taskbox update posts (/usr/bin/notifyutil -p): a check now. Anyone may post it; it only checks.
   static let checkNowName = "is.seams.taskbox.check-for-updates"
@@ -21,7 +21,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   func start() {
     // A dev build names no feed (app/build.sh), so it never updates itself to a release.
     guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
-    controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+    controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: self)
     // Each start, this Mac checks at its own interval, 60 to 75 minutes, so Macs that wake or start together don't
     // all ask GitHub at the same moment, and the checks don't keep step with when a Mac is in use.
     controller?.updater.updateCheckInterval = Updates.interval(Double.random(in: 0..<1))
@@ -44,6 +44,23 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 
   func checkNow() {
     controller?.updater.checkForUpdatesInBackground()
+  }
+
+  // Gentle reminders (GentleReminder.swift): a menu-bar app's scheduled update is brought to the person's notice.
+  nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+
+  // Sparkle's user driver calls these on the main thread.
+  nonisolated func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
+    let userInitiated = state.userInitiated
+    MainActor.assumeIsolated { GentleReminder.willShow(userInitiated: userInitiated) }
+  }
+
+  nonisolated func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+    MainActor.assumeIsolated { GentleReminder.attended() }
+  }
+
+  nonisolated func standardUserDriverWillFinishUpdateSession() {
+    MainActor.assumeIsolated { GentleReminder.finished() }
   }
 
   // A candidate's channel: Sparkle offers items tagged beta only to an app that allows them.

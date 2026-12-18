@@ -153,6 +153,22 @@ describe("reading each other", () => {
     expect(a.agent.view().peers[0]!.headline?.word).toBe("Ready");
   });
 
+  // One Mac can't be reached from here, but it reaches this one: its signed messages are as good as its answers.
+  test("a Mac that is sending here stays Ready while this Mac's reads of it fail", async () => {
+    const { clock, net, a, b } = await pairedPair();
+    await pair(a, b);
+    await clock.advance(15_000);
+    net.deaf.add("mac-b");
+    await clock.advance(4 * 60_000);
+    const v = a.agent.view().peers[0]!;
+    expect(v.reach).toBe("fresh");
+    expect(v.headline?.word).toBe("Ready");
+    // Once it stops sending too, it goes quiet as before.
+    net.down.add("mac-b");
+    await clock.advance(40_000);
+    expect(a.agent.view().peers[0]!.reach).toBe("stale");
+  });
+
   test("a Mac that isn't paired reads nothing", async () => {
     const { clock, net, a, b } = await pairedPair();
     const c = mac("mac-c", { clock, net });
