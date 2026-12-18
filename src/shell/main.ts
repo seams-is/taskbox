@@ -984,7 +984,11 @@ export const DEFAULT_MEMORY_GB: Record<WorkKind, number> = { linux: 4, macos: 8,
 
 // taskbox run: the code goes first (its bytes, streamed), then the item; then it follows the log to the end,
 // brings the outputs back, and exits as the job did. A job that was refused, failed or was cancelled never exits 0.
-async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promise<number> {
+// --detach: taskbox's words go to stderr, as exec's do, and stdout is the job's id alone: id=$(taskbox run --detach ...).
+async function runJob(c: Ctx): Promise<number> {
+  const { now, flags, send, command = [] } = c;
+  const io: Io = flags.detach ? { ...c.io, out: c.io.err ?? c.io.out } : c.io;
+  const fail = (why: string) => (io.out(why), 1);
   const whole = flags["whole-mac"] === true;
   const workspace = whole || flags.workspace === true;
   const kind = (flags.kind ?? (whole ? "host" : undefined)) as WorkKind;
@@ -1037,7 +1041,7 @@ async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promis
     io.out(say("cli.run.workspace-next", { id, later }));
     return 0;
   }
-  if (flags.detach) return io.out(say("cli.run.detached", { id, later })), 0;
+  if (flags.detach) return io.out(say("cli.run.detached", { id, later })), c.io.out(id), 0;
   const end = await follow(io, now, id, on);
   if (!end) return 1;
   if (typeof flags.out === "string" && !(await outputs(io, now, id, flags.out, on, flags.force === true))) return 1;

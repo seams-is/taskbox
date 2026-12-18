@@ -208,10 +208,22 @@ describe("taskbox run", () => {
     const { a, b } = await paired();
     for (const [on, m] of [[[] as string[], a], [["the-box"], b]] as const) {
       const c = cliFor(a.agent, { cwd: "/" });
+      const err: string[] = [];
+      c.io.err = (l) => void err.push(l);
       noWait(c.io);
       const later = on.length ? ` ${on[0]}` : "";
       expect(await c.go("run", "--kind", "linux", "--id", "w1", ...(on.length ? ["--on", on[0]!] : []), "--detach", "--", "hold")).toBe(0);
-      expect(c.out.at(-1)).toBe(`taskbox job wait w1${later} waits for its end and exits as it did; taskbox job logs w1${later} follows its log; taskbox job outputs w1 DIR${later} brings back its out/ folder.`);
+      // stdout is the id alone (id=$(taskbox run --detach ...)); taskbox's words go to stderr, as exec's do.
+      expect(c.out).toEqual(["w1"]);
+      expect(err).toEqual([
+        "No code sent: this folder isn't in a git repo. --source DIR sends a folder.",
+        `w1 placed on ${on[0] ?? "this Mac"}.`,
+        `taskbox job wait w1${later} waits for its end and exits as it did; taskbox job logs w1${later} follows its log; taskbox job outputs w1 DIR${later} brings back its out/ folder.`,
+      ]);
+      // A refusal goes to stderr too, so $(...) holds nothing.
+      expect(await c.go("run", "--kind", "lasers", "--detach", "--", "hold")).toBe(1);
+      expect(c.out).toEqual(["w1"]);
+      expect(err.at(-1)).toMatch(/--kind/);
       expect(m.agent.model.items.w1?.state).toBe("running"); // the CLI has gone; the job runs on
       const w = cliFor(a.agent);
       noWait(w.io);
