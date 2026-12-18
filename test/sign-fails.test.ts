@@ -58,7 +58,7 @@ describe("a sign that fails", () => {
     const { a, log } = await failingSigns();
     const cli = cliFor(a.agent);
     expect(await cli.go("job", "logs", "j", "the-box")).toBe(1);
-    expect(cli.out.filter((l) => l.includes("didn't sign"))).toEqual([say("cli.follow.again", { why: DIDNT, id: "j", on: "the-box" })]);
+    expect(cli.out.filter((l) => l.includes("didn't sign"))).toEqual([say("cli.follow.again", { why: DIDNT, id: "j", on: "the-box", sub: "logs" })]);
     expect(unhandled).toEqual([]);
     closeLog(log);
   });

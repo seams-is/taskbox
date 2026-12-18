@@ -383,17 +383,26 @@ async function jobList(c: Ctx): Promise<number> {
   return 0;
 }
 
-async function jobShow(c: Ctx): Promise<number> {
+// The job a command names, from the Mac's open and last day's jobs, else asked for by id; or why it can't be read.
+type Named = { i: JobRow; id: string; on?: string; here: string; onText: string } | { why: string; unread?: { id: string; on?: string } };
+async function jobNamed(c: Ctx, sub: "show" | "wait"): Promise<Named> {
   const { on, ws, items, here, onText, older } = await jobSide(c);
   const id = ws[0];
-  if (!id) return c.fail(say("cli.job.usage-id", { sub: "show" }));
+  if (!id) return { why: say("cli.job.usage-id", { sub }) };
   let i = items.find((x) => x.id === id);
   if (!i) {
     const r = await older({ id });
-    if (!r.ok) return c.fail(r.why);
+    if (!r.ok) return { why: r.why, unread: { id, ...(on ? { on } : {}) } };
     i = r.items.find((x) => x.id === id);
   }
-  if (!i) return c.fail(say("cli.job.not-found", { id, mac: here, on: onText }));
+  if (!i) return { why: say("cli.job.not-found", { id, mac: here, on: onText }) };
+  return { i, id, ...(on ? { on } : {}), here, onText };
+}
+
+async function jobShow(c: Ctx): Promise<number> {
+  const j = await jobNamed(c, "show");
+  if ("why" in j) return c.fail(j.why);
+  const { i, id, on, here, onText } = j;
   // The checklist comes with its log, which only the Mac that sent it and the Mac that ran it may read. END: none
   // of the log's text, only where it stands.
   const r = await c.io.call({ op: "logs", id, offset: END, ...(on ? { on } : {}) });
@@ -410,6 +419,23 @@ async function jobShow(c: Ctx): Promise<number> {
   c.io.out(indent(say("cli.job.steps-note", { id, on: onText, verb: r.final === true ? say("cli.job.prints") : say("cli.job.follows") })));
   return 0;
 }
+
+// taskbox job wait: no log, only where the job stands, held by the agent until it moves; then how it ended,
+// and the exit status taskbox run would have given. A Mac that can't be asked now is waited for, as job logs does.
+async function jobWait(c: Ctx): Promise<number> {
+  const j = await jobNamed(c, "wait");
+  if ("why" in j && !j.unread) return c.fail(j.why);
+  const { id, on } = "why" in j ? j.unread! : j;
+  return exitOf(await follow(c.io, c.now, id, on, { from: END, sub: "wait" }));
+}
+
+// How taskbox run exits for a job that ended so (or undefined: it couldn't be followed): the job's own status
+// once done, else 1.
+const exitOf = (end: { state: string; reason?: string } | undefined): number => {
+  if (end?.state !== "done") return 1;
+  const exit = /^exit (\d+)$/.exec(end.reason ?? "");
+  return exit ? Number(exit[1]) : 0;
+};
 
 // job logs, outputs, cancel and end name a job first.
 async function jobWith(c: Ctx, sub: "logs" | "outputs" | "cancel" | "end"): Promise<number> {
@@ -698,6 +724,7 @@ export const COMMANDS: Command[] = [
   { name: "job list", args: "[MAC]", max: 1, flags: [{ name: "all" }], group: 2, help: () => say("cli.help.job-list"), run: jobList },
   { name: "job show", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-show"), run: jobShow },
   { name: "job logs", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-logs"), run: (c) => jobWith(c, "logs") },
+  { name: "job wait", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-wait"), run: jobWait },
   // not copy: the command's syntax
   { name: "job outputs", args: "ID DIR [MAC]", max: 3, flags: [{ name: "force" }], group: 2, help: () => say("cli.help.job-outputs"), run: (c) => jobWith(c, "outputs") },
   { name: "job cancel", args: "ID [MAC]", max: 2, group: 2, help: () => say("cli.help.job-cancel"), run: (c) => jobWith(c, "cancel") },
@@ -945,10 +972,7 @@ async function exec({ io, now, flags, send, command = [] }: Ctx, on?: string): P
     reason = `${say("cli.exec.ran-past", { timeout: typeof flags.timeout === "string" ? flags.timeout : "10m" })}${c.ok ? "" : say("cli.exec.cancel-failed", { why: whyOf(c) })}`;
     if (!flags.json) err(say("cli.exec.cancelled", { id, reason, cancelled: c.ok ? say("cli.exec.and-cancelled") : "" }));
     code = TIMED_OUT;
-  } else {
-    const exit = /^exit (\d+)$/.exec(end.reason ?? "");
-    code = end.state !== "done" ? 1 : exit ? Number(exit[1]) : 0;
-  }
+  } else code = exitOf(end);
   if (flags.json) io.out(JSON.stringify({ ok: true, mac: where, id, state, ...(reason ? { reason } : {}), exit: code, stdout: stdout.join("\n"), stderr: stderr.join("\n") }));
   return code;
 }
@@ -1017,9 +1041,7 @@ async function runJob({ io, now, flags, send, fail, command = [] }: Ctx): Promis
   const end = await follow(io, now, id, on);
   if (!end) return 1;
   if (typeof flags.out === "string" && !(await outputs(io, now, id, flags.out, on, flags.force === true))) return 1;
-  if (end.state !== "done") return 1;
-  const exit = /^exit (\d+)$/.exec(end.reason ?? "");
-  return exit ? Number(exit[1]) : 0;
+  return exitOf(end);
 }
 
 // Past any log's end: a log read that brings none of its text, only where the job stands and its checklist.
@@ -1053,7 +1075,7 @@ export function checklist(p: JobProgress, now: number): string[] {
 export const FOLLOW_QUIET_MS = 5_000;
 export const FOLLOW_LOST_MS = 15 * 60_000;
 const AGAIN_MS = [1_000, 2_000, 5_000, 15_000];
-async function patiently(io: Io, now: () => number, req: Record<string, unknown>, id: string, note: (l: string) => void, over?: () => boolean): Promise<Record<string, unknown>> {
+async function patiently(io: Io, now: () => number, req: Record<string, unknown>, id: string, note: (l: string) => void, over?: () => boolean, sub: "logs" | "wait" = "logs"): Promise<Record<string, unknown>> {
   const on = typeof req.on === "string" ? req.on : undefined;
   let gone: number | undefined;
   let said = false;
@@ -1065,7 +1087,7 @@ async function patiently(io: Io, now: () => number, req: Record<string, unknown>
       return r;
     }
     gone ??= asked;
-    if (now() - gone >= FOLLOW_LOST_MS) return { ok: false, lost: true, why: say("cli.follow.lost", { on, id, time: took(now() - gone) }) };
+    if (now() - gone >= FOLLOW_LOST_MS) return { ok: false, lost: true, why: say("cli.follow.lost", { on, id, sub, time: took(now() - gone) }) };
     if (!said && now() - gone >= FOLLOW_QUIET_MS) note(say("cli.follow.reconnecting", { on, id })), (said = true);
     await io.sleep(AGAIN_MS[Math.min(n, AGAIN_MS.length - 1)]!);
   }
@@ -1074,17 +1096,19 @@ async function patiently(io: Io, now: () => number, req: Record<string, unknown>
 // An item's log, followed until it ends: its final state and reason, or undefined when it can't be read.
 // A read that didn't reach the Mac is tried again (patiently) from the same offset, so no line comes twice.
 // streams: stderr lines (marked ERR, work/folder.ts) go to io.err; note: where taskbox's own words go (NOTE).
-async function follow(io: Io, now: () => number, id: string, on?: string, o: { over?: () => boolean; streams?: boolean; note?: (l: string) => void } = {}): Promise<{ state: string; reason?: string } | undefined> {
-  let offset = 0;
+// from: END follows where it stands and none of its log (job wait); sub: the job command that picks it up again.
+async function follow(io: Io, now: () => number, id: string, on?: string, o: { over?: () => boolean; streams?: boolean; note?: (l: string) => void; from?: number; sub?: "logs" | "wait" } = {}): Promise<{ state: string; reason?: string } | undefined> {
+  let offset = o.from ?? 0;
+  const sub = o.sub ?? "logs";
   let said = "";
   const note = o.note ?? io.out;
   for (;;) {
     if (o.over?.()) return { state: "timeout" };
     const asked = now();
-    const r = await patiently(io, now, { op: "logs", id, offset, wait: LOG_WAIT_MS, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) }, id, note, o.over);
+    const r = await patiently(io, now, { op: "logs", id, offset, wait: LOG_WAIT_MS, ...(o.streams ? { streams: true } : {}), ...(on ? { on } : {}) }, id, note, o.over, sub);
     if (!r.ok) {
       if (o.over?.()) return { state: "timeout" };
-      note(on && r.lost !== true ? say("cli.follow.again", { why: whyOf(r), id, on }) : whyOf(r));
+      note(on && r.lost !== true ? say("cli.follow.again", { why: whyOf(r), id, on, sub }) : whyOf(r));
       return undefined;
     }
     const text = String(r.text ?? "");

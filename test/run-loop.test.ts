@@ -203,6 +203,65 @@ describe("taskbox run", () => {
     expect(there.out.at(-1)).toMatch(/holds no mine from mac-a/);
   });
 
+  // run --detach returns at once; job wait holds no log, only where the job stands, and exits as run would have.
+  test.serial("run --detach, then job wait: here and on a paired Mac, the job's own status, no log", async () => {
+    const { a, b } = await paired();
+    for (const [on, m] of [[[] as string[], a], [["the-box"], b]] as const) {
+      const c = cliFor(a.agent, { cwd: "/" });
+      noWait(c.io);
+      const later = on.length ? ` ${on[0]}` : "";
+      expect(await c.go("run", "--kind", "linux", "--id", "w1", ...(on.length ? ["--on", on[0]!] : []), "--detach", "--", "hold")).toBe(0);
+      expect(c.out.at(-1)).toBe(`taskbox job wait w1${later} waits for its end and exits as it did; taskbox job logs w1${later} follows its log; taskbox job outputs w1 DIR${later} brings back its out/ folder.`);
+      expect(m.agent.model.items.w1?.state).toBe("running"); // the CLI has gone; the job runs on
+      const w = cliFor(a.agent);
+      noWait(w.io);
+      let n = 0;
+      const sleep = w.io.sleep;
+      w.io.sleep = async (ms) => {
+        await sleep(ms);
+        if (++n === 3) m.exec.ctx!.report({ type: "item-finished", id: "w1", result: "exit 3" });
+      };
+      expect(await w.go("job", "wait", "w1", ...on)).toBe(3);
+      expect(w.out).toEqual(["taskbox: w1 done: exit 3"]);
+      // Waited for once it has ended: how it ended, at once, and the same status.
+      const again = cliFor(a.agent);
+      expect(await again.go("job", "wait", "w1", ...on)).toBe(3);
+      expect(again.out).toEqual(["taskbox: w1 done: exit 3"]);
+    }
+    const c = cliFor(a.agent, { cwd: "/" });
+    expect(await c.go("run", "--kind", "linux", "--id", "f1", "--detach", "--", "fail-start")).toBe(0);
+    expect(await c.go("job", "wait", "f1")).toBe(1);
+    expect(c.out.at(-1)).toMatch(/^taskbox: f1 failed: /);
+    expect(await c.go("run", "--kind", "linux", "--id", "z1", "--", "exit-0")).toBe(0);
+    expect(await c.go("job", "wait", "z1")).toBe(0);
+    // An id it doesn't hold, or none: what to do.
+    expect(await c.go("job", "wait", "nope")).toBe(1);
+    expect(c.out.at(-1)).toBe("No nope on mac-a: taskbox job list --all lists every job it holds.");
+    expect(await c.go("job", "wait", "nope", "the-box")).toBe(1);
+    expect(c.out.at(-1)).toBe("No nope on the-box: taskbox job list --all the-box lists every job it holds.");
+    expect(await c.go("job", "wait")).toBe(1);
+    expect(c.out.at(-1)).toBe("taskbox job wait ID");
+  });
+
+  test.serial("job wait on a paired Mac that isn't answering: it waits for it, then for the job", async () => {
+    const { a, b, net } = await paired();
+    const c = cliFor(a.agent, { cwd: "/" });
+    expect(await c.go("run", "--kind", "linux", "--id", "w2", "--on", "the-box", "--detach", "--", "hold")).toBe(0);
+    const address = a.agent.shell.addresses["the-box"]!;
+    net.down.add(address);
+    const w = cliFor(a.agent);
+    noWait(w.io);
+    let n = 0;
+    const sleep = w.io.sleep;
+    w.io.sleep = async (ms) => {
+      await sleep(ms);
+      if (++n === 2) net.down.delete(address);
+      if (n === 4) b.exec.ctx!.report({ type: "item-finished", id: "w2", result: "exit 0" });
+    };
+    expect(await w.go("job", "wait", "w2", "the-box")).toBe(0);
+    expect(w.out.at(-1)).toBe("taskbox: w2 done: exit 0");
+  });
+
   test.serial("a refused or failed job never exits 0; a workspace says how to reach it and returns", async () => {
     const { a, b, net } = await paired();
     // The box as taskbox reaches it: its paired tailnet address, not its name.
