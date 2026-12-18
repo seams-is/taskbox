@@ -1,4 +1,4 @@
-// A fake world for release/publish.ts (and the rc.6 bridge, which runs it): a fake GitHub holding the release run's
+// A fake world for release/publish.ts: a fake GitHub holding the release run's
 // draft and the release channel's namespaces.json, the channel's feed.ts faked, fake Apple tools, and a fake sign_update that signs with a test key made here (as sign_update does, the
 // feed's signature appended as Sparkle's own block). No Keychain, no real key and no real tool is touched.
 import { generateKeyPairSync, sign } from "node:crypto";
@@ -25,7 +25,6 @@ export interface World {
   keychainKey?: "other"; // the login Keychain holds another Sparkle key
   typed?: string;
   feed?: string; // the draft's appcast.xml, when not the one the release run writes
-  extraAssets?: string[];
   channelKey?: "none" | "other" | "scheme"; // seams-is/releases' namespaces.json for taskbox: no key, another key, or another scheme
   channelDown?: boolean; // the channel can't be cloned
   feedSigned?: boolean; // the release's appcast.xml is signed already, as an earlier run uploaded it
@@ -65,7 +64,7 @@ export function publishWorld(o: World = {}) {
   const gh = async (a: string[]): Promise<Run> => {
     calls.push(["gh", ...a]);
     if (a[0] === "release" && a[1] === "view") {
-      const names = [...Object.keys(files), ...(o.extraAssets ?? [])].filter((n) => n !== o.missing);
+      const names = Object.keys(files).filter((n) => n !== o.missing);
       return ok(JSON.stringify({ isDraft: o.draft ?? true, assets: names.map((name) => ({ name })) }));
     }
     if (a[0] === "release" && a[1] === "download") {

@@ -91,7 +91,6 @@ describe("the release workflow", () => {
     expect(named("appcast").run).toContain('feed=$(plutil -extract SUFeedURL raw -o - app/Info.plist)');
     expect(named("The release").run).toContain('flags=(--draft --verify-tag');
     expect(named("The release").run).toContain('[[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)');
-    expect(named("The bridge").if).toBe("steps.check.outputs.bridge == 'true'");
     expect(steps.some((s) => s.uses?.includes("pages"))).toBe(false);
   });
 });

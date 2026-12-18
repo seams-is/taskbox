@@ -10,7 +10,7 @@ Run every release script from a clone of seams-is/taskbox on an up-to-date `main
 
 Every Mac's Taskbox.app reads that appcast with [Sparkle](https://sparkle-project.org) every hour, installs a newer release by itself and relaunches; the background process restarts on it once no job runs. With Install updates automatically off in Taskbox's settings (Sparkle's own setting), it shows the new release for the person to install instead. Check for Updates… in Taskbox's menu checks now. A candidate takes candidates and releases; a release, releases only. `taskbox update [MAC]` checks now: run it first to take a release before the hourly check, and before any `installer` command, which needs the pkg downloaded. A Mac takes only a feed signed by the Sparkle key it pins, never an unsigned one, so updates ship only from your Mac. Lose the key and Macs must reinstall from the pkg.
 
-The pkg is for a first install only: its one admin approval links `/usr/local/bin/taskbox` into the app, installs Softnet and records the Mac's account. It gives the app to that account where Sparkle can update it with no prompt: `/Applications` for an admin, `~/Applications` for a standard account (or one that keeps Taskbox there already). A Mac on rc.5 needs one admin approval to reach rc.6 (the pkg moves Softnet to a protected folder); after that updates install with no prompt.
+The pkg is for a first install only: its one admin approval links `/usr/local/bin/taskbox` into the app, installs Softnet and records the Mac's account. It gives the app to that account where Sparkle can update it with no prompt: `/Applications` for an admin, `~/Applications` for a standard account (or one that keeps Taskbox there already).
 
 `release/selftest.sh` and `release/selftest-person.sh` check a fresh install, the candidate's pkg over the last release, and approvals in fresh Tart VMs; run them on a candidate's draft before publishing it (`selftest.sh` takes the draft's pkg and the last release's from GitHub).
 
@@ -29,9 +29,3 @@ To abandon a release before it's published, at any point: `bun release/cancel.ts
 ## VM images
 
 Jobs, services and GitHub runners run Cirrus Labs' images, pinned by digest in `versions.json` (`images`). `bun scripts/pin-images.ts` pins each to its tag's digest today, without pulling; put the change in a PR, and run a real job on it before the release.
-
-## v4.0.0-rc.6 only: the bridge from taskbox's own updater
-
-Macs on rc.5 still update with taskbox's own updater, which takes a release only with a statement signed by the release key in `signers/allowed_signers`. While that file is in the tree, the run also puts that statement, unsigned, in the draft. Run `bun release/bridge.ts 4.0.0-rc.6` instead of `publish.ts`: it does the same checks, signs the statement with Touch ID too, and publishes. Then merge the PR that removes `signers/`.
-
-A Mac on rc.5 downloads rc.6 itself and waits for an admin (its notice names the pkg). One reached only remotely: run `taskbox update` on it first (it checks only hourly, and the pkg isn't there until it has downloaded), then as an admin over ssh, `sudo installer -pkg ~ACCOUNT/"Library/Application Support/taskbox/app/.pkg-v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.pkg" -target /` (`ACCOUNT`: the account taskbox runs as), then log in to it once with Screen Sharing so Taskbox opens again. The release notes say the same.

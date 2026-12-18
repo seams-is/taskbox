@@ -182,8 +182,8 @@ function running(s: StatusAnswer): string[] {
   ].filter(Boolean);
 }
 
-// rc.5 takes only a release with a statement signed by the release key, and only v4.0.0-rc.6 has one
-// (release/bridge.ts), so the pkg an rc.5 Mac waits on is always that one.
+// rc.5 takes only a release with a statement signed by the old release key, and only v4.0.0-rc.6 has one,
+// so the pkg an rc.5 Mac waits on is always that one.
 const BRIDGE_VERSION = "4.0.0-rc.6";
 // rc.5's admin check, said with the one command that installs its staged pkg: ~ACCOUNT is the home of the account
 // taskbox runs as there, whoever the admin is. An account name a shell would read as more never goes in it.
