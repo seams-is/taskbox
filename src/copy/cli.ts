@@ -29,11 +29,12 @@ export const CLI = {
   "cli.export.stopped": { kind: "progress", text: "This Mac sends its health and log nowhere now." },
   "cli.help.pause": { kind: "label", text: "stop starting work (--now also cancels what runs)" },
   "cli.help.resume": { kind: "label", text: "start work again" },
-  "cli.help.run": { kind: "label", text: "sends the git repo you're in at HEAD (or --source DIR), runs COMMAND in it, shows its log and exits with its exit status. What the job leaves in out/ comes back into DIR, never over a file already there (--force overwrites). --memory defaults to 4 (macOS 8); --image IMAGE (a registry reference) replaces the kind's default; --no-secrets: it never gets secrets; --detach: place it and return; --id ID names it. --private: only this Mac sees its steps, log and outputs (deleted once fetched, or 24 h after it ends); every Mac still sees that it runs, its size and who sent it. Not a sandbox: the Mac's own person could still look at its files while it runs." },
+  "cli.help.run": { kind: "label", text: "sends the git repo you're in at HEAD (or --source DIR), runs COMMAND in it, shows its log and exits with its exit status. What the job leaves in out/ comes back into DIR, never over a file already there (--force overwrites). --memory defaults to 4 (macOS 8); --image IMAGE (a registry reference) replaces the kind's default; --no-secrets: it never gets secrets; --detach: place it, print its id alone on stdout and return (taskbox job wait ID waits for it); --id ID names it. --private: only this Mac sees its steps, log and outputs (deleted once fetched, or 24 h after it ends); every Mac still sees that it runs, its size and who sent it. Not a sandbox: the Mac's own person could still look at its files while it runs." },
   "cli.help.run-whole": { kind: "label", text: "hold a whole Mac for GPU- or memory-heavy apps, in its separate whole-Mac account: reach it with Screen Sharing or ssh as that account" },
   "cli.help.job-list": { kind: "label", text: "open jobs and the last day's; --all: every job it still holds" },
   "cli.help.job-show": { kind: "label", text: "one job" },
   "cli.help.job-logs": { kind: "label", text: "a job's log, followed until it ends" },
+  "cli.help.job-wait": { kind: "label", text: "waits for a job to end, says how it ended and exits as taskbox run would: the job's exit status once done, else 1" },
   "cli.help.job-outputs": { kind: "label", text: "what it left in out/, into DIR; --force overwrites files there" },
   "cli.help.job-cancel": { kind: "label", text: "stop a job" },
   "cli.help.job-end": { kind: "label", text: "end a workspace" },
@@ -134,7 +135,7 @@ export const CLI = {
   "cli.run.whole-at": { kind: "label", text: ": reach it with Screen Sharing (vnc://{at}) or ssh {at}, as its whole-Mac account" },
   "cli.run.whole-remote": { kind: "label", text: ", as its whole-Mac account, over Screen Sharing or ssh" },
   "cli.run.workspace-next": { kind: "progress", text: "taskbox job show {id}{later} shows it; taskbox job end {id}{later} ends it." },
-  "cli.run.detached": { kind: "progress", text: "taskbox job logs {id}{later} follows it; taskbox job outputs {id} DIR{later} brings back its out/ folder." },
+  "cli.run.detached": { kind: "progress", text: "taskbox job wait {id}{later} waits for its end and exits as it did; taskbox job logs {id}{later} follows its log; taskbox job outputs {id} DIR{later} brings back its out/ folder." },
 
   // log, exec
   "cli.log.bad-since": { kind: "fix", text: "--since {since} isn't a time: use 90s, 30m or 2h" },
@@ -151,7 +152,7 @@ export const CLI = {
   "cli.exec.and-cancelled": { kind: "label", text: ": cancelled" },
 
   // job
-  "cli.job.usage": { kind: "fix", text: "taskbox job list, show, logs, outputs, cancel or end" },
+  "cli.job.usage": { kind: "fix", text: "taskbox job list, show, logs, wait, outputs, cancel or end" },
   "cli.job.usage-id": { kind: "fix", text: "taskbox job {sub} ID" },
   "cli.job.usage-outputs": { kind: "fix", text: "taskbox job outputs {id} DIR{on}: the folder its outputs go into" },
   "cli.job.nothing": { kind: "progress", text: "Nothing on {mac}." },
@@ -168,11 +169,11 @@ export const CLI = {
   "cli.checklist.more": { kind: "label", text: "… and {n} more {steps}, in its log" },
   "cli.checklist.step": { kind: "label", text: "step" },
   "cli.checklist.steps": { kind: "label", text: "steps" },
-  "cli.follow.again": { kind: "fix", text: "{why}. taskbox job logs {id} {on} follows it again." },
+  "cli.follow.again": { kind: "fix", text: "{why}. taskbox job {sub} {id} {on} follows it again." },
   // A paired Mac that stopped answering while its job is followed (main.ts patiently): asked again, then given up on.
   "cli.follow.reconnecting": { kind: "progress", text: "taskbox: {on} isn't answering just now; still trying. {id} runs on there by itself..." },
   "cli.follow.back": { kind: "progress", text: "taskbox: {on} answered again; carrying on with {id} from where it left off" },
-  "cli.follow.lost": { kind: "fix", text: "{on} hasn't answered for {time}, so this stopped waiting for {id}. It runs on there by itself: taskbox status shows when {on} is back, then taskbox job logs {id} {on} follows it again, and taskbox job outputs {id} DIR {on} brings its outputs back." },
+  "cli.follow.lost": { kind: "fix", text: "{on} hasn't answered for {time}, so this stopped waiting for {id}. It runs on there by itself: taskbox status shows when {on} is back, then taskbox job {sub} {id} {on} follows it again, and taskbox job outputs {id} DIR {on} brings its outputs back." },
   "cli.follow.ended": { kind: "progress", text: "taskbox: {id} {state}{reason}" },
   "cli.follow.asking": { kind: "progress", text: "taskbox: {id} is waiting for a person to approve it..." },
   "cli.follow.waiting": { kind: "progress", text: "taskbox: {id} is waiting for room..." },

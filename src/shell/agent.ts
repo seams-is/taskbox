@@ -928,13 +928,15 @@ export class Agent {
 
   // logOf, but a read with nothing new and the item not ended waits, at most wait ms (no more than LOG_WAIT_MS),
   // until its log grows or its state changes: a follow then asks again only when there is something to show.
+  // A read past the log's end (job wait's, job show's) wants none of it: only a state change answers it early.
   async logWhen(id: string, offset: number, asker = this.model.self.name, streams = false, wait = 0): Promise<LogChunk> {
     const first = this.logOf(id, offset, asker, streams);
     if (!first.ok || first.text || first.final || !(wait > 0)) return first;
+    const log = folderIn(this.itemDir(id)).log;
     await new Promise<void>((done) => {
       const stops = [
         this.d.clock.after(Math.min(wait, LOG_WAIT_MS), () => end()),
-        onLog(folderIn(this.itemDir(id)).log, () => end()),
+        ...(offset > sizeOf(log) ? [] : [onLog(log, () => end())]),
         this.watch(() => void (this.model.items[id]?.state !== first.state && end())),
       ];
       const end = () => {

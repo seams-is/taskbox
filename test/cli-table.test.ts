@@ -159,7 +159,7 @@ describe("refusing what a command doesn't take", () => {
     expect(a.out).toEqual(["4.0.0"]);
     const b = cli();
     expect(await b.go("job", "frob")).toBe(1);
-    expect(b.out).toEqual(["taskbox job list, show, logs, outputs, cancel or end"]);
+    expect(b.out).toEqual(["taskbox job list, show, logs, wait, outputs, cancel or end"]);
     const c = cli();
     expect(await c.go("vm")).toBe(1);
     expect(c.out).toEqual(["taskbox vm list [MAC], or taskbox vm stop VM [MAC]"]);
