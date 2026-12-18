@@ -5,9 +5,6 @@
 # draft with bun release/publish.ts VERSION, which signs the zip and the feed and puts the feed up on releases.seams.is.
 # Secrets live only in the release environment (runs from v* tags only), and only the steps that need one read it.
 # docs/release.md says how they are set.
-# The bridge (v4.0.0-rc.6 only): while signers/allowed_signers is in the tree, Macs on rc.5 still update with
-# taskbox's own updater, which takes a release only with a statement signed by that key (Touch ID). The run then
-# also writes that statement, unsigned; the owner runs bun release/bridge.ts VERSION, which signs it as well.
 
 name: release
 
@@ -40,7 +37,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: The version is a release's and the app's, and its tag is on main
-        id: check
         shell: bash
         run: |
           set -euo pipefail
@@ -57,7 +53,6 @@ jobs:
           echo "TEAM=$team" >> "$GITHUB_ENV"
           key=$(plutil -extract SUPublicEDKey raw -o - app/Info.plist)
           [ "$(printf '%s' "$key" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ] || { echo "::error::app/Info.plist pins no Sparkle key (SUPublicEDKey): put generate_keys's public key there by PR"; exit 1; }
-          if [ -f signers/allowed_signers ]; then echo "bridge=true" >> "$GITHUB_OUTPUT"; else echo "bridge=false" >> "$GITHUB_OUTPUT"; fi
       - uses: ./.github/actions/bun
       - name: The signing keychain (Developer ID Application and Installer)
         shell: bash
@@ -95,26 +90,8 @@ jobs:
           feed=$(plutil -extract SUFeedURL raw -o - app/Info.plist)
           if curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/published.xml" "$feed"; then published=("$RUNNER_TEMP/published.xml"); fi
           bun release/appcast.ts "$VERSION" "$zip" ${published[@]+"${published[@]}"} > "$RUNNER_TEMP/out/appcast.xml"
-      - name: The bridge, for Macs on rc.5 (only while signers/allowed_signers is in the tree)
-        if: steps.check.outputs.bridge == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/out"
-          files=()
-          prev=$(gh api "repos/${GH_REPO}/releases?per_page=100" --jq '[.[] | select(.draft == false) | select(any(.assets[]; .name == "signers-revokes.json"))][0].tag_name // empty')
-          if [ -n "$prev" ]; then gh release download "$prev" --pattern signers-revokes.json --dir "$RUNNER_TEMP/rv"; files+=("$RUNNER_TEMP/rv/signers-revokes.json"); fi
-          bun release/revokes.ts ${files[@]+"${files[@]}"} > "$out/signers-revokes.json"
-          bash release/tarball.sh "$GITHUB_SHA" "$out/taskbox-v${VERSION}.tar.gz"
-          pr=$(gh api "repos/${GH_REPO}/commits/${GITHUB_SHA}/pulls" | jq --arg sha "$GITHUB_SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)][0]')
-          number=$(jq -r .number <<<"$pr"); merged=$(jq -r .merged_at <<<"$pr"); title=$(jq -r .title <<<"$pr")
-          [ "$number" != "null" ] || { echo "::error::$GITHUB_SHA isn't the merge of a PR into main"; exit 1; }
-          bun release/draft.ts "$VERSION" "$GITHUB_SHA" "$(git rev-parse "${GITHUB_SHA}^{tree}")" "$out/taskbox-v${VERSION}.tar.gz" "$number" "$merged" "$title" "$out/Taskbox-v${VERSION}.pkg" "$out/signers-revokes.json" > "$out/statement.json"
-          cat "$out/statement.json"
       - name: The release, as a draft
         shell: bash
-        env:
-          BRIDGE: ${{ steps.check.outputs.bridge }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
@@ -127,6 +104,5 @@ jobs:
             echo '```'
             (cd "$out" && shasum -a 256 -- *)
             echo '```'
-            script=publish; [ "$BRIDGE" != true ] || script=bridge
-            printf '\nA draft: run `bun release/%s.ts %s` in Terminal, from an up-to-date clone, to check it, sign it and publish it.\n' "$script" "$VERSION"
+            printf '\nA draft: run `bun release/publish.ts %s` in Terminal, from an up-to-date clone, to check it, sign it and publish it.\n' "$VERSION"
           } >> "$GITHUB_STEP_SUMMARY"

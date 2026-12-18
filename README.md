@@ -8,8 +8,6 @@ Download `Taskbox-vX.Y.Z.pkg` from the [releases](https://github.com/seams-is/ta
 
 Taskbox opens in the menu bar and asks, in order: what this Mac shares, which account runs the work, and (with host jobs) which separate account whole-Mac work uses. It then ticks off the Mac's settings, Tailscale (recommended and optional: it opens Tailscale's installer only if you choose it; without it, Macs on the same network pair directly, with Add a Mac open on both, and macOS asks to allow Local Network access) and pairing. Updates install themselves, with no prompt and nothing typed in a terminal.
 
-**Upgrading from rc.5:** each Mac needs one admin approval (the pkg moves Softnet to a protected folder); after that updates install with no prompt. Choose **Hand over key** under Needs you once, so paired Macs keep trusting this Mac.
-
 - **One account per Mac:** taskbox runs as the account that installed it, while it's logged in. It never switches accounts, and adds none itself: for whole-Mac work, setup opens System Settings so you can add one.
 - **No macOS settings changed:** sleep, the firewall, updates and sharing stay as you set them. Taskbox shows each one that matters as a check, with a button that opens its Settings pane.
 - **FileVault on or off:** either works. A FileVault Mac that restarts waits at its unlock screen; the other Macs say so.

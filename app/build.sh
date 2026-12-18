@@ -78,11 +78,6 @@ sed -e "s/<string>VERSION</<string>$version</" -e "/CFBundleVersion/s/<string>$v
 [ "$kind" = release ] || /usr/bin/plutil -remove SUFeedURL "$app/Contents/Info.plist"
 sed -e "s/is\.seams\.taskbox\.agent/$id.agent/" -e "s/<string>is\.seams\.taskbox</<string>$id</" \
   "$here/is.seams.taskbox.agent.plist" > "$app/Contents/Library/LaunchAgents/$id.agent.plist"
-# The release keys the engine pins, and a change of them signed by the keys before, for the updater to check.
-mkdir -p "$app/Contents/Resources/signers"
-for f in allowed_signers transition.json transition.json.sig; do
-  [ ! -f "$repo/signers/$f" ] || cp "$repo/signers/$f" "$app/Contents/Resources/signers/"
-done
 /usr/bin/xattr -cr "$app"
 
 # A dev build is signed with this Mac's Apple Development certificate when the keychain has one. macOS lets a

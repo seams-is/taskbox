@@ -61,7 +61,6 @@ export interface Deps {
   tool(path: string, args: string[]): Promise<Run>; // Apple's own tools, by full path
   generateKeys(args: string[]): Promise<Run>; // Sparkle's generate_keys at its pin: the login Keychain
   setupGithub(args?: string[]): Promise<number>; // release/setup-github.sh, on this Terminal
-  root: string; // this clone
   bunVersion: string;
   bunPin: string;
   plist: string; // this clone's app/Info.plist
@@ -322,11 +321,6 @@ export async function check(d: Deps): Promise<number> {
     d.out("  NOTE     its offline backup can't be checked from here: keep the drive it is on somewhere safe");
   });
   await part("Developer ID identities", () => identities(d));
-  await part("the old release key (retired once v4.0.0-rc.6 is out)", async () => {
-    const left = [join(d.root, "signers", "allowed_signers"), join(homedir(), ".ssh", "taskbox-release")].filter((f) => d.exists(f));
-    for (const f of left) d.out(`  NOTE     still here: ${f} (docs/secrets.md says how to retire it)`);
-    if (!left.length) d.out("  ok       retired");
-  });
   await part("GitHub", async () => {
     if ((await d.setupGithub(["--check"])) !== 0) throw new Stop("release/setup-github.sh --check found something missing (above).");
   });
@@ -354,7 +348,6 @@ if (import.meta.main) {
     tool: (p, a) => spawn([p, ...a]),
     generateKeys: async (a) => inherit([(gk ??= await sparkleTool(root, "generate_keys", (l) => console.log(l))), ...a]),
     setupGithub: (a = []) => Bun.spawn(["/bin/bash", join(root, "release", "setup-github.sh"), ...a], { stdio: ["inherit", "inherit", "inherit"], env: { ...process.env, TASKBOX_CLONE_CHECKED: "1" } }).exited,
-    root,
     bunVersion: Bun.version,
     bunPin: versions.bun.version,
     plist: readFileSync(join(root, "app", "Info.plist"), "utf8"),

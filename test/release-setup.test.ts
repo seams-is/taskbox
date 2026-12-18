@@ -53,7 +53,6 @@ function world(o: { old?: string[]; keychain?: string; answers?: string[]; plist
       return { code: 0, stdout: "", stderr: "" };
     },
     setupGithub: async (a = []) => (github++, githubArgs.push(a), o.githubCheck ?? 0),
-    root: "/repo",
     bunVersion: "1.4.4",
     bunPin: "1.4.4",
     plist: o.plist ?? plist(KEY),
@@ -245,12 +244,11 @@ describe("setup.ts --check", () => {
     expect(w.out()).toContain("everything a release needs is here. Nothing was changed.");
   });
   test("each part that needs you says so, and the rest are still checked", async () => {
-    const w = world({ keychain: OTHER, ids: [`Developer ID Application: Owner (${TEAM})`], githubCheck: 1, files: ["/repo/signers/allowed_signers"] });
+    const w = world({ keychain: OTHER, ids: [`Developer ID Application: Owner (${TEAM})`], githubCheck: 1 });
     expect(await check(w.d)).toBe(1);
     const out = w.out();
     expect(out).toContain("MISSING  the Sparkle key in your login Keychain");
     expect(out).toContain("MISSING  your login Keychain has no Developer ID Installer identity");
-    expect(out).toContain("NOTE     still here: /repo/signers/allowed_signers");
     expect(out).toContain("MISSING  release/setup-github.sh --check found something missing");
     expect(out).toContain("3 parts need you (above). Nothing was changed.");
     expect(w.calls.filter(changing)).toEqual([]);

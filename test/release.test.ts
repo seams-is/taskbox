@@ -4,11 +4,11 @@
 // with a security key's signature (PROTOCOL.u2f): an sk-ecdsa-sha2-nistp256@openssh.com key, the
 // type the Secure Enclave key is to OpenSSH, whose P-256 private half lives only in memory.
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { skFlags } from "../src/shell/sshsig.ts";
-import { blobApplication, channelOf, compareVersions, describeStatement, NAMESPACE, onChannel, parseStatement, signerFingerprint, signerPrints, signersProblem, statementText, RELEASE_APP, verifyRelease, verifySigned, type VerifyDeps } from "../src/release.ts";
+import { blobApplication, channelOf, compareVersions, describeStatement, NAMESPACE, onChannel, parseStatement, signerFingerprint, statementText, RELEASE_APP, verifyRelease, verifySigned, type VerifyDeps } from "../src/release.ts";
 import { ASSET, realKeygen as real, sha, statementFor, TGZ } from "./release-fixture.ts";
 import { keyPair, sshsig } from "./sshsig.ts";
 import { tmp } from "./tmpclean.ts";
@@ -217,11 +217,5 @@ describe("the statement", () => {
       `  Tarball: taskbox-v3.0.1.tar.gz, SHA-256 ${ST.sha256}`,
       `  Asset:   tailscale-1.104.5.tar.gz, SHA-256 ${sha(ASSET)}`,
     ]);
-  });
-
-  test("the repo's own signers file pins one or two keys, with their fingerprints", async () => {
-    const text = readFileSync(join(import.meta.dir, "..", "signers", "allowed_signers"), "utf8");
-    expect(signersProblem(text)).toBeUndefined();
-    expect(signerPrints(text)).toEqual(["SHA256:6svEoyQYx/wAnyJMe9gNoIup7oa5Oq9DDOJz1MOVrGw"]);
   });
 });

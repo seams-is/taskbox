@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseSshsig } from "./shell/sshsig.ts";
 import { inVerifyFolder } from "./release/verifyfolder.ts";
-import { EMBEDDED } from "./shell/embedded.ts";
 import { sha256 } from "./shell/work/order.ts";
 type RunResult = { code: number; stdout: string; stderr: string };
 
@@ -226,7 +225,7 @@ export interface Installed {
 export interface VerifyInput {
   statement: Uint8Array;
   signature: Uint8Array;
-  // Neither: this engine's own pin.
+  // One of these: the signers file, or its text. Neither: no key is pinned.
   signers?: string;
   pinned?: string;
   workRoot: string; // never one an environment names
@@ -272,7 +271,7 @@ export async function verifyRelease(d: VerifyDeps, o: VerifyInput): Promise<Verd
   if (o.installed !== null && !parseVersion(o.installed.version)) return no("statement", words.installedNoVersion);
   let pinned: string;
   if (o.pinned !== undefined) pinned = o.pinned;
-  else if (o.signers === undefined) pinned = EMBEDDED["signers/allowed_signers"];
+  else if (o.signers === undefined) return no("signature", words.signersNoKey);
   else {
     try {
       pinned = readFileSync(o.signers, "utf8");

@@ -10,7 +10,7 @@ const REPO = join(import.meta.dir, "..");
 
 // Calls that open or list a path. A first word that is a repo path in a string is a self read.
 const OPENERS = new Set(["readdirSync", "readFileSync", "readdir", "readFile", "existsSync", "statSync", "lstatSync", "opendirSync", "openSync", "open", "createReadStream", "realpathSync", "readlinkSync", "accessSync", "file"]);
-const REPO_PATH = /^(\.\.?\/|src\/|templates\/|signers\/|test\/|versions\.json)/;
+const REPO_PATH = /^(\.\.?\/|src\/|templates\/|test\/|versions\.json)/;
 const PROCESS_OK = new Set(["arch", "env", "exit", "exitCode", "getuid", "getgid", "kill", "on", "once", "off", "pid", "platform", "stdin", "stdout", "stderr", "hrtime", "umask", "uptime", "nextTick", "cpuUsage", "memoryUsage"]);
 const BUN_OK = new Set(["gunzipSync", "gzipSync", "serve", "listen", "connect", "spawn", "spawnSync", "stdin", "stdout", "stderr", "sleep", "hash", "CryptoHasher", "FetchSession"]);
 // The entries bun runs, which read their own words as process.argv.slice(2) and nothing else of argv.
@@ -138,7 +138,7 @@ describe("the compiled engine reads nothing from disk about itself", () => {
       "if (Bun.main) 1;",
       "const a = Bun.argv[1];",
       "const s = process.argv[1];",
-      'readFileSync(join(dirname(process.execPath), "signers/allowed_signers"));',
+      'readFileSync(join(dirname(process.execPath), "versions.json"));',
       "const m = require(join(dir, f));",
       'const r = createRequire(x)("./y");',
       "const m = await import(name);",
@@ -186,10 +186,5 @@ describe("the compiled engine reads nothing from disk about itself", () => {
 describe("the engine's data files are read in when it is built", () => {
   test("each is the repo's file, byte for byte", () => {
     for (const [path, body] of Object.entries(EMBEDDED)) expect({ path, same: body === readFileSync(join(REPO, path), "utf8") }).toEqual({ path, same: true });
-  });
-
-  test("every signers file in the repo is one of them", () => {
-    const want = readdirSync(join(REPO, "signers")).map((f) => `signers/${f}`).sort();
-    expect(Object.keys(EMBEDDED).filter((k) => k.startsWith("signers/")).sort()).toEqual(want);
   });
 });
