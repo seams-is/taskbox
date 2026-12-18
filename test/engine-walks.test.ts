@@ -54,7 +54,7 @@ describe("failure walks", () => {
     tick(3 * M);
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "may be waiting for its disk to be unlocked: unlock the-box at its screen or through Screen Sharing" });
     b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: true } } } });
-    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "unlock the-box, then log in as builder there", more: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: unlock the-box at its screen or through Screen Sharing" });
+    expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Waiting for login", detail: "unlock the-box, then log in as builder there", more: "taskbox isn't running there. It runs while its account is logged in (switched away with Fast User Switching is fine). After a restart, or a crash of the Mac's login session, a FileVault Mac waits at its unlock screen until someone unlocks it: unlock the-box at its screen or through Screen Sharing" });
     const other = pair2();
     other.box.ok({ type: "facts", facts: { fileVault: false } });
     relay(other.box, other.b, BOX_KEY);
@@ -70,7 +70,7 @@ describe("failure walks", () => {
     tick(3 * M);
     b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: true } } } });
     const h = word(b.m, b.now, BOX)!;
-    expect(h).toMatchObject({ word: "Waiting for login", detail: "log in as builder on the-box", more: "taskbox runs only while its account is logged in on the-box: log in there" });
+    expect(h).toMatchObject({ word: "Waiting for login", detail: "log in as builder on the-box", more: "taskbox isn't running on the-box. Log in there to start it. It keeps running while its account is switched away with Fast User Switching. A restart, or a crash of the Mac's login session, needs a login", since: expect.any(Number) });
     expect(h.detail.length).toBeLessThan(40);
   });
 

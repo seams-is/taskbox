@@ -192,11 +192,11 @@ export const ENGINE = {
   "mac.offline-disk-sleeps": { kind: "fix", text: "may be waiting for its disk to be unlocked: {unlock}, or wake it (sleep is on)" },
   "mac.asleep": { kind: "fix", text: "asleep, or off (sleep is on): wake {mac}, or turn its sleep off in System Settings" },
   "mac.off": { kind: "fix", text: "off, asleep or off the network: check {mac} is on and signed in to Tailscale" },
-  "mac.login-disk": { kind: "fix", text: "taskbox runs only while its account is logged in there, and after a restart a FileVault Mac waits at its unlock screen until someone unlocks it: {unlock}" },
+  "mac.login-disk": { kind: "fix", text: "taskbox isn't running there. It runs while its account is logged in (switched away with Fast User Switching is fine). After a restart, or a crash of the Mac's login session, a FileVault Mac waits at its unlock screen until someone unlocks it: {unlock}" },
   "mac.login-as": { kind: "label", text: "as {account}" },
   "mac.login-short": { kind: "fix", text: "log in {who}on {mac}" },
   "mac.login-short-disk": { kind: "fix", text: "unlock {mac}, then log in {who}there" },
-  "mac.login": { kind: "fix", text: "taskbox runs only while its account is logged in on {mac}: log in there" },
+  "mac.login": { kind: "fix", text: "taskbox isn't running on {mac}. Log in there to start it. It keeps running while its account is switched away with Fast User Switching. A restart, or a crash of the Mac's login session, needs a login" },
   // Another version on a paired Mac (versionSkew), said even while the two still talk.
   "mac.version-behind": { kind: "fix", text: "{mac} runs taskbox {theirs}; this Mac runs {mine}: taskbox update {mac} brings it up to date" },
   "mac.version-ahead": { kind: "fix", text: "{mac} runs taskbox {theirs}; this Mac runs {mine}: taskbox update brings this Mac up to date" },
@@ -232,7 +232,7 @@ export const ENGINE = {
   "check.macos": { kind: "fix", text: "needs macOS 26 or later" },
   "check.clock": { kind: "fix", text: "a clock is off by more than 5 min: on the Mac whose clock is wrong, open System Settings, General, Date & Time, and turn on Set time and date automatically" },
   "check.tls-key": { kind: "fix", text: "this Mac's TLS key couldn't be read, so pairing and talking directly by address are off; Tailscale is unaffected. Make a new TLS key to set it aside and start again" },
-  "check.person-handover": { kind: "fix", text: "this Mac's approval key moved into Taskbox's protected keychain, and paired Macs still trust the old one: hand it over in Taskbox's menu, with Touch ID or the Mac's password, so they take approvals from here again" },
+  "check.person-handover": { kind: "fix", text: "paired Macs still trust this Mac's old approval key: choose Hand over key in Taskbox's menu, then use Touch ID or the Mac's password (over Screen Sharing, the password)" },
   "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one paired Macs know. If you didn't reset Taskbox's keys, don't accept it: unpair, then pair again. If you did, choose Accept new key in Taskbox's menu, with Touch ID or the Mac's password" },
   // taskbox's own warnings (src/shell/telemetry.ts): neither holds any work.
   "check.taskbox-memory": { kind: "fix", text: "taskbox's background process is using more than 250 MB of memory, which it never should: quit and reopen Taskbox, then run taskbox report and attach the file it saves to a new issue at {issues}" },
@@ -263,7 +263,7 @@ export const ENGINE = {
   "headline.check-unknown": { kind: "fix", text: "{mac} says its check \"{id}\" fails, which this Mac's taskbox doesn't know: update both to the same version (taskbox update {mac}, and taskbox update here), and taskbox check {mac} then says what to do" },
   // v4.0.0-rc.5's own updater, on its hop to rc.6: it raises check "admin" and waits. Its pkg is staged on that Mac,
   // in the home of the account taskbox runs as; the command names it (view.ts headline).
-  "check.admin-old": { kind: "fix", text: "Taskbox v{version} is ready on {mac}. It needs an admin's approval, once: it updates the VM network filter, which macOS protects. As an admin on {mac}, at that Mac or over ssh, run: {command} Then, if {account} isn't logged in at {mac}'s screen, log in once (Screen Sharing works) so Taskbox opens again" },
+  "check.admin-old": { kind: "fix", text: "Taskbox v{version} is ready on {mac}, and waits for an admin to approve it, once. It updates the VM network filter, which macOS protects. As an admin, at {mac} or over ssh, run: {command} Then, if {account} isn't logged in at {mac}'s screen, log in as {account} once (Screen Sharing works) so Taskbox opens again" },
   "check.admin-old-command": { kind: "label", text: "sudo installer -pkg ~{account}/\"Library/Application Support/taskbox/app/.pkg-v{version}/Taskbox-v{version}.pkg\" -target /" },
   "headline.finishing": { kind: "progress", text: "{n} finishing" },
   "headline.ready": { kind: "progress", text: "waiting for work" },

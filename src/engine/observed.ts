@@ -5,7 +5,7 @@ import type { Cut, Facts, Model, Peer, ReachState } from "./types.ts";
 
 export const REACH_TRANSITIONS = [
   { id: "R1", from: "fresh", to: "stale", trigger: "no answer for 40 s, or this Mac cut off" },
-  { id: "R2", from: "stale", to: "fresh", trigger: "answer" },
+  { id: "R2", from: "stale", to: "fresh", trigger: "answer, or a signed message from it" },
   { id: "R3", from: "stale", to: "offline", trigger: "3 min of this Mac awake and on its network, the network says peer offline or can't say (direct)" },
   { id: "R4", from: "stale", to: "not-answering", trigger: "3 min of this Mac awake and on its network, Tailscale says peer online" },
   { id: "R5", from: "offline", to: "fresh", trigger: "answer" },
@@ -25,12 +25,16 @@ export const awakeSince = (f: Facts, t: number, now: number) => now - t - [...(f
 // (Wi-Fi down, a captive portal) and no paired Mac has answered for 40 s. On the direct path it is never signed out,
 // only without a network address (not linked: shell host.ts merged). A Mac on a LAN with no internet whose
 // paired Macs still answer isn't cut off. Only while it has a paired Mac: alone, there is nobody to reach.
+// When a paired Mac was last known to be there: its last answer to a read, or its last signed message to this Mac,
+// whichever is later. Before any read, when this Mac began watching it.
+export const lastSign = (p: Peer): number => Math.max(p.read?.at ?? p.watchingSince, p.read?.heard ?? 0);
+
 export function cutOff(m: Pick<Model, "facts" | "peers">, now: number): Cut | undefined {
   const paired = Object.values(m.peers).filter((p) => p.pairing === "paired");
   if (!paired.length) return undefined;
   if (!m.facts.network.selfOnline) return "signed-out";
   if (m.facts.network.linked !== false) return undefined;
-  return paired.every((p) => now - (p.read?.at ?? p.watchingSince) >= STALE_MS) ? "no-network" : undefined;
+  return paired.every((p) => now - lastSign(p) >= STALE_MS) ? "no-network" : undefined;
 }
 
 // Reach exists only for a paired Mac. While this Mac is itself cut off every peer stays Stale, never Offline: its
@@ -40,7 +44,7 @@ export function cutOff(m: Pick<Model, "facts" | "peers">, now: number): Cut | un
 export function reach(p: Peer, f: Facts, now: number): ReachState | undefined {
   if (p.pairing !== "paired") return undefined;
   if (!f.network.selfOnline || f.cut) return "stale";
-  const since = p.read?.at ?? p.watchingSince;
+  const since = lastSign(p);
   if (now - since < STALE_MS && p.read) return compatible(p.read.protocol, PROTOCOL) ? "fresh" : "version-mismatch";
   if (awakeSince(f, since, now) < LOST_MS) return "stale";
   return f.network.peers[p.name] ? "not-answering" : "offline";

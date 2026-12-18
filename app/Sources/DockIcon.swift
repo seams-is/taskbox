@@ -6,6 +6,8 @@ import AppKit
 @MainActor
 enum DockIcon {
   private static var watching: [NSObjectProtocol] = []
+  // Set while a scheduled update waits for the person (GentleReminder.swift): the Dock icon stays until it is dealt with.
+  static var holding = false
 
   static func start() {
     guard watching.isEmpty else { return }
@@ -27,9 +29,12 @@ enum DockIcon {
     (w.isVisible || w.isMiniaturized) && w.styleMask.contains(.titled) && !w.styleMask.contains(.nonactivatingPanel)
   }
 
+  // In the Dock while a window is open, or while an update reminder is held.
+  nonisolated static func policy(windows: Int, holding: Bool) -> NSApplication.ActivationPolicy { windows == 0 && !holding ? .accessory : .regular }
+
   static func update(closing: ObjectIdentifier? = nil) {
     let open = NSApplication.shared.windows.filter { counts($0) && ObjectIdentifier($0) != closing }
-    let want: NSApplication.ActivationPolicy = open.isEmpty ? .accessory : .regular
+    let want = policy(windows: open.count, holding: holding)
     guard NSApplication.shared.activationPolicy() != want else { return }
     NSApplication.shared.setActivationPolicy(want)
     // Becoming a Dock app can leave the window behind the app in front: bring it forward.

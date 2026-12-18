@@ -1,7 +1,7 @@
 // What every Mac shows, derived from the states and never stored: the status answer a box gives its peers,
 // the headline (one of ten words, first rule that matches wins), what needs a person, and the alarms.
 import { capacity, CHECK_INFO, reasonText, stuckText, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
-import { awakeSince, reach } from "./observed.ts";
+import { awakeSince, lastSign, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
 import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
@@ -298,7 +298,7 @@ export interface View {
 // old in time this Mac was awake and on the tailnet: "lost contact". None while this Mac is itself cut off: that
 // outage is its own, and its banner says so. Other Macs' work and GitHub jobs there are theirs to watch.
 export function lostContact(p: Peer, f: Facts, now: number, me: string): string[] {
-  if (p.pairing !== "paired" || !p.read || f.cut || !f.network.selfOnline || awakeSince(f, p.read.at, now) < LOST_MS) return [];
+  if (p.pairing !== "paired" || !p.read || f.cut || !f.network.selfOnline || awakeSince(f, lastSign(p), now) < LOST_MS) return [];
   return p.read.status.items.filter((i) => i.from === me && !isFinal(i.state)).map((i) => i.id);
 }
 

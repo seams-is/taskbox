@@ -1140,6 +1140,8 @@ const pairingRows: Row[] = [
       judgeCut(c);
     },
   },
+  // It sent this Mac a signed message (a job, a status read): alive, whatever the last read of it said.
+  { id: "P.heard", dim: "pairing", on: ["peer-heard"], from: ["paired"], to: "paired", run: (c) => void (c.m.peers[c.key]!.read && (c.m.peers[c.key]!.read!.heard = c.now)) },
   // Its tell: what this Mac sent there ended. Said at once, and only once: a read that shows it later says nothing.
   {
     id: "P.told", dim: "pairing", on: ["peer-told"], from: ["paired"], to: "paired",

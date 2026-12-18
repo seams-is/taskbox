@@ -139,6 +139,7 @@ function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model,
     () => ({ type: pick(["cancel-pairing", "unpair", "forget"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), key: r() < 0.9 ? KEY_B : "other", protocol: pick([1, 1, 2, 4]), status: { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "asking"] as const), from: BOX, kind: "linux" }] } }),
+    () => ({ type: "peer-heard", peer: pick([MAC_B, MAC_C]) }),
   ];
   for (let i = 0; i < steps; i++) {
     // Now and then the clock leaps days on (a Mac asleep or off for a week or a month): finished work and its

@@ -699,6 +699,15 @@ describe("Pairing", () => {
     expect(b.m.peers[MAC_B]?.read?.status.items).toEqual([{ id: "j9", state: "running", from: BOX, kind: "linux" }]);
   });
 
+  test("P.heard: a paired Mac's signed message is noted once it has been read; before that it changes nothing", () => {
+    const b = paired(installed());
+    expect(b.ok({ type: "peer-heard", peer: MAC_B }).fired).toEqual(["P.heard(mac-b)"]);
+    expect(b.m.peers[MAC_B]?.read).toBeUndefined();
+    answer(b, MAC_B);
+    b.at(20 * S).ok({ type: "peer-heard", peer: MAC_B });
+    expect(b.m.peers[MAC_B]?.read?.heard).toBe(b.now);
+  });
+
   test("P.told: a paired Mac's tell of a job's end is kept, once", () => {
     const b = paired(installed());
     const r = b.ok({ type: "peer-told", peer: MAC_B, id: "j9", text: "exit 0" });

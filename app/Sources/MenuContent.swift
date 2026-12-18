@@ -117,6 +117,12 @@ struct MenuContent: View {
           CheckForUpdates()
         } else if GithubConnect.actions.contains(n.action) && on == nil {
           GithubConnect(action: n.action, org: s.github?.org ?? "", act: act)
+        } else if n.action == "Install as an admin", let c = AdminCommand.find(in: n.text) {
+          Button(Copy.appCopyCommand) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(c, forType: .string)
+            steps(Open.fix(n.action, mac: n.mac, here: on == nil))
+          }
         } else if !n.action.isEmpty {
           Button(n.action) { steps(Open.fix(n.action == "Update" ? Open.updateThere : n.action, mac: n.mac, here: on == nil)) }
         }

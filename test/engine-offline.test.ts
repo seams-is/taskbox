@@ -140,3 +140,27 @@ test("this Mac's minutes cut off are kept like sleeps: only those that can still
   expect(lap.m.facts.cutOff!.length).toBeLessThanOrEqual(8);
   expect(lap.m.facts.cutOff!.every((c) => c.ms >= 0)).toBe(true);
 });
+
+describe("a Mac that is talking to this one is there", () => {
+  test("its signed messages keep it Ready, never Offline or Waiting for login, though this Mac's reads of it go unanswered", () => {
+    const lap = laptop();
+    answer(lap, MAC_B, {});
+    // Four minutes of reads unanswered, but mac-b sends this Mac a message every 30 s.
+    for (let i = 0; i < 8; i++) {
+      turn(lap, 30 * S);
+      lap.ok({ type: "peer-heard", peer: MAC_B });
+      expect(reach(lap.m.peers[MAC_B]!, lap.m.facts, lap.now)).toBe("fresh");
+    }
+    expect(view(lap.m, lap.now).peers[0]!.headline!.word).not.toMatch(/Offline|Waiting for login/);
+  });
+  test("once it stops talking, it goes quiet as before: Offline after 3 min", () => {
+    const lap = laptop();
+    answer(lap, MAC_B, {});
+    lap.at(30 * S).ok({ type: "peer-heard", peer: MAC_B });
+    for (let i = 0; i < 20; i++) {
+      lap.at(15 * S).ok({ type: "facts", facts: { network: { selfOnline: true, peers: {} } } });
+      lap.tick();
+    }
+    expect(reach(lap.m.peers[MAC_B]!, lap.m.facts, lap.now)).toBe("offline");
+  });
+});

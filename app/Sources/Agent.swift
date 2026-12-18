@@ -45,9 +45,11 @@ enum Agent {
   // Sends one request; hands each answer line, made plain (Plain.swift), to `line` until it returns false or the
   // agent closes. Each line is read in an autorelease pool of its own: Foundation's JSON and regex leave objects in
   // the thread's pool, and the app's watch (Feed.follow) runs on a thread that never ends, whose pool never drains.
-  static func exchange(_ request: Data, timeout: Int = 0, line: (Data) -> Bool) throws {
+  // cut: given the socket once it is connected, and told before it is closed, so another thread can cut it, only while it is open.
+  static func exchange(_ request: Data, timeout: Int = 0, cut: Cut? = nil, line: (Data) -> Bool) throws {
     let fd = try connect(timeout: timeout)
-    defer { close(fd) }
+    defer { cut?.closed(); close(fd) }
+    cut?.opened(fd)
     var out = request
     out.append(0x0A)
     try out.withUnsafeBytes { raw in
@@ -73,14 +75,40 @@ enum Agent {
     }
   }
 
-  // One request and its first answer. Never throws: a failure comes back as { ok: false, why }.
+  // The socket of one ask, which its task's cancelling cuts: the background process sees the close and stops what
+  // it was doing for it (the Local Network wait of Add a Mac, src/shell/lan.ts dialTo). shutdown, not close:
+  // exchange closes the descriptor, once, when it ends.
+  final class Cut: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fd: Int32?
+    private var cut = false
+    func opened(_ fd: Int32) {
+      lock.lock(); defer { lock.unlock() }
+      self.fd = fd
+      if cut { shutdown(fd, SHUT_RDWR) }
+    }
+    func now() {
+      lock.lock(); defer { lock.unlock() }
+      cut = true
+      if let fd { shutdown(fd, SHUT_RDWR) }
+    }
+    // exchange is about to close the descriptor: nothing may cut it after (cut() while it's closed does nothing).
+    func closed() {
+      lock.lock(); defer { lock.unlock() }
+      fd = nil
+    }
+  }
+
+  // One request and its first answer. Never throws: a failure comes back as { ok: false, why }. Cancelling the
+  // calling task closes the socket, so the background process stops working for it.
   @MainActor static func ask(_ request: [String: Any]) async -> Reply {
     guard let data = try? JSONSerialization.data(withJSONObject: request) else { return Reply(why: Copy.appAgentCantWrite) }
-    return await Task.detached {
+    let cut = Cut()
+    return await withTaskCancellationHandler { await Task.detached {
       var got: Reply?
       do {
         // Setup's checks can take a while; nothing else comes near this.
-        try exchange(data, timeout: 120) { l in
+        try exchange(data, timeout: 120, cut: cut) { l in
           got = (try? JSONDecoder().decode(Reply.self, from: l)) ?? Reply(why: Copy.appAgentCantRead)
           return false
         }
@@ -92,7 +120,7 @@ enum Agent {
         return Reply(why: error.localizedDescription)
       }
       return got ?? Reply(why: Copy.socketCutOff)
-    }.value
+    }.value } onCancel: { cut.now() }
   }
 
   // An event for the engine, here or on the Mac named.

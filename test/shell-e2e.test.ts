@@ -51,6 +51,8 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
   expect(await here.cli(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e-2", "--on", "box", "--detach", "--", "long"])).toBe(0);
   await until(fm, "the long job to run, seen from here", () => here.agent.model.peers.box?.read?.status.items.some((i) => i.id === "e2e-2" && i.state === "running") === true);
   box.stop();
+  // A stopped Mac sends nothing: this harness's reading timers outlive stop(), so its sending is cut here.
+  (box.agent as unknown as { d: { transport: { post: () => Promise<never> } } }).d.transport.post = async () => { throw new Error("stopped"); };
   await until(fm, "lost contact", () => here.agent.view().alarms.some((a) => a.kind === "lost-contact" && a.peer === "box" && a.text.includes("running e2e-2:")), 400);
   expect(here.agent.view().peers[0]?.reach).not.toBe("fresh");
 }, 60_000);
