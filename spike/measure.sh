@@ -32,7 +32,7 @@ say "bun: real CLI for x64 (--target=bun-darwin-x64, fetches that runtime): $(se
   go build -ldflags='-s -w' -o "$B/drive" ./drive
   go build -o "$B/tb-go-unstripped" .
   GOCACHE=$T/gocache2 GOARCH=arm64 go build -ldflags='-s -w' -o "$B/tb-go-arm64.2" .
-  say "go: gofmt -l: $(gofmt -l . | tr '\n' ' ')"
+  say "go: gofmt -l: $(gofmt -l . | tr '\n' ' ')"; gofmt -d . | head -80
   say "go: vet: $(go vet ./... 2>&1 | tr '\n' ' ' || true)"
   say "go: modules (go list -m all): $(go list -m all | wc -l | tr -d ' ') ($(go list -m all | tr '\n' ' '))"
   say "go: non-std packages linked: $(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' . | tr '\n' ' ')"

@@ -133,28 +133,40 @@ func (a *agentState) sendLocked(e Event) string {
 	return ""
 }
 
-func (a *agentState) viewOf() map[string]any {
+type itemRow struct {
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Kind   string `json:"kind"`
+	Shape  string `json:"shape"`
+	From   string `json:"from"`
+	Since  int64  `json:"since"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type viewAnswer struct {
+	OK         bool           `json:"ok"`
+	Agent      string         `json:"agent"`
+	Name       string         `json:"name"`
+	Install    string         `json:"install"`
+	Version    string         `json:"version"`
+	Generation int            `json:"generation"`
+	View       map[string]any `json:"view"`
+	Items      []itemRow      `json:"items"`
+	Older      int            `json:"older,omitempty"`
+}
+
+var emptyView = map[string]any{"self": map[string]any{"word": "Ready"}, "offered": []any{}, "peers": []any{}, "needsYou": []any{}, "alarms": []any{}}
+
+func (a *agentState) viewOf() viewAnswer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now().UnixMilli()
 	shown, older := shownItems(a.m, now)
-	items := make([]map[string]any, 0, len(shown))
+	items := make([]itemRow, 0, len(shown))
 	for _, i := range shown {
-		row := map[string]any{"id": i.ID, "state": i.State, "kind": i.Kind, "shape": i.Shape, "from": i.From, "since": i.Since}
-		if r := waitingFor(a.m, i); r != "" {
-			row["reason"] = r
-		}
-		items = append(items, row)
+		items = append(items, itemRow{ID: i.ID, State: i.State, Kind: i.Kind, Shape: i.Shape, From: i.From, Since: i.Since, Reason: waitingFor(a.m, i)})
 	}
-	v := map[string]any{
-		"ok": true, "agent": version, "name": a.m.Self.Name, "install": a.m.Install.State, "version": a.m.Install.Version, "generation": a.m.Admission.Generation,
-		"view":  map[string]any{"self": map[string]any{"word": "Ready"}, "offered": []any{}, "peers": []any{}, "needsYou": []any{}, "alarms": []any{}},
-		"items": items,
-	}
-	if older > 0 {
-		v["older"] = older
-	}
-	return v
+	return viewAnswer{OK: true, Agent: version, Name: a.m.Self.Name, Install: a.m.Install.State, Version: a.m.Install.Version, Generation: a.m.Admission.Generation, View: emptyView, Items: items, Older: older}
 }
 
 func agent() {

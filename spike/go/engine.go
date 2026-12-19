@@ -132,21 +132,34 @@ func vmBudgetGB(ram int) int { return max(0, ram-max(4, (ram+3)/4)) }
 
 // room: computed.ts load + room, for the item rows' kinds.
 func room(m *Model, kind string, mem int) string {
-	per := map[string]int{}
-	used := 0
+	var macos, linux, host, used int
 	for _, i := range m.Items {
 		if isActive(i.State) {
-			per[i.Kind]++
+			switch i.Kind {
+			case "macos":
+				macos++
+			case "linux":
+				linux++
+			default:
+				host++
+			}
 			used += i.MemoryGB
 		}
 	}
-	if kind == "macos" && per["macos"] >= 2 {
+	per := host
+	switch kind {
+	case "macos":
+		per = macos
+	case "linux":
+		per = linux
+	}
+	if kind == "macos" && macos >= 2 {
 		return "macOS full"
 	}
 	if used+mem > vmBudgetGB(m.RAMGB) {
 		return "memory full"
 	}
-	if per[kind] >= m.Caps[kind] {
+	if per >= m.Caps[kind] {
 		return kind + " full"
 	}
 	return ""
