@@ -10,7 +10,6 @@ export const READ_EVERY_MS = 15 * S; // each Mac reads each paired Mac's status 
 export const LOG_WAIT_MS = 8 * S;
 export const STALE_MS = 40 * S; // no answer for 40 s: Stale, greyed with its age (peers.ts STALE_MS)
 export const LOST_MS = 3 * M; // no answer for 3 min: Offline or Waiting for login; items "lost contact"
-export const ASK_MS = 24 * H; // an Asking item nobody answers is Denied
 export const CODE_MS = 5 * M; // a pairing code is good for 5 min
 export const ENDING_MS = 15 * M; // cleanup's own deadline
 // After the executor's own check finds no room (W15), the item waits this long before it is tried again, doubling
@@ -50,8 +49,8 @@ export const hostReserveGB = (ramGB: number): number => Math.max(4, Math.ceil(ra
 export const vmBudgetGB = (ramGB: number): number => Math.max(0, ramGB - hostReserveGB(ramGB));
 export const MACOS_VM_LIMIT = 2; // Apple's limit per Mac
 
-// The protocol this engine speaks. A Mac speaks its own and the one before.
-export const PROTOCOL = 1;
+// The protocol this engine speaks. A Mac speaks its own and the one before. 2: machines are named by their ids.
+export const PROTOCOL = 2;
 export const compatible = (a: number, b: number) => Math.abs(a - b) <= 1;
 
 // "4.10.0" > "4.9.2"; a pre-release sorts before its release.

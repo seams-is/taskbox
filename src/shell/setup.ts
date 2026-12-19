@@ -152,7 +152,7 @@ const JUDGES: Record<Exclude<SetupStep, "installer">, Judge> = {
   },
   agent: async () => ({ state: "done", detail: say("setup.agent-done") }),
   // The engine pairs only an Installed Mac, so pairing follows setup rather than ending it.
-  pair: async ({ a }) => (Object.values(a.model.peers).some((p) => p.pairing === "paired") ? { state: "done", detail: say("setup.paired") } : { state: "skipped", detail: say("setup.pair-later") }),
+  pair: async ({ a }) => (Object.values(a.model.machines).some((p) => p.state === "ready") ? { state: "done", detail: say("setup.paired") } : { state: "skipped", detail: say("setup.pair-later") }),
 };
 
 // One pass: the pkg's stand-in (I1), then every step in order, each judged with the person's answers, stopping at

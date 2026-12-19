@@ -7,13 +7,14 @@ import { blockedBy, exportProblem, failingNow, reasonText, load, lowered, lowere
 import type { Code } from "./engine.ts";
 import { cutOff } from "./observed.ts";
 import {
-  ASK_MS, CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, LOST_MS, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
+  CODE_MS, CONNECT_CHECK_MS, CONNECT_MS, ENDING_MS, FILES_KEPT_MS, JOB_MAX_MS, KEPT_MAX, LOST_MS, NO_ROOM_MAX_MS, NO_ROOM_MS, KEPT_MS, PRIVATE_FILES_KEPT_MS, RUN_LEASE_MS, SERVICE_CHECK_MS, SERVICE_CLOSING_MS, SERVICE_MAX_MS, SERVICE_MIN_MS, SERVICE_START_MS, START_MS,
 } from "./time.ts";
-import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
+import type { Effect, Event, EventType, Item, ItemSpec, ItemState, JobProgress, Machine, Model, Need, NeedState, Service, ServiceSpec, ServiceState, SetupStep, StepState } from "./types.ts";
+import { machineId, personId } from "./ids.ts";
 import { ACTIVE, CONNECTING, FINAL, isCommand, isFinal, isOpenService, ITEM, JOB_STEP_STATES, NEED_STATES, NEEDS, QUEUED_MAX, RANDOM_ID, SERVICE_EXITS, SETUP_AFTER, SETUP_STEPS, STEP_NAME_MAX, STEP_STATES, STEPS_MAX, VM_MEMORY_MIN_GB, WORK_KINDS } from "./types.ts";
 
 type Trigger = EventType | "cascade";
-export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "pairing" | "box";
+export type RowDim = "install" | "setup" | "need" | "admission" | "item" | "service" | "warm" | "machine" | "box";
 export interface Cascade {
   to: "done" | "failed" | "cancelled" | "closed";
   reason: string;
@@ -22,7 +23,7 @@ export interface Ctx {
   m: Model; // the draft: a row writes its data here
   e: Event;
   now: number;
-  key: string; // the item id, VM, peer or setup step the row acts on; "" for the box
+  key: string; // the item id, VM, machine id or setup step the row acts on; "" for the box
   data?: Cascade;
   out: Effect[];
   go: (id: string, key: string, data?: Cascade) => void; // fire another declared row
@@ -46,10 +47,11 @@ export interface Row {
 
 type Of<T extends EventType> = Extract<Event, { type: T }>;
 const E = <T extends EventType>(c: Ctx) => c.e as Of<T>;
-const who = (c: Ctx) => (isCommand(c.e) ? c.e.by.mac : "taskbox");
+// Who sent the event (this machine for a fact), by id, and by name for the words a person reads.
+const who = (c: Ctx) => (isCommand(c.e) ? c.e.by.machine : c.m.self.id);
+export const nameOf = (m: Model, id: string): string => (id === m.self.id ? m.self.name : (m.machines[id]?.name ?? id));
+const whoName = (c: Ctx) => nameOf(c.m, who(c));
 const item = (c: Ctx) => c.m.items[c.key]!;
-// Only from this Mac itself, never from a paired Mac: what it offers, removal and pairing.
-const here = (why: string) => (c: Ctx) => (isCommand(c.e) && c.e.by.mac === c.m.self.name ? undefined : why);
 // A row whose "to" is KEEP leaves the state as it is and changes data only.
 export const KEEP = "=";
 
@@ -84,8 +86,8 @@ export function stateOf(m: Model, dim: RowDim, key: string): string {
       return m.services[key]?.state ?? "none";
     case "warm":
       return m.warm[key] ? "warm" : "none";
-    case "pairing":
-      return m.peers[key]?.pairing ?? "not-paired";
+    case "machine":
+      return m.machines[key]?.state ?? "none";
     case "box":
       return "box";
   }
@@ -124,8 +126,8 @@ export function setState(m: Model, dim: RowDim, key: string, to: string, now: nu
     case "warm":
       if (to === "none") delete m.warm[key];
       return;
-    case "pairing":
-      if (m.peers[key]) m.peers[key]!.pairing = to as Model["peers"][string]["pairing"];
+    case "machine":
+      if (m.machines[key]) m.machines[key]!.state = to as Model["machines"][string]["state"];
       return;
     case "box":
       return;
@@ -146,9 +148,9 @@ export const idle = (m: Model) => busyWith(m) === 0;
 function endAll(c: Ctx, cause: "cancel" | "interrupt", reason: string): void {
   for (const it of Object.values(c.m.items)) {
     const via: Record<string, string | undefined> =
-      cause === "cancel" ? { asking: "W5", waiting: "W7", starting: "W9", running: "W10" } : { asking: "W5", waiting: "W7", starting: "W14a", running: "W14b", ending: "W14c" };
+      cause === "cancel" ? { waiting: "W7", starting: "W9", running: "W10" } : { waiting: "W7", starting: "W14a", running: "W14b", ending: "W14c" };
     const id = via[it.state];
-    if (id) c.go(id, it.id, { to: cause === "cancel" || it.state === "asking" || it.state === "waiting" ? "cancelled" : "failed", reason });
+    if (id) c.go(id, it.id, { to: cause === "cancel" || it.state === "waiting" ? "cancelled" : "failed", reason });
   }
   if (cause === "cancel") closeServices(c, "closed", reason);
   else
@@ -184,7 +186,7 @@ const installRows: Row[] = [
       return open.length ? `steps-left: ${open.join(", ")}` : undefined;
     },
     run: (c) => {
-      c.m.admission = { state: "open", generation: c.m.admission.generation, since: c.now, by: c.m.self.name };
+      c.m.admission = { state: "open", generation: c.m.admission.generation, since: c.now, by: c.m.self.id };
       c.out.push({ do: "announce", what: "installed" });
     },
   },
@@ -202,13 +204,12 @@ const installRows: Row[] = [
     id: "I8", dim: "install", on: ["remove"], from: ["installed"], to: "removing",
     guard: (c) => {
       const e = E<"remove">(c);
-      if (e.by.mac !== c.m.self.name) return say("install.remove-here");
       if (!e.by.person) return say("install.remove-person");
       const n = busyWith(c.m);
       return n && !E<"remove">(c).now ? (n === 1 ? say("install.remove-running-one") : say("install.remove-running", { n })) : undefined;
     },
     run: (c) => {
-      endAll(c, "cancel", say("install.removed-by", { who: who(c) }));
+      endAll(c, "cancel", say("install.removed-by", { who: whoName(c) }));
       stopWarm(c, "removing");
       const everything = !!E<"remove">(c).everything;
       c.m.install.removal = { everything };
@@ -239,7 +240,7 @@ const installRows: Row[] = [
     id: "I11", dim: "install", on: ["set-up-again"], from: ["installed"], to: "setting-up",
     guard: (c) => {
       const e = E<"set-up-again">(c);
-      if (e.by.mac !== c.m.self.name || !e.by.person) return say("install.again-person");
+      if (!e.by.person) return say("install.again-person");
       // Only the user now at the Mac, and only once the bound account is gone: never a takeover of a live box.
       if (e.account.uid !== c.m.self.uid || c.m.self.uid === c.m.install.account?.uid || !e.boundAccountGone) return say("install.account-still-here", { name: String(c.m.install.account?.name) });
       return undefined;
@@ -438,8 +439,8 @@ const pause = (c: Ctx) => {
 const pausable = (c: Ctx) => (takesWork(c.m) ? undefined : say("install.not-set-up"));
 // Pause cancels only what runs: waiting items stay queued while paused.
 const endRunning = (c: Ctx) => {
-  for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: say("admission.paused-now", { who: who(c) }) });
-  closeServices(c, "closed", say("admission.paused-now", { who: who(c) }));
+  for (const it of Object.values(c.m.items)) if (it.state === "starting" || it.state === "running") c.go(it.state === "starting" ? "W9" : "W10", it.id, { to: "cancelled", reason: say("admission.paused-now", { who: whoName(c) }) });
+  closeServices(c, "closed", say("admission.paused-now", { who: whoName(c) }));
 };
 const admissionRows: Row[] = [
   { id: "A1", dim: "admission", on: ["pause"], from: ["open"], to: "paused", guard: pausable, run: pause },
@@ -478,14 +479,12 @@ function accepts(m: Model, s: ItemSpec, from: string): string | undefined {
   if (s.secrets && (o.noSecrets || s.noSecrets)) return say("item.no-secrets");
   // A chosen id could say what the job is about, and every Mac sees it.
   if (o.private && !RANDOM_ID.test(s.id)) return say("item.private-random-id", { mac: m.self.name });
-  if (from !== m.self.name && Object.values(m.items).filter((i) => i.from === from && (i.state === "asking" || i.state === "waiting")).length >= QUEUED_MAX)
-    return say("bounds.queue-full", { peer: from, me: m.self.name, max: QUEUED_MAX });
+  if (from !== m.self.id && Object.values(m.items).filter((i) => i.from === from && i.state === "waiting").length >= QUEUED_MAX)
+    return say("bounds.queue-full", { peer: nameOf(m, from), me: m.self.name, max: QUEUED_MAX });
   return undefined;
 }
-// Host work, the whole Mac included, from a paired Mac waits for a person here only when this Mac asks first.
-const needsPerson = (m: Model, s: ItemSpec, from: string) => m.settings.offers.ask && s.kind === "host" && from !== m.self.name;
 const create = (c: Ctx, s: ItemSpec, from: string): Item => {
-  const it: Item = { ...s, state: "waiting", holder: c.m.self.name, from, queuedAt: c.now, since: c.now, ran: false };
+  const it: Item = { ...s, state: "waiting", from, queuedAt: c.now, since: c.now, ran: false };
   // A box that makes every job private makes this one so; a job the sender made private stays so either way.
   if (s.private || c.m.settings.offers.private) it.private = true;
   else delete it.private;
@@ -524,12 +523,10 @@ const finish = (c: Ctx, reason: string) => {
   // A step still open as the job ends another way (cancelled, timed out, lost) is shown as stopped there.
   for (const s of it.progress?.steps ?? []) if (s.state === "doing") Object.assign(s, { state: "stopped", end: c.now });
   delete it.ending;
-  if (it.from !== c.m.self.name && it.from !== "github") c.out.push({ do: "tell", mac: it.from, id: it.id, text: reason });
+  if (it.from !== c.m.self.id) c.out.push({ do: "tell", machine: it.from, id: it.id, text: reason });
 };
-// An item is cancelled, ended or moved only by the Mac that placed it, or by the box that holds it.
 // Held after the executor found no room (W15), until its time is up or room frees.
 export const noRoomYet = (it: Item, now: number) => (it.noRoom && now < it.noRoom.until ? say("item.wait-no-room", { why: it.noRoom.why }) : undefined);
-const mayCancel = (c: Ctx) => (who(c) === item(c).from || who(c) === c.m.self.name ? undefined : say("item.only-sender", { from: item(c).from, id: c.key, me: c.m.self.name, type: c.e.type }));
 const endTo = (to: Cascade["to"]) => (c: Ctx) => (item(c).ending?.to === to ? undefined : "other-outcome");
 const pastLease = (c: Ctx) => (item(c).lease !== undefined && c.now > item(c).lease! ? undefined : "lease-current");
 // The Mac slept: a sleep is some time. Each deadline that was running moves on by it (W.woke, SV.woke).
@@ -538,49 +535,13 @@ const newestRunning = (m: Model) => Object.values(m.items).filter((i) => i.state
 
 const itemRows: Row[] = [
   {
-    id: "W1", dim: "item", on: ["submit"], from: ["none"], to: "asking",
-    guard: (c) => accepts(c.m, E<"submit">(c).item, who(c)) ?? (needsPerson(c.m, E<"submit">(c).item, who(c)) ? undefined : "allowed"),
-    run: (c) => {
-      const it = create(c, E<"submit">(c).item, who(c));
-      it.lease = c.now + ASK_MS;
-      c.out.push({ do: "ask-approval", id: it.id });
-    },
-  },
-  {
     id: "W2", dim: "item", on: ["submit"], from: ["none"], to: "waiting",
     guard: (c) => accepts(c.m, E<"submit">(c).item, who(c)),
     run: (c) => void create(c, E<"submit">(c).item, who(c)),
   },
-  {
-    // The same id again returns the same item: a lost reply is retried safely.
-    id: "W2.x", dim: "item", on: ["submit"], from: ALL_ITEM, to: KEEP,
-    guard: (c) => (item(c).from === who(c) ? undefined : say("item.id-taken", { id: c.key })),
-  },
-  {
-    // Only from this Mac's own person (SENDERS: approve and deny are here-only): never the Mac that sent the job.
-    id: "W3", dim: "item", on: ["approve"], from: ["asking"], to: "waiting",
-    guard: (c) => (E<"approve">(c).by.person ? undefined : say("item.approve-person")),
-    run: (c) => {
-      item(c).approvedBy = who(c);
-      delete item(c).lease;
-    },
-  },
-  {
-    // Asking first turned off here (or an update from when every Mac asked): pairing is the consent.
-    id: "W3", dim: "item", on: ["tick"], from: ["asking"], to: "waiting",
-    guard: (c) => (c.m.settings.offers.ask ? "asks-first" : undefined),
-    run: (c) => void delete item(c).lease,
-  },
-  { id: "W4", dim: "item", on: ["deny"], from: ["asking"], to: "denied", guard: (c) => (E<"deny">(c).by.person ? undefined : say("item.deny-person")), run: (c) => finish(c, say("item.denied-by", { who: who(c) })) },
-  { id: "W4", dim: "item", on: ["tick"], from: ["asking"], to: "denied", guard: pastLease, run: (c) => finish(c, say("item.no-answer")) },
-  { id: "W5", dim: "item", on: ["cancel"], from: ["asking"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, say("item.withdrawn", { who: who(c) })) },
-  { id: "W5", dim: "item", on: ["cascade"], from: ["asking"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
-  { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", guard: mayCancel, run: (c) => finish(c, say("item.cancelled", { who: who(c) })) },
-  {
-    id: "W7", dim: "item", on: ["move"], from: ["waiting", "asking"], to: "cancelled",
-    guard: (c) => mayCancel(c) ?? (E<"move">(c).to === c.m.self.name ? say("item.move-here") : undefined),
-    run: (c) => finish(c, say("item.moved", { mac: E<"move">(c).to })),
-  },
+  // The same id again returns the same item: a lost reply is retried safely. Only its sender's (engine.ts may).
+  { id: "W2.x", dim: "item", on: ["submit"], from: ALL_ITEM, to: KEEP },
+  { id: "W7", dim: "item", on: ["cancel"], from: ["waiting"], to: "cancelled", run: (c) => finish(c, say("item.cancelled", { who: whoName(c) })) },
   { id: "W7", dim: "item", on: ["cascade"], from: ["waiting"], to: "cancelled", run: (c) => finish(c, c.data!.reason) },
   {
     id: "W6", dim: "item", on: ["tick"], from: ["waiting"], to: "starting",
@@ -621,18 +582,18 @@ const itemRows: Row[] = [
       it.lease = c.now + RUN_LEASE_MS;
       if (it.shape === "job") it.deadline = c.now + JOB_MAX_MS;
       // The person here sees another Mac take this whole Mac, and how to end it.
-      if (it.wholeMac && it.from !== c.m.self.name)
-        c.out.push({ do: "notify", text: say("item.whole-mac-started", { from: it.from, id: it.id }) });
+      if (it.wholeMac && it.from !== c.m.self.id)
+        c.out.push({ do: "notify", text: say("item.whole-mac-started", { from: nameOf(c.m, it.from), id: it.id }) });
     },
   },
   // A private job's reason is the plain word: the executor's own words (its image, its code) stay in its log.
   { id: "W9", dim: "item", on: ["item-start-failed"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "failed", (!item(c).private && E<"item-start-failed">(c).why) || E<"item-start-failed">(c).reason) },
-  { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", say("item.cancelled", { who: who(c) })) },
+  { id: "W9", dim: "item", on: ["cancel"], from: ["starting"], to: "ending", run: (c) => toEnding(c, "cancelled", say("item.cancelled", { who: whoName(c) })) },
   { id: "W9", dim: "item", on: ["tick"], from: ["starting"], to: "ending", guard: pastLease, run: (c) => toEnding(c, "failed", "prestart") },
   { id: "W9", dim: "item", on: ["cascade"], from: ["starting"], to: "ending", run: (c) => toEnding(c, c.data!.to, c.data!.reason) },
   { id: "W10", dim: "item", on: ["item-finished"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", E<"item-finished">(c).result) },
-  { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "done", say("item.ended", { who: who(c) })) },
-  { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", guard: mayCancel, run: (c) => toEnding(c, "cancelled", say("item.cancelled", { who: who(c) })) },
+  { id: "W10", dim: "item", on: ["end"], from: ["running"], to: "ending", run: (c) => toEnding(c, "done", say("item.ended", { who: whoName(c) })) },
+  { id: "W10", dim: "item", on: ["cancel"], from: ["running"], to: "ending", run: (c) => toEnding(c, "cancelled", say("item.cancelled", { who: whoName(c) })) },
   { id: "W10", dim: "item", on: ["item-over-limit"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", E<"item-over-limit">(c).reason) },
   // Its VM, runner or process ended by itself: failed at once with the true reason, not at its lease.
   { id: "W10", dim: "item", on: ["item-lost"], from: ["running"], to: "ending", run: (c) => toEnding(c, "failed", `lost: ${E<"item-lost">(c).reason}`) },
@@ -708,7 +669,7 @@ const itemRows: Row[] = [
       delete c.m.warm[e.vm];
       // A GitHub job runs in the warm VM that took it: its kind and size are the VM's, and it is never whole-Mac.
       const { wholeMac: _, ...spec } = e.item;
-      const it = create(c, { ...spec, kind: w.kind, github: true, memoryGB: w.memoryGB }, "github");
+      const it = create(c, { ...spec, kind: w.kind, github: true, memoryGB: w.memoryGB }, c.m.self.id);
       it.vm = e.vm;
       it.ran = true;
       it.startedAt = c.now;
@@ -742,8 +703,7 @@ const itemRows: Row[] = [
   {
     // The Mac slept, and its VMs with it: no item times out for time the Mac slept. One that really ended
     // while it slept fails with its true reason when its executor says so (item-lost), not as timed out.
-    // Asking moves on too: nobody could answer this Mac while it slept.
-    id: "W.woke", dim: "item", on: ["woke"], from: ["asking", "starting", "running", "ending"], to: KEEP,
+    id: "W.woke", dim: "item", on: ["woke"], from: ["starting", "running", "ending"], to: KEEP,
     guard: (c) => asleep(c) ?? (item(c).lease === undefined ? "no-lease" : undefined),
     run: (c) => {
       const it = item(c);
@@ -843,7 +803,7 @@ const closedAs = (c: Ctx) => {
   const sv = svc(c);
   sv.reason = sv.ending!.reason;
   delete sv.ending;
-  if (sv.from !== c.m.self.name) c.out.push({ do: "tell", mac: sv.from, id: sv.id, text: sv.reason });
+  if (sv.from !== c.m.self.id) c.out.push({ do: "tell", machine: sv.from, id: sv.id, text: sv.reason });
 };
 // The time it asked for is time live: what Starting takes (an image's download, say) is given back to it.
 // Never more than its 24 h from now, whatever the clock did meanwhile.
@@ -854,13 +814,6 @@ const credit = (c: Ctx) => {
 };
 const svcPastLease = (c: Ctx) => (svc(c).lease !== undefined && c.now > svc(c).lease! ? undefined : "lease-current");
 const OPEN: readonly ServiceState[] = ["starting", "live"];
-// A service is extended or closed only by the Mac that asked for it, or by the box that runs it.
-const mayClose = (c: Ctx) => {
-  const from = svc(c).from;
-  const me = c.m.self.name;
-  if (who(c) === from || who(c) === me) return undefined;
-  return from === me ? say("service.only-starter", { id: c.key, from, type: c.e.type }) : say("service.only-starter-or", { id: c.key, from, me, type: c.e.type });
-};
 
 const serviceRows: Row[] = [
   {
@@ -875,7 +828,7 @@ const serviceRows: Row[] = [
     },
     run: (c) => {
       const s = E<"serve">(c).service;
-      const sv: Service = { ...s, state: "starting", holder: c.m.self.name, from: who(c), since: c.now, startedAt: c.now, until: c.now + s.forMs, vm: `tb-${s.id}`, lease: c.now + SERVICE_START_MS };
+      const sv: Service = { ...s, state: "starting", from: who(c), since: c.now, startedAt: c.now, until: c.now + s.forMs, vm: `tb-${s.id}`, lease: c.now + SERVICE_START_MS };
       c.m.services[s.id] = sv;
       c.out.push({ do: "start-service", id: sv.id, vm: sv.vm });
     },
@@ -910,8 +863,6 @@ const serviceRows: Row[] = [
   {
     id: "SV4", dim: "service", on: ["extend"], from: OPEN, to: KEEP,
     guard: (c) => {
-      const no = mayClose(c);
-      if (no) return no;
       const ms = E<"extend">(c).forMs;
       if (!Number.isFinite(ms) || ms <= 0) return say("service.extend-some");
       return svc(c).until + ms - c.now > SERVICE_MAX_MS ? say("service.extend-less") : undefined;
@@ -920,7 +871,7 @@ const serviceRows: Row[] = [
       svc(c).until += E<"extend">(c).forMs;
     },
   },
-  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", guard: mayClose, run: (c) => closeTo(c, "closed", say("service.closed-by", { who: who(c) })) },
+  { id: "SV5", dim: "service", on: ["close"], from: OPEN, to: "closing", run: (c) => closeTo(c, "closed", say("service.closed-by", { who: whoName(c) })) },
   { id: "SV.wait", dim: "service", on: ["tick"], from: ["starting"], to: KEEP, guard: (c) => (c.now > (svc(c).counted ?? svc(c).startedAt) ? undefined : "counted-to-now"), run: credit },
   { id: "SV6", dim: "service", on: ["tick"], from: OPEN, to: "closing", guard: (c) => (c.now >= svc(c).until ? undefined : "time-left"), run: (c) => closeTo(c, "closed", say("service.time-out")) },
   { id: "SV7", dim: "service", on: ["tick"], from: ["starting"], to: "closing", guard: svcPastLease, run: (c) => closeTo(c, "failed", say("service.never-live")) },
@@ -1022,34 +973,30 @@ const warmRows: Row[] = [
   },
 ];
 
-// --- Pairing ---------------------------------------------------------------------------------------------
+// --- Machines (the "paired" provider: added with the code on both screens) ---------------------------------
 
-const local = here(say("pair.here-only"));
-// Names taskbox gives its own senders: an item from "github" is GitHub's, so no Mac may pair under one.
-const RESERVED_NAMES = ["github", "taskbox"] as const;
+// A machine is its key: the id it is asked under must be the hash of the key the code covers.
 const pairable = (c: Ctx) => {
-  if (c.key === c.m.self.name) return say("pair.self");
-  if ((RESERVED_NAMES as readonly string[]).includes(c.key.toLowerCase()))
-    return say("pair.reserved", { name: c.key });
+  const e = E<"pair" | "pair-asked">(c);
+  if (c.key === c.m.self.id) return say("pair.self");
+  if (c.key !== machineId(e.key)) return say("pair.not-its-key", { peer: e.name });
   return takesWork(c.m) ? undefined : say("pair.set-up-first");
 };
 // The keys the code was computed over are kept with it: confirming pins those, never a key named later.
-// asked: the other Mac asked, so this one shows "MAC wants to pair"; both show the code and each person approves.
-const startPairing = (c: Ctx, e: { code: string; key: string; person?: string }, asked: boolean) => {
-  const p = c.m.peers[c.key] ?? { name: c.key, pairing: "not-paired" as const, watchingSince: c.now };
-  c.m.peers[c.key] = { ...p, code: e.code, codeSince: c.now, askedKey: e.key, ...(e.person ? { askedPerson: e.person } : {}), ...(asked ? { asked } : {}) };
-  if (!e.person) delete c.m.peers[c.key]!.askedPerson;
-  if (!asked) delete c.m.peers[c.key]!.asked;
+// asked: the other machine asked, so this one shows "MAC wants to pair"; both show the code and each person approves.
+const startPairing = (c: Ctx, asked: boolean) => {
+  const e = E<"pair" | "pair-asked">(c);
+  const was = c.m.machines[c.key];
+  c.m.machines[c.key] = { id: c.key, name: e.name.slice(0, 64), via: "paired", state: was?.state ?? "released", watchingSince: was?.watchingSince ?? c.now, code: e.code, codeSince: c.now, askedKey: e.key, ...(e.person ? { askedPerson: e.person } : {}), ...(asked ? { asked } : {}) };
   c.out.push({ do: "show-code", peer: c.key, code: e.code, asked });
 };
-// Each job this Mac sent that a paired Mac's read shows ended, told once (the box's own tell is only a hint): a
-// Mac that was offline or asleep as its job ended learns of it from the first read after it's back. Those ended
-// before the first read since pairing (or since this Mac was updated) are taken as told: old news.
-// The box's own tell (P.told) says it at once, when it gets here; this is for when it didn't. The latest TOLD_KEPT
-// are kept: far more than a status's last day of jobs holds.
+// Each job this machine sent that a ready machine's read shows ended, told once (that machine's own tell is only a
+// hint): a machine that was offline or asleep as its job ended learns of it from the first read after it's back.
+// Those ended before the first read since pairing (or since this machine was updated) are taken as told: old news.
+// The latest TOLD_KEPT are kept: far more than a status's last day of jobs holds.
 const TOLD_KEPT = 1000;
-const told = (c: Ctx, p: Model["peers"][string]) => {
-  const me = c.m.self.name;
+const told = (c: Ctx, p: Machine) => {
+  const me = c.m.self.id;
   const ended = (p.read?.status.items ?? []).filter((i) => i.from === me && isFinal(i.state));
   if (!p.told) return void (p.told = ended.map((i) => i.id).slice(-TOLD_KEPT));
   const fresh = ended.filter((i) => !p.told!.includes(i.id));
@@ -1070,107 +1017,80 @@ const judgeCut = (c: Ctx) => {
   }
 };
 
-const unpaired = (c: Ctx) => {
-  const p = c.m.peers[c.key];
-  if (!p) return;
-  delete p.key;
-  delete p.personKey;
-  delete p.newKey;
-  delete p.handover;
-  delete p.code;
-  delete p.codeSince;
-  delete p.askedKey;
-  delete p.askedPerson;
-  delete p.asked;
-  delete p.read;
-  delete p.told;
+// Released: what pairing pinned goes, and the record stays to show it was there.
+const released = (c: Ctx) => {
+  const { id, name, via, watchingSince } = c.m.machines[c.key]!;
+  c.m.machines[c.key] = { id, name, via, state: "released", watchingSince };
 };
-const pairingRows: Row[] = [
-  { id: "P1", dim: "pairing", on: ["pair"], from: ["not-paired"], to: "pairing", guard: (c) => local(c) ?? pairable(c), run: (c) => startPairing(c, E<"pair">(c), false) },
-  { id: "P1", dim: "pairing", on: ["pair-asked"], from: ["not-paired"], to: "pairing", guard: pairable, run: (c) => startPairing(c, E<"pair-asked">(c), true) },
+const forgot = (c: Ctx) => (released(c), c.out.push({ do: "log", text: say("pair.forgot", { peer: nameOf(c.m, c.key) }) }));
+const machineRows: Row[] = [
+  { id: "P1", dim: "machine", on: ["pair"], from: ["none", "released"], to: "requested", guard: pairable, run: (c) => startPairing(c, false) },
+  { id: "P1", dim: "machine", on: ["pair-asked"], from: ["none", "released"], to: "requested", guard: pairable, run: (c) => startPairing(c, true) },
   {
-    id: "P2", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "paired",
+    id: "P2", dim: "machine", on: ["confirm-code"], from: ["requested"], to: "ready",
     guard: (c) => {
-      const p = c.m.peers[c.key]!;
+      const p = c.m.machines[c.key]!;
       if (!E<"confirm-code">(c).by.person) return say("pair.approve-person");
       if (c.now - (p.codeSince ?? 0) > CODE_MS) return say("pair.code-expired");
       if (!p.askedKey) return say("pair.no-key");
       // The code the person compared and said yes to must be this pairing's: one shown earlier was another's.
-      return E<"confirm-code">(c).code === p.code ? (local(c) ?? undefined) : say("pair.wrong-code");
+      return E<"confirm-code">(c).code === p.code ? undefined : say("pair.wrong-code");
     },
     run: (c) => {
-      const p = c.m.peers[c.key]!;
-      p.key = p.askedKey!;
-      if (p.askedPerson) p.personKey = p.askedPerson;
-      else delete p.personKey;
-      delete p.handover;
-      p.watchingSince = c.now;
-      delete p.code;
-      delete p.codeSince;
-      delete p.askedKey;
-      delete p.askedPerson;
-      delete p.asked;
-      delete p.newKey;
-      c.out.push({ do: "pin-key", peer: c.key, key: p.key });
+      const { code: _c, codeSince: _s, askedKey, askedPerson, asked: _a, handover: _h, ...p } = c.m.machines[c.key]!;
+      c.m.machines[c.key] = { ...p, key: askedKey!, ...(askedPerson ? { personKey: askedPerson, owner: personId(askedPerson) } : {}), watchingSince: c.now };
+      c.out.push({ do: "log", text: say("pair.trusts", { peer: p.name }) });
     },
   },
-  { id: "P3", dim: "pairing", on: ["confirm-code"], from: ["pairing"], to: "not-paired", guard: (c) => (E<"confirm-code">(c).code !== c.m.peers[c.key]!.code ? undefined : "match"), run: unpaired },
-  { id: "P3", dim: "pairing", on: ["cancel-pairing"], from: ["pairing"], to: "not-paired", run: unpaired },
-  { id: "P3", dim: "pairing", on: ["tick"], from: ["pairing"], to: "not-paired", guard: (c) => (c.now - (c.m.peers[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code-current"), run: unpaired },
+  { id: "P3", dim: "machine", on: ["confirm-code"], from: ["requested"], to: "released", guard: (c) => (E<"confirm-code">(c).code !== c.m.machines[c.key]!.code ? undefined : "match"), run: released },
+  { id: "P3", dim: "machine", on: ["cancel-pairing"], from: ["requested"], to: "released", run: released },
+  { id: "P3", dim: "machine", on: ["tick"], from: ["requested"], to: "released", guard: (c) => (c.now - (c.m.machines[c.key]!.codeSince ?? 0) > CODE_MS ? undefined : "code-current"), run: released },
   // A pairing's nonce is held in memory only (src/shell/peer.ts), so a restart ends it: the person pairs again.
-  { id: "P3", dim: "pairing", on: ["agent-started"], from: ["pairing"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "notify", text: say("pair.restarted", { peer: c.key }) })) },
-  // A paired Mac may unpair itself, never a third Mac.
-  { id: "P4", dim: "pairing", on: ["unpair"], from: ["paired"], to: "not-paired", guard: (c) => (who(c) === c.m.self.name || who(c) === c.key ? undefined : say("pair.only-ends", { me: c.m.self.name, mac: c.key })), run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
-  { id: "P4", dim: "pairing", on: ["peer-removed"], from: ["paired"], to: "not-paired", run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
+  { id: "P3", dim: "machine", on: ["agent-started"], from: ["requested"], to: "released", run: (c) => (released(c), c.out.push({ do: "notify", text: say("pair.restarted", { peer: nameOf(c.m, c.key) }) })) },
+  // Unpaired here, or by that machine itself (engine.ts may), or it said it was removed.
+  { id: "P4", dim: "machine", on: ["unpair"], from: ["ready"], to: "released", run: forgot },
+  { id: "P4", dim: "machine", on: ["peer-removed"], from: ["ready"], to: "released", run: forgot },
   {
-    id: "P5", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "key-changed",
-    guard: (c) => (E<"peer-answered">(c).key !== c.m.peers[c.key]!.key ? undefined : "same-key"),
-    run: (c) => {
-      c.m.peers[c.key]!.newKey = E<"peer-answered">(c).key;
-      c.out.push({ do: "notify", text: say("pair.new-key", { mac: c.key }) });
-    },
-  },
-  {
-    id: "P.read", dim: "pairing", on: ["peer-answered"], from: ["paired"], to: "paired",
+    id: "P.read", dim: "machine", on: ["peer-answered"], from: ["ready"], to: "ready",
     run: (c) => {
       const e = E<"peer-answered">(c);
-      const p = c.m.peers[c.key]!;
+      const p = c.m.machines[c.key]!;
       p.read = { at: c.now, protocol: e.protocol, status: e.status };
+      // Its name is what it calls itself now: for display only, so a rename there shows here.
+      if (typeof e.status.name === "string" && e.status.name) p.name = e.status.name.slice(0, 64);
       told(c, p);
       judgeCut(c);
     },
   },
-  // It sent this Mac a signed message (a job, a status read): alive, whatever the last read of it said.
-  { id: "P.heard", dim: "pairing", on: ["peer-heard"], from: ["paired"], to: "paired", run: (c) => void (c.m.peers[c.key]!.read && (c.m.peers[c.key]!.read!.heard = c.now)) },
-  // Its tell: what this Mac sent there ended. Said at once, and only once: a read that shows it later says nothing.
+  // It sent this machine a signed message (a job, a status read): alive, whatever the last read of it said.
+  { id: "P.heard", dim: "machine", on: ["peer-heard"], from: ["ready"], to: "ready", run: (c) => void (c.m.machines[c.key]!.read && (c.m.machines[c.key]!.read!.heard = c.now)) },
+  // Its tell: what this machine sent there ended. Said at once, and only once: a read that shows it later says nothing.
   {
-    id: "P.told", dim: "pairing", on: ["peer-told"], from: ["paired"], to: "paired",
+    id: "P.told", dim: "machine", on: ["peer-told"], from: ["ready"], to: "ready",
     run: (c) => {
       const e = E<"peer-told">(c);
-      const p = c.m.peers[c.key]!;
+      const p = c.m.machines[c.key]!;
       if (p.told?.includes(e.id)) return;
-      c.out.push({ do: "notify", text: say("item.told-there", { mac: c.key, id: e.id, text: e.text }) });
+      c.out.push({ do: "notify", text: say("item.told-there", { mac: p.name, id: e.id, text: e.text }) });
       p.told = [...(p.told ?? []), e.id].slice(-TOLD_KEPT);
     },
   },
-  { id: "P6", dim: "pairing", on: ["pair"], from: ["key-changed"], to: "pairing", guard: local, run: (c) => startPairing(c, E<"pair">(c), false) },
-  { id: "P7", dim: "pairing", on: ["forget"], from: ["key-changed"], to: "not-paired", guard: local, run: (c) => (unpaired(c), c.out.push({ do: "forget-key", peer: c.key })) },
-  // A paired Mac's person key moves only by its own handover: signed by its device key (the channel), and by the
-  // person key pinned here, with its person's yes (checked by the shell, which then marks by.person).
+  // A machine's person key moves only by its own handover (engine.ts may): signed by its device key (the channel),
+  // and by the person key pinned here, with its person's yes (checked by the shell, which then marks by.person).
+  // Its owner stays the same person.
   {
-    id: "P8", dim: "pairing", on: ["hand-over"], from: ["paired"], to: "paired",
+    id: "P8", dim: "machine", on: ["hand-over"], from: ["ready"], to: "ready",
     guard: (c) => {
       const e = E<"hand-over">(c);
-      const pinned = c.m.peers[c.key]!.personKey;
-      if (who(c) !== c.key) return say("pair.handover-not-own", { mac: who(c), peer: c.key });
-      if (!e.by.person) return say("pair.handover-unsigned", { mac: c.key });
-      return pinned === e.old || pinned === e.new ? undefined : say("pair.handover-other-key", { mac: c.key, me: c.m.self.name });
+      const p = c.m.machines[c.key]!;
+      if (!e.by.person) return say("pair.handover-unsigned", { mac: p.name });
+      return p.personKey === e.old || p.personKey === e.new ? undefined : say("pair.handover-other-key", { mac: p.name, me: c.m.self.name });
     },
-    run: (c) => void (c.m.peers[c.key]!.personKey = E<"hand-over">(c).new),
+    run: (c) => void (c.m.machines[c.key]!.personKey = E<"hand-over">(c).new),
   },
-  // This Mac's side: which paired Macs still pin its old person key, until each takes the handover.
-  { id: "P9", dim: "pairing", on: ["handover-due"], from: ["paired"], to: "paired", run: (c) => void (c.m.peers[c.key]!.handover = E<"handover-due">(c).lost ? "lost" : "due") },
-  { id: "P9", dim: "pairing", on: ["handover-taken"], from: ["paired"], to: "paired", run: (c) => void delete c.m.peers[c.key]!.handover },
+  // This machine's side: which machines still pin its old person key, until each takes the handover.
+  { id: "P9", dim: "machine", on: ["handover-due"], from: ["ready"], to: "ready", run: (c) => void (c.m.machines[c.key]!.handover = E<"handover-due">(c).lost ? "lost" : "due") },
+  { id: "P9", dim: "machine", on: ["handover-taken"], from: ["ready"], to: "ready", run: (c) => void delete c.m.machines[c.key]!.handover },
 ];
 
 // --- The box's settings and observed facts ---------------------------------------------------------------
@@ -1204,7 +1124,7 @@ export function sleepsKept(slept: readonly { at: number; ms: number }[], now: nu
 }
 const boxRows: Row[] = [
   // Quit: what runs here ends now, open services close and warm VMs stop; nothing new starts while they do.
-  // Queued and asking work waits for the next start. Facts aren't stored, so that start clears quitting.
+  // Queued work waits for the next start. Facts aren't stored, so that start clears quitting.
   {
     id: "B.quit", dim: "box", on: ["quit"], from: ["box"], to: "box",
     run: (c) => {
@@ -1219,8 +1139,6 @@ const boxRows: Row[] = [
     id: "B.offers", dim: "box", on: ["set-offers"], from: ["box"], to: "box",
     guard: (c) => {
       if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return say("install.not-set-up");
-      const away = here(say("box.offers-here"))(c);
-      if (away) return away;
       const e = E<"set-offers">(c);
       const caps = e.caps;
       // A cap only bounds new starts: lowering it below what runs would leave the box over it.
@@ -1238,8 +1156,7 @@ const boxRows: Row[] = [
       // secrets is cancelled rather than started.
       if (c.m.settings.offers.noSecrets) {
         closeServices(c, "closed", say("box.no-secrets-now"), (sv) => !!sv.token);
-        for (const it of Object.values(c.m.items))
-          if (it.secrets && (it.state === "asking" || it.state === "waiting")) c.go(it.state === "asking" ? "W5" : "W7", it.id, { to: "cancelled", reason: say("box.no-secrets-now") });
+        for (const it of Object.values(c.m.items)) if (it.secrets && it.state === "waiting") c.go("W7", it.id, { to: "cancelled", reason: say("box.no-secrets-now") });
       }
     },
   },
@@ -1249,8 +1166,6 @@ const boxRows: Row[] = [
     id: "B.export", dim: "box", on: ["set-export"], from: ["box"], to: "box",
     guard: (c) => {
       if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return say("install.not-set-up");
-      const away = here(say("box.export-here"))(c);
-      if (away) return away;
       const e = E<"set-export">(c);
       if (e.endpoint === undefined) return undefined;
       const bad = typeof e.endpoint === "string" ? exportProblem(e.endpoint) : say("export.bad-url", { url: String(e.endpoint).slice(0, 200) });
@@ -1269,8 +1184,6 @@ const boxRows: Row[] = [
     id: "B.wholeMac", dim: "box", on: ["set-whole-mac"], from: ["box"], to: "box",
     guard: (c) => {
       if (c.m.install.state === "not-installed" || c.m.install.state === "removing") return say("install.not-set-up");
-      const away = here(say("box.whole-mac-here"))(c);
-      if (away) return away;
       // Only the person here, with Touch ID or the password (the shell's person gate): never a caller's word.
       if (!E<"set-whole-mac">(c).by.person) return say("whole.person", { mac: c.m.self.name });
       const a = E<"set-whole-mac">(c).account;
@@ -1320,7 +1233,7 @@ const boxRows: Row[] = [
   },
 ];
 
-export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...pairingRows, ...boxRows];
+export const ROWS: readonly Row[] = [...installRows, ...setupRows, ...admissionRows, ...itemRows, ...serviceRows, ...warmRows, ...machineRows, ...boxRows];
 
 // Which instance an event acts on, for each dimension.
 export function keyOf(dim: RowDim, e: Event): string | undefined {
@@ -1332,7 +1245,7 @@ export function keyOf(dim: RowDim, e: Event): string | undefined {
       return e.type === "warm-took-job" ? x.item?.id : (x.id ?? x.item?.id);
     case "warm":
       return x.vm;
-    case "pairing":
+    case "machine":
       return x.peer;
     case "setup":
       return x.step;

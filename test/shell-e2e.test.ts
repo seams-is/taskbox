@@ -36,7 +36,7 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
   expect(fm.argvs.some((a) => a[0] === TART && a[1] === "run" && a.includes("tb-e2e-1") && a.includes("--net-softnet"))).toBe(true);
   expect(fm.vms.size).toBe(0); // the clone is deleted
   await until(fm, "the result to show here", () => here.logs.some((l) => l.includes("box: e2e-1: exit 0")));
-  await until(fm, "this Mac's read of the box", () => here.agent.model.peers.box?.read?.status.items.some((i) => i.id === "e2e-1" && i.state === "done") === true);
+  await until(fm, "this Mac's read of the box", () => here.agent.model.machines.box?.read?.status.items.some((i) => i.id === "e2e-1" && i.state === "done") === true);
   // Its checklist, taskbox's own setup steps first, came back with its log: shown in run, and by job show.
   expect(here.out).toContain("taskbox: step 1: Make the VM");
   const n = here.out.length;
@@ -49,7 +49,7 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
   // A long job runs; then the box stops answering. Here, after 3 min, its job shows lost contact, never Done.
   fm.commands.set("long", (_a, c) => c.line(STARTED));
   expect(await here.cli(["run", "--kind", "linux", "--memory", "2", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "e2e-2", "--on", "box", "--detach", "--", "long"])).toBe(0);
-  await until(fm, "the long job to run, seen from here", () => here.agent.model.peers.box?.read?.status.items.some((i) => i.id === "e2e-2" && i.state === "running") === true);
+  await until(fm, "the long job to run, seen from here", () => here.agent.model.machines.box?.read?.status.items.some((i) => i.id === "e2e-2" && i.state === "running") === true);
   box.stop();
   // A stopped Mac sends nothing: this harness's reading timers outlive stop(), so its sending is cut here.
   (box.agent as unknown as { d: { transport: { post: () => Promise<never> } } }).d.transport.post = async () => { throw new Error("stopped"); };

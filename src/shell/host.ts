@@ -142,7 +142,7 @@ export interface RealHost extends Host, SetupHost {
 
 // paired: where each paired machine answers (service.ts shell addresses), and whether it was paired on the direct
 // path (its certificate pinned).
-// networks: how this machine reaches others (network.ts), Tailscale first: the facts' liveness, whois, and
+// networks: how this machine reaches others (network.ts), Tailscale first: the facts' liveness, and
 // setup's step and check. The first is the one setup's step sets up.
 export function realHost(run: Runner, home: string, offers: () => Offers, paired: () => PairedAt[], now: () => number = realClock.now, softnet: () => boolean = softnetReady, tools?: SetupTools, networks: Network[] = [tailscaleNetwork({ run, now })]): RealHost {
   const network = networks[0]!;
@@ -208,7 +208,6 @@ export function realHost(run: Runner, home: string, offers: () => Offers, paired
     async boot() {
       return (await read(run, [SYSCTL, "-n", "kern.boottime"])) ?? "";
     },
-    ...(network.whois ? { whois: network.whois } : {}),
     async facts() {
       const o = offers();
       const failing: CheckId[] = [];

@@ -6,7 +6,7 @@ import { statSync } from "node:fs";
 import { LOG_WAIT_MS } from "../src/engine/index.ts";
 import { appendLog, closeLog } from "../src/shell/work/folder.ts";
 import { quietJob } from "./quiet-job.ts";
-import { settle } from "./shell-kit.ts";
+import { settle, id } from "./shell-kit.ts";
 
 setDefaultTimeout(60_000);
 const END = Number.MAX_SAFE_INTEGER;
@@ -45,7 +45,7 @@ describe("a log read that waits", () => {
   test("a wait over the wire: one signed exchange, answered when the line is written there", async () => {
     const { a, log, signs } = await quietJob();
     let got: unknown;
-    void a.agent.remoteLog("the-box", "j", statSync(log.log).size, false, LOG_WAIT_MS).then((r) => (got = r));
+    void a.agent.remoteLog(id("the-box"), "j", statSync(log.log).size, false, LOG_WAIT_MS).then((r) => (got = r));
     await settle();
     expect(got).toBeUndefined();
     appendLog(log, "step 2");

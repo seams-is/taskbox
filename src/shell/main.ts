@@ -19,7 +19,7 @@ import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
 import { type About, exportText, type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines, type Where } from "./diagnose.ts";
-import { EMPTY_HINT, isAddress, type MacList, type MacRow, pick, rowLine } from "./macs.ts";
+import { EMPTY_HINT, isAddress, type MacList, type MacRow, pick, rowLine } from "./machines.ts";
 import { isDirectAddress } from "./direct.ts";
 import { BONJOUR_SETTLE_MS } from "./bonjour.ts";
 
@@ -55,7 +55,6 @@ export const whereOf = (io: Io): Where => (io.version && io.screen?.() === false
 export const NOT_RUNNING = say("cli.not-running");
 
 // The Ask first setting's words, the same in Taskbox's setup and menu (SetupView.swift, MenuContent.swift).
-export const ASK_HELP = say("cli.ask-help");
 
 type Flags = Record<string, string | true>;
 type Send = (event: Record<string, unknown>, on?: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -81,7 +80,8 @@ interface Ctx {
   noMac(name: string): number; // a word that was meant as a Mac is none this one knows
   look(): Promise<unknown>;
   view(): Promise<Record<string, unknown>>;
-  macOf(ws: string[]): Promise<{ v: Record<string, unknown>; on: string | undefined; ws: string[] }>;
+  // on: the machine as typed (the background process resolves it); mid: its id, for the view's maps.
+  macOf(ws: string[]): Promise<{ v: Record<string, unknown>; on: string | undefined; mid: string | undefined; ws: string[] }>;
   send: Send;
 }
 
@@ -173,9 +173,9 @@ export function parse(argv: string[]): Args {
 }
 
 // The words a LIST takes, in the order taskbox offer says them back.
-const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", ask: "ask", private: "private", diagnostics: "diagnostics" } as const;
+const OFFER_KEYS = { vm: "vm", host: "host", github: "github", "no-secrets": "noSecrets", private: "private", diagnostics: "diagnostics" } as const;
 export function offersOf(list: string): Offers | string {
-  const o: Offers = { vm: false, host: false, github: false, noSecrets: false, ask: false };
+  const o: Offers = { vm: false, host: false, github: false, noSecrets: false };
   if (list === "none") return o;
   for (const w of list.split(",").map((x) => x.trim())) {
     if (!Object.hasOwn(OFFER_KEYS, w)) return say("cli.offer.unknown", { word: w });
@@ -205,9 +205,9 @@ export function show(v: Record<string, unknown>, now: number, only?: string, w: 
   if (failed && (!only || only === name)) out.push(`  ${say("cli.status.update-failed", { said: updateSaidText(failed, hhmm(failed.at)) })}`);
   for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.headline?.more ? [`  ${p.headline.more}`] : []), ...(p.offers ? [`  ${p.offers}`] : []), ...(p.skew ? [`  ${p.skew}`] : []));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
-  for (const p of (v.pairing as { peer: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.peer, p.code, p.grants));
+  for (const p of (v.pairing as { peer: string; name?: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.name ?? p.peer, p.code, p.grants));
   for (const n of view.needsYou)
-    if (!only || only === n.mac) out.push(say("cli.status.needs-you", { mac: n.mac, text: n.text, action: n.action ? ` [${commandFor(n.action, w)}]` : "" }), ...(n.command ? [`  ${say("approval.runs", { command: n.command })}`] : []));
+    if (!only || only === n.mac) out.push(say("cli.status.needs-you", { mac: n.mac, text: n.text, action: n.action ? ` [${commandFor(n.action, w)}]` : "" }));
   for (const a of view.alarms) out.push(`! ${a.text}`);
   return out;
 }
@@ -234,7 +234,7 @@ type ServiceRow = NonNullable<StatusAnswer["services"]>[number];
 // Every service this Mac knows of: its own, and each paired Mac's at its last read.
 const servicesOf = (v: Record<string, unknown>): { mac: string; s: ServiceRow }[] => [
   ...((v.services as ServiceRow[] | undefined) ?? []).map((s) => ({ mac: v.name as string, s })),
-  ...Object.entries((v.peerServices as Record<string, ServiceRow[]> | undefined) ?? {}).flatMap(([mac, list]) => list.map((s) => ({ mac, s }))),
+  ...Object.entries((v.peerServices as Record<string, ServiceRow[]> | undefined) ?? {}).flatMap(([id, list]) => list.map((s) => ({ mac: (v.names as Record<string, string> | undefined)?.[id] ?? id, s }))),
 ];
 
 
@@ -331,12 +331,14 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     if (!v.ok) throw new Stop(whyOf(v));
     return v;
   };
-  // The Mac a command acts on: its last word, when that is a Mac this one knows.
+  // The machine a command acts on: its last word, when that is this one or a paired one, by name or id.
   const macOf = async (ws: string[]) => {
     const v = await view();
-    const names = [v.name as string, ...(v.view as View).peers.map((p) => p.name)];
     const last = ws[ws.length - 1];
-    return { v, on: last && names.includes(last) ? last : undefined, ws: last && names.includes(last) ? ws.slice(0, -1) : ws };
+    if (!last) return { v, on: undefined, mid: undefined, ws };
+    if (last === v.name || last === v.id) return { v, on: undefined, mid: undefined, ws: ws.slice(0, -1) };
+    const hit = (v.view as View).peers.find((p) => p.name === last || p.id === last);
+    return hit ? { v, on: last, mid: hit.id, ws: ws.slice(0, -1) } : { v, on: undefined, mid: undefined, ws };
   };
   const send: Send = async (event, on, extra = {}) => io.call({ op: "command", event, ...(on ? { on } : {}), ...extra });
   const noMac = (name: string) => fail(say("cli.no-mac", { mac: name }));
@@ -350,20 +352,23 @@ const jobRow = (i: JobRow) => `${say("cli.job-row", { id: i.id.padEnd(20), state
 
 // What a job command reads: the Mac it names, and that Mac's jobs, with the older ones a page at a time.
 async function jobSide(c: Ctx) {
-  const { v, on, ws } = await c.macOf(c.rest);
-  const items: JobRow[] = on ? ((v.peerItems as Record<string, JobRow[]>)[on] ?? []) : (v.items as JobRow[]);
+  const { v, on, mid, ws } = await c.macOf(c.rest);
+  // Each job's from is a machine's id: shown by its name.
+  const names = (v.names as Record<string, string> | undefined) ?? {};
+  const named = (list: JobRow[]) => list.map((i) => ({ ...i, from: names[i.from] ?? i.from }));
+  const items = named(mid ? ((v.peerItems as Record<string, JobRow[]>)[mid] ?? []) : (v.items as JobRow[]));
   const here = on ?? String(v.name);
   const onText = on ? ` ${on}` : "";
   // Jobs that finished more than a day ago aren't in status: the items op reads them, a page at a time.
   const older = async (q: Record<string, unknown>): Promise<{ ok: true; items: JobRow[]; next?: unknown } | { ok: false; why: string }> => {
     const r = await c.io.call({ op: "items", ...q, ...(on ? { on } : {}) });
-    return r.ok ? { ok: true, items: Array.isArray(r.items) ? (r.items as JobRow[]) : [], ...(r.next ? { next: r.next } : {}) } : { ok: false, why: whyOf(r) };
+    return r.ok ? { ok: true, items: Array.isArray(r.items) ? named(r.items as JobRow[]) : [], ...(r.next ? { next: r.next } : {}) } : { ok: false, why: whyOf(r) };
   };
-  return { v, on, ws, items, here, onText, older };
+  return { v, on, mid, ws, items, here, onText, older };
 }
 
 async function jobList(c: Ctx): Promise<number> {
-  const { v, on, items, here, onText, older } = await jobSide(c);
+  const { v, mid, items, here, onText, older } = await jobSide(c);
   if (c.flags.all) {
     let n = 0;
     for (let before: unknown; ; ) {
@@ -378,7 +383,7 @@ async function jobList(c: Ctx): Promise<number> {
   }
   if (!items.length) c.io.out(say("cli.job.nothing", { mac: here }));
   for (const i of items) c.io.out(jobRow(i));
-  const left = Number((on ? (v.peerOlder as Record<string, number> | undefined)?.[on] : v.older) ?? 0);
+  const left = Number((mid ? (v.peerOlder as Record<string, number> | undefined)?.[mid] : v.older) ?? 0);
   if (left) c.io.out(say("cli.job.older", { n: left, on: onText }));
   return 0;
 }
@@ -408,7 +413,7 @@ async function jobShow(c: Ctx): Promise<number> {
   const r = await c.io.call({ op: "logs", id, offset: END, ...(on ? { on } : {}) });
   const p = r.ok && r.progress && typeof r.progress === "object" ? (r.progress as JobProgress) : undefined;
   const first = p?.steps[0]?.at;
-  const time = first && !["done", "failed", "cancelled", "denied"].includes(i.state) ? ` ${say("cli.job.for", { time: took(c.now() - first) })}` : "";
+  const time = first && !["done", "failed", "cancelled"].includes(i.state) ? ` ${say("cli.job.for", { time: took(c.now() - first) })}` : "";
   // A final reason taskbox gave as a word is said in full here, with what to do (job list keeps the word).
   const why = isFinal(i.state as ItemState) && i.reason ? reasonText(i.reason, here, on) : said(i);
   c.io.out(say("cli.job.line", { id, mac: here, state: i.state, time, kind: i.kind, from: i.from, private: privately(i), said: why ? `: ${why}` : "" }));
@@ -518,7 +523,6 @@ async function setup(c: Ctx): Promise<number> {
     if (!io.tty && ask.wholeMac && !ask.offers && !ask.account) return c.fail(say("cli.setup.needs-whole-mac", { list: names }));
     if (!io.tty) return c.fail(say("cli.setup.needs-answers", { yes: ask.account || ask.offers ? " --yes" : "" }));
     if (ask.offers && !offers) {
-      io.out(say("cli.setup.ask-line", { help: ASK_HELP }));
       offers = offersOf((await io.prompt(`${say("cli.setup.offers-prompt")} `)).trim() || "none");
       if (typeof offers === "string") return c.fail(offers);
     }
@@ -590,9 +594,9 @@ async function exportTo(c: Ctx): Promise<number> {
 }
 
 async function pauseOrResume(c: Ctx): Promise<number> {
-  const { v, on } = await c.macOf(c.rest);
+  const { v, on, mid } = await c.macOf(c.rest);
   if (c.cmd.name === "pause") return c.answer(await c.send({ type: c.flags.now ? "pause-now" : "pause" }, on), say("cli.paused", { mac: on ?? String(v.name) }));
-  const generation = on ? (v.generations as Record<string, number>)[on] : (v.generation as number);
+  const generation = mid ? (v.generations as Record<string, number>)[mid] : (v.generation as number);
   if (generation === undefined) return c.fail(say("cli.not-read", { mac: on! }));
   return c.answer(await c.send({ type: "resume", generation }, on), say("cli.resumed", { mac: on ?? String(v.name) }));
 }
@@ -704,7 +708,7 @@ export const COMMANDS: Command[] = [
     name: "setup", max: 0, flags: [{ name: "offer", arg: "LIST" }, { name: "yes" }, { name: "whole-mac-account", arg: "ACCOUNT" }, { name: "tailscale" }, { name: "later" }], group: 1, help: () => say("cli.help.setup"),
     run: setup,
   },
-  { name: "offer", args: "[LIST]", max: 2, flags: [{ name: "host-jobs", arg: "N" }], group: 1, help: () => say("cli.help.offer", { ask: ASK_HELP }), run: offer },
+  { name: "offer", args: "[LIST]", max: 2, flags: [{ name: "host-jobs", arg: "N" }], group: 1, help: () => say("cli.help.offer"), run: offer },
   { name: "export", args: "[URL|off]", max: 1, group: 1, help: () => say("cli.help.export"), run: exportTo },
   { name: "pause", args: "[MAC]", max: 1, flags: [{ name: "now" }], group: 1, help: () => say("cli.help.pause"), run: pauseOrResume },
   { name: "resume", args: "[MAC]", max: 1, group: 1, help: () => say("cli.help.resume"), run: pauseOrResume },
@@ -759,7 +763,7 @@ export const COMMANDS: Command[] = [
   {
     name: "pair", args: "[MAC]", max: 1, group: 4, help: () => say("cli.help.pair"),
     async run(c) {
-      if (!c.rest[0]) for (const p of ((await c.view()).pairing as { peer: string; code: string; grants?: string }[]) ?? []) c.io.out(pairingLine(p.peer, p.code, p.grants));
+      if (!c.rest[0]) for (const p of ((await c.view()).pairing as { peer: string; name?: string; code: string; grants?: string }[]) ?? []) c.io.out(pairingLine(p.name ?? p.peer, p.code, p.grants));
       return pairPicked(c.io, c.now, c.rest[0]).finally(() => c.io.call({ op: "macs-closed", opener: OPENER }).catch(() => {}));
     },
   },
@@ -777,15 +781,11 @@ export const COMMANDS: Command[] = [
     async run(c) {
       const mac = c.rest[0];
       if (!mac) return c.fail(say("cli.unpair.usage"));
-      const r = await c.send({ type: "unpair", peer: mac });
-      if (r.ok) return c.io.out(say("cli.unpair.done", { mac, ends: unpairEnds(mac) })), 0;
-      // A Mac whose key changed is forgotten here rather than told: it no longer proves it is that Mac.
-      const f = await c.send({ type: "forget", peer: mac });
-      return f.ok ? (c.io.out(say("cli.unpair.forgot", { mac })), 0) : c.fail(whyOf(r));
+      const { mid } = await c.macOf([mac]);
+      const r = await c.send({ type: "unpair", peer: mid ?? mac });
+      return r.ok ? (c.io.out(say("cli.unpair.done", { mac, ends: unpairEnds(mac) })), 0) : c.fail(whyOf(r));
     },
   },
-  { name: "approve", hidden: true, group: 4, help: () => "", run: refuseApproval },
-  { name: "deny", hidden: true, group: 4, help: () => "", run: refuseApproval },
 
   {
     name: "quit", here: true, flags: [{ name: "yes" }, { name: "force", hidden: true }], group: 5, help: () => say("cli.help.quit"),
@@ -884,13 +884,6 @@ async function closeOrExtend(c: Ctx): Promise<number> {
   return c.answer(await c.send({ type: "extend", id, forMs }, on), say("cli.extend.done", { id, mac: held.mac, later: forMs >= 60_000 ? say("cli.mins", { n: Math.round(forMs / 60_000) }) : say("cli.secs", { n: forMs / 1000 }) }));
 }
 
-// Only a person approves, and only Taskbox.app can ask them: any process can run the CLI.
-async function refuseApproval(c: Ctx): Promise<number> {
-  const { ws } = await c.macOf(c.rest);
-  const approve = c.cmd.name === "approve";
-  return c.fail(say("cli.person-only", { verb: c.cmd.name, action: approve ? "Approve" : "Deny", under: ws[0] ? ` ${say("cli.person-under", { mac: ws[0] })}` : "" }));
-}
-
 // taskbox quit, as the menu's Quit: with work running it says what ends and asks (--yes: don't ask), then
 // waits until the background process has gone, so taskbox start can follow it.
 export const QUIT_GONE_MS = 60_000;
@@ -950,7 +943,7 @@ async function exec({ io, now, flags, send, command = [] }: Ctx, on?: string): P
   if (!command.length) return fail(say("cli.exec.usage"));
   const limit = flags.timeout === undefined ? EXEC_MS : typeof flags.timeout === "string" ? durationOf(flags.timeout) : undefined;
   if (!limit) return fail(say("cli.exec.bad-timeout", { timeout: flags.timeout === true ? "" : String(flags.timeout) }));
-  const id = `exec-${randomBytes(8).toString("hex")}`;
+  const id = `task_${randomBytes(16).toString("hex")}`;
   const where = on ?? say("cli.this-mac");
   const item: ItemSpec = { id, kind: "host", memoryGB: 0, shape: "job" };
   const r = await send({ type: "submit", item }, on, { payload: { command, maxMinutes: limit / 60_000 } });
@@ -1006,9 +999,19 @@ async function runJob(c: Ctx): Promise<number> {
   const priv = flags.private === true;
   // A private job's id is random: a name chosen for it could say what it is about.
   if (priv && flags.id !== undefined) return fail(say("cli.run.private-id"));
-  const id = typeof flags.id === "string" ? flags.id : `job-${randomBytes(8).toString("hex")}`;
-  const on = typeof flags.on === "string" ? flags.on : undefined;
-  const where = on ?? say("cli.this-mac");
+  const id = typeof flags.id === "string" ? flags.id : `task_${randomBytes(16).toString("hex")}`;
+  const item: ItemSpec = { id, kind, memoryGB, shape: workspace ? "workspace" : "job", ...(whole ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}), ...(priv ? { private: true } : {}) };
+  // No --on: here if it can start here now, else the paired Mac with the most room (place), said before the code goes.
+  let on = typeof flags.on === "string" ? flags.on : undefined;
+  let where = on ?? say("cli.this-mac");
+  if (on === undefined) {
+    const p = await io.call({ op: "place", spec: item });
+    if (p.ok && typeof p.id === "string" && p.id !== (await c.view()).id) {
+      on = p.id;
+      where = String(p.name);
+      io.out(say("cli.run.placed-on", { where }));
+    }
+  }
 
   let source: { size: number; sha256: string; commit?: string } | undefined;
   if (typeof flags.source === "string" || !workspace) {
@@ -1026,13 +1029,11 @@ async function runJob(c: Ctx): Promise<number> {
       source = { size: p.size, sha256: p.sha256, ...(p.commit ? { commit: p.commit } : {}) };
     }
   }
-  const item: ItemSpec = { id, kind, memoryGB, shape: workspace ? "workspace" : "job", ...(whole ? { wholeMac: true } : {}), ...(flags["no-secrets"] ? { noSecrets: true } : {}), ...(priv ? { private: true } : {}) };
   const payload = { command, ...(image ? { image } : {}), ...(source ? { source } : {}), ...(workspace ? {} : { outputs: [OUT_DIR] }) };
   const r = await send({ type: "submit", item }, on, { payload });
   if (!r.ok) return fail(whyOf(r));
-  const state = ((r.status as StatusAnswer | undefined)?.items ?? []).find((i) => i.id === id)?.state;
-  const later = on ? ` ${on}` : "";
-  const placed = `${say("cli.run.placed", { id, where })}${priv ? say("cli.run.placed-private") : ""}${state === "asking" ? say("cli.run.placed-asking", { where }) : ""}.`;
+  const later = on ? ` ${where}` : "";
+  const placed = `${say("cli.run.placed", { id, where })}${priv ? say("cli.run.placed-private") : ""}.`;
   io.out(placed);
   if (workspace) {
     // The address taskbox reached it on: a bare name may resolve to another tailnet node.
@@ -1124,7 +1125,7 @@ async function follow(io: Io, now: () => number, id: string, on?: string, o: { o
       note(say("cli.follow.ended", { id, state, reason: reason ? `: ${reasonText(reason, on ?? say("cli.this-mac"), on)}` : "" }));
       return { state, ...(reason ? { reason } : {}) };
     }
-    if (state !== said && (state === "asking" || state === "waiting")) note(state === "asking" ? say("cli.follow.asking", { id }) : say("cli.follow.waiting", { id }));
+    if (state !== said && state === "waiting") note(say("cli.follow.waiting", { id }));
     said = state;
     // The agent held the read until there was something to show (LOG_WAIT_MS). One that answered sooner with
     // nothing (an older one), and any read of a paired Mac, each a signed exchange, waits out the second.
@@ -1269,6 +1270,6 @@ async function pairWhenReady(io: Io, host: string, name = host, lan?: string): P
 async function pair(io: Io, host: string): Promise<number> {
   const r = await io.call({ op: "pair", address: host });
   if (!r.ok) return io.out(whyOf(r)), 1;
-  io.out(pairingLine(String(r.peer), String(r.code), typeof r.grants === "string" ? r.grants : undefined));
+  io.out(pairingLine(String(r.name ?? r.peer), String(r.code), typeof r.grants === "string" ? r.grants : undefined));
   return 0;
 }

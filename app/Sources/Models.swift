@@ -13,13 +13,25 @@ struct Headline: Decodable, Equatable {
 }
 
 struct PeerView: Decodable, Identifiable {
+  let id: String // machine_ and the hash of its device key
   let name: String
   let reach: String?
   let headline: Headline?
   let lostContact: [String]
   let offers: String? // what it offers, from its last read (peerOffers in src/engine/view.ts); none from an older Mac
   let skew: String? // another version of taskbox than this Mac's, said plainly (versionSkew in src/engine/view.ts)
-  var id: String { name }
+  enum CodingKeys: String, CodingKey { case id, name, reach, headline, lostContact, offers, skew }
+  // A background process older than the app (mid-update) sends no id: it knew each Mac by its name.
+  init(from d: Decoder) throws {
+    let c = try d.container(keyedBy: CodingKeys.self)
+    name = try c.decode(String.self, forKey: .name)
+    id = try c.decodeIfPresent(String.self, forKey: .id) ?? name
+    reach = try c.decodeIfPresent(String.self, forKey: .reach)
+    headline = try c.decodeIfPresent(Headline.self, forKey: .headline)
+    lostContact = try c.decode([String].self, forKey: .lostContact)
+    offers = try c.decodeIfPresent(String.self, forKey: .offers)
+    skew = try c.decodeIfPresent(String.self, forKey: .skew)
+  }
 }
 
 struct NeedsYou: Decodable, Identifiable {
@@ -27,9 +39,8 @@ struct NeedsYou: Decodable, Identifiable {
   let text: String
   let action: String
   let item: String?
-  let command: String? // a host job asking here: the exact command it would run
   var id: String { "\(mac)|\(item ?? text)" }
-  enum CodingKeys: String, CodingKey { case mac, text, action, item = "id", command }
+  enum CodingKeys: String, CodingKey { case mac, text, action, item = "id" }
 }
 
 struct Alarm: Decodable, Identifiable {
@@ -77,7 +88,7 @@ struct ItemRow: Decodable, Identifiable {
   let percent: Int?
   let text: String?
   let `private`: Bool? // only the Mac that sent it sees its steps, log and outputs
-  var live: Bool { !["done", "failed", "cancelled", "denied"].contains(state) }
+  var live: Bool { !["done", "failed", "cancelled"].contains(state) }
   // ". Step 3: Test, 62%": what it reports of itself while it runs. A starting item's reason says what it does.
   var progress: String {
     guard state == "running" else { return "" }
@@ -113,17 +124,21 @@ struct Notice: Decodable, Identifiable {
 }
 
 struct PairingCode: Decodable, Identifiable {
-  let peer: String
+  let peer: String // its id
+  let name: String?
   let code: String
   let grants: String? // what pairing lets peer do on this Mac (pairingGrant in src/engine/view.ts)
-  let asked: Bool? // the other Mac asked: "MAC wants to pair" (none before 4.0.0-rc.5)
-  let tailnet: String? // who Tailscale says asked: its name and account (src/shell/peer.ts)
+  let asked: Bool? // the other Mac asked: "MAC wants to pair"
+  let from: String? // the address it asked from, on the direct path (src/shell/peer.ts)
   var id: String { peer }
+  var shown: String { name ?? peer }
 }
 
 // The answer to view and watch.
 struct Snapshot: Decodable {
+  let id: String? // this Mac's: machine_ and the hash of its device key
   let name: String
+  let names: [String: String]? // each machine's name by its id, for the words shown
   let view: ViewData
   let install: String
   let generation: Int?

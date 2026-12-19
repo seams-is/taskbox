@@ -16,10 +16,10 @@ const write = (path: string, text: string) => (mkdirSync(dirname(path), { recurs
 
 describe("Share health and logs", () => {
   test("the CLI's offer list takes diagnostics, and a person's yes names it", () => {
-    expect(offersOf("vm,diagnostics")).toEqual({ vm: true, host: false, github: false, noSecrets: false, ask: false, diagnostics: true });
+    expect(offersOf("vm,diagnostics")).toEqual({ vm: true, host: false, github: false, noSecrets: false, diagnostics: true });
     // A yes to the other settings is no yes to sharing too.
-    expect(offersId({ vm: true, host: false, github: false, noSecrets: false, ask: false, diagnostics: true })).toBe("vm+diagnostics");
-    expect(offersId({ vm: true, host: false, github: false, noSecrets: false, ask: false })).toBe("vm");
+    expect(offersId({ vm: true, host: false, github: false, noSecrets: false, diagnostics: true })).toBe("vm+diagnostics");
+    expect(offersId({ vm: true, host: false, github: false, noSecrets: false })).toBe("vm");
   });
 
   e2e("off by default: the log and about's health are refused with one line, the rest is as before; nothing logged for the log", async (fm) => {
@@ -81,7 +81,7 @@ describe("Share health and logs", () => {
     expect(box.agent.model.settings.offers.diagnostics).toBe(true);
     // Its status says so, and this Mac says it beside what box offers.
     await here.agent.readPeer("box");
-    expect(here.agent.model.peers.box?.read?.status.diagnostics).toBe(true);
+    expect(here.agent.model.machines.box?.read?.status.diagnostics).toBe(true);
     expect(here.agent.view().peers.find((p) => p.name === "box")?.offers).toContain("Shares health and logs");
     box.out.length = 0;
     expect(await cli(fm, box, ["about"])).toBe(0);

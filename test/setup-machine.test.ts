@@ -59,7 +59,7 @@ describe("the whole-Mac account", () => {
     expect(broken(b.m, own)).toContain(22);
     const none = structuredClone(b.m);
     delete none.settings.wholeMac;
-    none.items.ws = { id: "ws", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0, state: "waiting", holder: b.m.self.name, from: b.m.self.name, queuedAt: 0, since: 0, ran: false };
+    none.items.ws = { id: "ws", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0, state: "waiting", from: b.m.self.name, queuedAt: 0, since: 0, ran: false };
     expect(broken(b.m, none)).toContain(22);
   });
 
@@ -74,13 +74,13 @@ describe("the whole-Mac account", () => {
     const b = installed();
     const s = stored(b.m) as unknown as { install: { setup: Record<string, unknown> } };
     delete s.install.setup["whole-mac"];
-    const up = migrate(s as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }));
+    const up = migrate(s as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid }));
     expect(up.install.setup["whole-mac"]).toEqual({ state: "skipped", detail: say("whole.choose") });
     const early = new Box();
     early.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     const e = stored(early.m) as unknown as { install: { setup: Record<string, unknown> } };
     delete e.install.setup["whole-mac"];
-    expect(migrate(e as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid })).install.setup["whole-mac"]).toEqual({ state: "pending" });
+    expect(migrate(e as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid })).install.setup["whole-mac"]).toEqual({ state: "pending" });
   });
 });
 

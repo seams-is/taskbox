@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { realClock } from "../src/shell/clock.ts";
 import { DOWN_READS, httpTransport, peerListener, serve } from "../src/shell/net.ts";
 import { isTailscaleAddress } from "../src/shell/tailnet.ts";
-import { confirm, fakeApp, FakeClock, installed, mac, settle } from "./shell-kit.ts";
+import { confirm, fakeApp, FakeClock, installed, mac, settle, id } from "./shell-kit.ts";
 
 
 // These Macs share loopback, so they let it in; a real one answers and sends only on the tailnet.
@@ -30,7 +30,7 @@ test("pair, read and pause over HTTP, every body signed", async () => {
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     await a.agent.readPeers();
     expect(a.agent.view().peers[0]!.headline?.word).toBe("Ready");
-    expect((await a.agent.remote("mac-b", { type: "pause" })).ok).toBe(true);
+    expect((await a.agent.remote(id("mac-b"), { type: "pause" })).ok).toBe(true);
     expect(b.agent.model.admission.state).toBe("paused");
     await settle();
     // Anything but a signed body is turned away.
@@ -152,28 +152,28 @@ test.serial("a job's code streams to the box over HTTP, and its log and outputs 
     if (typeof inc === "string") throw new Error(inc);
     inc.write(bytes);
     expect(inc.finish()).toBeUndefined();
-    expect(await a.agent.forward("mac-b", sha256(bytes), bytes.length)).toEqual({ ok: true });
-    const placed = await a.agent.remote("mac-b", { type: "submit", item: { id: "j", kind: "linux", shape: "job", memoryGB: 2 } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["true"], source: { size: bytes.length, sha256: sha256(bytes) }, outputs: ["out"] });
+    expect(await a.agent.forward(id("mac-b"), sha256(bytes), bytes.length)).toEqual({ ok: true });
+    const placed = await a.agent.remote(id("mac-b"), { type: "submit", item: { id: "j", kind: "linux", shape: "job", memoryGB: 2 } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["true"], source: { size: bytes.length, sha256: sha256(bytes) }, outputs: ["out"] });
     expect(placed.ok).toBe(true);
     await settle();
     await new Promise((r) => setTimeout(r, 200));
     expect(b.agent.model.items.j!.state).toBe("done");
-    expect(await a.agent.remoteLog("mac-b", "j", 0)).toMatchObject({ ok: true, text: "code: sent\nrunning true\n", state: "done", final: true });
-    const got = await a.agent.fetchOutputs("mac-b", "j");
+    expect(await a.agent.remoteLog(id("mac-b"), "j", 0)).toMatchObject({ ok: true, text: "code: sent\nrunning true\n", state: "done", final: true });
+    const got = await a.agent.fetchOutputs(id("mac-b"), "j");
     if (!got.ok) throw new Error(got.why);
     expect((await Bun.file(got.file).bytes()).length).toBeGreaterThan(0);
     // A private job's outputs leave the box once the Mac that placed it says they arrived, not as they are sent.
-    expect((await a.agent.remote("mac-b", { type: "submit", item: { id: "p", kind: "linux", shape: "job", memoryGB: 2, private: true } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["true"], outputs: ["out"] })).ok).toBe(true);
+    expect((await a.agent.remote(id("mac-b"), { type: "submit", item: { id: "p", kind: "linux", shape: "job", memoryGB: 2, private: true } }, undefined, { image: "ghcr.io/cirruslabs/ubuntu:latest", command: ["true"], outputs: ["out"] })).ok).toBe(true);
     await settle();
     await new Promise((r) => setTimeout(r, 200));
     const kept = join(b.agent.d.paths.items, "p", "outputs.tar");
     expect(existsSync(kept)).toBe(true);
-    const mine = await a.agent.fetchOutputs("mac-b", "p");
+    const mine = await a.agent.fetchOutputs(id("mac-b"), "p");
     if (!mine.ok) throw new Error(mine.why);
     expect(mine.private).toBe(true);
     await new Promise((r) => setTimeout(r, 100));
     expect(existsSync(kept)).toBe(true);
-    expect(await a.agent.remoteOp("mac-b", "outputs-got", { id: "p" })).toEqual({ ok: true, body: {} });
+    expect(await a.agent.remoteOp(id("mac-b"), "outputs-got", { id: "p" })).toEqual({ ok: true, body: {} });
     expect(existsSync(kept)).toBe(false);
     // A plain message over its limit is refused before it is read whole.
     const big = await fetch(`http://${at}/v1`, { method: "POST", body: "x".repeat(300 * 1024) });

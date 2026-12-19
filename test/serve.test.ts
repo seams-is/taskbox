@@ -20,7 +20,7 @@ const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", "taskbox-server", "--"];
 const URL = "https://quiet-river-1234.trycloudflare.com";
 
 function service(id: string, over: Partial<Service> = {}): Service {
-  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3_600_000, vm: `tb-${id}`, ...over };
+  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", from: "the-box", since: 0, startedAt: 0, until: 3_600_000, vm: `tb-${id}`, ...over };
 }
 
 // A server that stays up, a quick tunnel that prints its URL, and DNS that answers once `resolves` is set.

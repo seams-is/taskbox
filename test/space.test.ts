@@ -13,7 +13,7 @@ import { checkLines } from "../src/shell/diagnose.ts";
 import { type Io, whereOf } from "../src/shell/main.ts";
 import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
 import { freshShell, save } from "../src/shell/store.ts";
-import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, installed, MAC_B } from "./engine-kit.ts";
+import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, MAC_B, NAME_B, installed } from "./engine-kit.ts";
 import { ACCOUNT, FakeClock, mac, personYes } from "./shell-kit.ts";
 import { BOTH, bothId } from "../src/shell/person.ts";
 import { tmp } from "./tmpclean.ts";
@@ -90,11 +90,11 @@ describe("a Mac short on space", () => {
 
   test("space running low later: new VM jobs waits, nothing is uninstalled or unpaired", () => {
     const b = installed();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: "key-b-1" });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "123456", key: "key-b-1" });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
     b.ok({ type: "facts", facts: low });
     expect(b.m.install.state).toBe("installed");
-    expect(b.m.peers[MAC_B]!.pairing).toBe("paired");
+    expect(b.m.machines[MAC_B]!.state).toBe("ready");
     expect(b.m.settings.needs.tools.state).toBe("done");
   });
 });
@@ -176,7 +176,7 @@ describe("setup on a Mac short on space", () => {
 describe("an rc.3 Mac stuck in setup on the old disk check", () => {
   test("after the update it comes out set up, with nothing asked of the person", async () => {
     const dir = tmp("rc3-");
-    const m = create({ name: "box", uid: 501 }, "4.0.0-rc.3");
+    const m = create({ id: "machine_" + "0".repeat(32), name: "box", uid: 501 }, "4.0.0-rc.3");
     const done = { state: "done" as const };
     m.install = {
       ...m.install,
@@ -190,7 +190,7 @@ describe("an rc.3 Mac stuck in setup on the old disk check", () => {
     };
     m.settings = { ...m.settings, offers: ALL_OFFERS };
     save(join(dir, "state", "state.json"), m, freshShell());
-    const migrated = migrate(stored(m) as Parameters<typeof migrate>[0], create({ name: "box", uid: 501 }, "4.0.0-rc.4"));
+    const migrated = migrate(stored(m) as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: 501 }, "4.0.0-rc.4"));
     expect(migrated.install.setup.checks).toEqual({ state: "doing" });
 
     const x = await box(dir);

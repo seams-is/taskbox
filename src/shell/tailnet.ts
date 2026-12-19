@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import type { Runner } from "./run.ts";
 import { say } from "../copy/copy.ts";
-import type { Health, Look, Machine, Network, NetworkRead, NetworkState, Whois } from "./network.ts";
+import type { Health, Look, Node, Network, NetworkRead, NetworkState } from "./network.ts";
 
 export const TAILSCALE_APP = "/Applications/Tailscale.app";
 // The tailnet's addresses: once tailscaled runs the box routes them, and a VM must reach none (work/tart.ts).
@@ -35,7 +35,7 @@ export function isTailscaleAddress(a: unknown): a is string {
 
 // A tailnet machine, by Tailscale's StableNodeID: its tailnet name (MagicDNS's first label, which Tailscale keeps
 // unique), its OS as Tailscale reports it, when it was last seen, and the account it is signed in as (its LoginName).
-function peerOf(p: Record<string, unknown>, users: Record<string, unknown> = {}): Machine | undefined {
+function peerOf(p: Record<string, unknown>, users: Record<string, unknown> = {}): Node | undefined {
   if (typeof p.ID !== "string" || !/^[A-Za-z0-9]{2,64}$/.test(p.ID)) return undefined;
   const ips = Array.isArray(p.TailscaleIPs) ? p.TailscaleIPs : [];
   const name = scrub(p.DNSName, 253).split(".")[0] || scrub(p.HostName, 63);
@@ -64,7 +64,7 @@ export async function readTailnet(d: TailnetDeps): Promise<NetworkRead> {
     return { ok: false, why: "not-json", detail: "" };
   }
   const backendState = typeof v.BackendState === "string" ? scrub(v.BackendState, 30) : "";
-  const peers: Machine[] = [];
+  const peers: Node[] = [];
   const map = v.Peer && typeof v.Peer === "object" && !Array.isArray(v.Peer) ? Object.values(v.Peer as Record<string, unknown>) : [];
   const users = v.User && typeof v.User === "object" && !Array.isArray(v.User) ? (v.User as Record<string, unknown>) : {};
   for (const p of map.slice(0, 10_000)) {
@@ -79,12 +79,6 @@ export async function readTailnet(d: TailnetDeps): Promise<NetworkRead> {
   const linked = meRec?.Online !== false && !health.some((h) => CUT_OFF.test(h));
   const selfNode = typeof meRec?.ID === "string" && /^[A-Za-z0-9]{2,64}$/.test(meRec.ID) ? meRec.ID : undefined;
   return { ok: true, state: { running: backendState === "Running", ...(linked ? {} : { linked: false as const }), state: backendState, machines: peers, ...(self ? { self } : {}), ...(selfNode ? { selfId: selfNode } : {}) } };
-}
-
-// Who Tailscale says is at a tailnet address: its name and owner, or undefined if no machine there.
-export function whoisIn(t: NetworkState, address: string): Whois | undefined {
-  const p = t.machines.find((x) => x.address === address);
-  return p && p.name ? { name: p.name, ...(p.owner ? { owner: p.owner } : {}) } : undefined;
 }
 
 // Each tailnet name held by one machine, lower-cased, to its address: where a paired Mac is now.
@@ -154,12 +148,6 @@ export function tailscaleNetwork(d: TailscaleDeps): Network {
       return { up, ...(t.ok && t.state.running && t.state.linked === false ? { linked: false as const } : {}), online, ...(t.ok ? { names: namesIn(t.state) } : {}) };
     },
     nearby: read,
-    // A pairing ask's address, read fresh from Tailscale (asks are few: one per address at a time).
-    async whois(ip) {
-      const t = await read();
-      if (!t.ok) throw new Error(`Tailscale: ${t.why === "absent" ? "no-app" : t.why}${t.detail ? `, ${t.detail}` : ""}`);
-      return whoisIn(t.state, ip);
-    },
     async health(): Promise<Health> {
       const t = await read();
       const s: Health = t.ok ? (t.state.running ? "up" : "not-up") : t.why === "absent" ? "absent" : "not-up";

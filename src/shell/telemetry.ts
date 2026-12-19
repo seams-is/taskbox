@@ -65,13 +65,13 @@ const errorType = (reason: string) => {
 // How an item ended, in OTel's words. A job's exit status is its result: Done with a non-zero exit is a failure.
 export function resultOf(it: Pick<Item, "state" | "reason">): { result: RunResult; error?: string } {
   const r = it.reason ?? "";
-  if (it.state === "cancelled" || it.state === "denied") return { result: "cancellation" };
+  if (it.state === "cancelled") return { result: "cancellation" };
   if (it.state === "done") return /^exit [1-9]\d{0,2}$/.test(r) ? { result: "failure", error: r } : { result: "success" };
   if (r === "timed-out") return { result: "timeout", error: r };
   return { result: "error", error: errorType(r) };
 }
 
-const STATE_OF: Partial<Record<Item["state"], RunState>> = { asking: "pending", waiting: "pending", starting: "executing", running: "executing", ending: "finalizing" };
+const STATE_OF: Partial<Record<Item["state"], RunState>> = { waiting: "pending", starting: "executing", running: "executing", ending: "finalizing" };
 
 export class Recorder {
   private ended: Partial<Record<RunResult, number>> = {};
@@ -106,7 +106,7 @@ export class Recorder {
       if (st) (active[it.kind] ??= { pending: 0, executing: 0, finalizing: 0 })[st]++;
     }
     const workers = { available: 0, busy: 0, offline: 0 };
-    for (const peer of Object.values(m.peers)) {
+    for (const peer of Object.values(m.machines)) {
       const r = reach(peer, m.facts, now);
       if (!r) continue;
       const read = peer.read?.status;

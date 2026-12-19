@@ -88,7 +88,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   const cli = (argv: string[], prompt = async () => "") => main(argv, io(prompt), () => fm.now());
   // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
   const confirm = async (peer: string, code: string) =>
-    ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
+    ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { machine: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
   // Its port as it is now: on the direct path the listener runs only while that path is in use (service.ts).
   return { name, shell, agent: shell.agent, get port() { return shell.peerPort()!; }, logs, out, err, restarts, cli, confirm, stop };
 }

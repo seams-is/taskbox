@@ -94,10 +94,10 @@ describe.skipIf(!SWIFTC)("the app's decoder, beside an rc.5 background process",
     const bin = await build("decode", ["Models.swift", "Copy.swift"], `import Foundation
 let line = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 let s = try JSONDecoder().decode(Snapshot.self, from: line)
-print(s.name, s.agent ?? "-", s.view.needsYou.map { "\\($0.mac)|\\($0.item ?? "-")|\\($0.command ?? "-")" }.joined(separator: ","), (s.items ?? []).map(\\.state).joined(separator: ","), s.view.peers.map(\\.name).joined(separator: ","), s.caps == nil, s.restartDue ?? "-")
+print(s.name, s.agent ?? "-", s.view.needsYou.map { "\\($0.mac)|\\($0.item ?? "-")" }.joined(separator: ","), (s.items ?? []).map(\\.state).joined(separator: ","), s.view.peers.map(\\.name).joined(separator: ","), s.caps == nil, s.restartDue ?? "-")
 `);
     const r = Bun.spawnSync([bin, join(import.meta.dir, "fixtures", "rc5-watch.json")]);
     expect(r.stderr.toString()).toBe("");
-    expect(r.stdout.toString().trim()).toBe("the-box 4.0.0-rc.5 the-box|host-1|- asking,starting mac-a true -");
+    expect(r.stdout.toString().trim()).toBe("the-box 4.0.0-rc.5 the-box|host-1 asking,starting mac-a true -");
   }, 180_000);
 });

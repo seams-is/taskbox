@@ -233,7 +233,7 @@ describe("services' needs", () => {
     const dir = tmp("needs-");
     const handle = localHandler(a.agent, h, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
     const call = (req: Record<string, unknown>) => new Promise<Record<string, unknown>>((res) => void handle(req, (v) => res(v as Record<string, unknown>), () => {}, () => {}));
-    const offers = { vm: true, host: false, github: true, noSecrets: false, ask: false };
+    const offers = { vm: true, host: false, github: true, noSecrets: false };
     const r = await call({ op: "setup", offers, account: true, proof: offersYes(a.agent, offers) });
     expect(r.installed).toBe(true);
     const at = a.agent.now;

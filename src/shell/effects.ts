@@ -27,6 +27,9 @@ export interface ExecutorCtx {
   item(id: string): Item | undefined;
   // The service as the model holds it now (port, way out, lifetime, VM name), or undefined.
   service(id: string): Service | undefined;
+  // This machine's id, and a machine's name by its id, for the words shown.
+  me(): string;
+  nameOf(id: string): string;
   // What to run, as submitted. A service's tunnel token is added from memory: it is never written to disk.
   payload(id: string): Payload | undefined;
   // A folder of the item's own under the shell's state, made on first use: outputs and logs go here.

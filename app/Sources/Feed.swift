@@ -277,26 +277,15 @@ enum Notifier {
   static func setUp() {
     let center = UNUserNotificationCenter.current()
     center.delegate = NotificationActions.shared
-    let approve = UNNotificationAction(identifier: "approve", title: Copy.appApprove, options: [.foreground])
-    let deny = UNNotificationAction(identifier: "deny", title: Copy.appDeny, options: [.foreground])
-    center.setNotificationCategories([UNNotificationCategory(identifier: "approval", actions: [approve, deny], intentIdentifiers: [])])
   }
 
   struct Note: Sendable {
     let id: String
     let body: String
-    var mac: String?
-    var item: String?
   }
 
   static func notes(_ s: Snapshot) -> [Note] {
     s.view.alarms.map { Note(id: "alarm|\($0.id)", body: $0.text) }
-      + s.view.needsYou.compactMap { n in
-        n.item.map {
-          let body = n.mac == s.name ? n.text : "\(n.mac): \(n.text)"
-          return Note(id: "approval|\(n.mac)|\($0)", body: n.command.map { "\(body)\n\(Copy.approvalRuns(command: $0))" } ?? body, mac: n.mac, item: $0)
-        }
-      }
       + (s.notices ?? []).filter { $0.at >= since }.map { Note(id: "notice|\($0.id)", body: $0.text) }
   }
 
@@ -314,46 +303,18 @@ enum Notifier {
     guard (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return }
     for n in notes {
       let c = UNMutableNotificationContent()
-      c.title = n.item == nil ? Copy.appNotifyTitle : Copy.appNotifyApprove
+      c.title = Copy.appNotifyTitle
       c.body = n.body
-      if let mac = n.mac, let item = n.item {
-        c.categoryIdentifier = "approval"
-        c.userInfo = ["mac": mac, "item": item]
-      }
       try? await center.add(UNNotificationRequest(identifier: n.id, content: c, trigger: nil))
     }
   }
 }
 
-// A notification's Approve or Deny: the app still asks for Touch ID or the password before it takes effect.
+// Shown while Taskbox is in front too.
 final class NotificationActions: NSObject, UNUserNotificationCenterDelegate, Sendable {
   static let shared = NotificationActions()
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
     [.banner, .list, .sound]
-  }
-
-  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-    let info = response.notification.request.content.userInfo
-    let action = response.actionIdentifier
-    guard let mac = info["mac"] as? String, let item = info["item"] as? String, action == "approve" || action == "deny" else { return }
-    let r = await Approvals.answer(item, on: mac, yes: action == "approve")
-    if !r.ok { await Notifier.send([.init(id: "answer|\(item)|\(Date().timeIntervalSince1970)", body: r.why ?? Copy.appRefusedNoReason)]) }
-  }
-}
-
-// Approve or Deny an item asking on a box: this Mac's person signs the yes or no for that item on that box,
-// which checks it against this Mac's pinned key.
-@MainActor
-enum Approvals {
-  static func answer(_ item: String, on box: String, yes: Bool) async -> Reply {
-    guard let me = Feed.shared.snapshot?.name else { return Reply(why: Copy.appNotAnsweringYet) }
-    let action = yes ? "approve" : "deny"
-    var req: [String: Any] = ["op": "command", "event": ["type": action, "id": item]]
-    if box != me { req["on"] = box }
-    // macOS's sheet names the exact command a host job here would run, so the yes is to that command.
-    let command = Feed.shared.snapshot?.view.needsYou.first { $0.mac == box && $0.item == item }?.command
-    let reason = yes ? command.map { Copy.appPersonApproveCommand(id: item, mac: box, command: $0) } : nil
-    return await Person.ask(req, me: me, on: box, action: action, id: item, reason: reason)
   }
 }

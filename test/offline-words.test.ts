@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { reasonText, view } from "../src/engine/index.ts";
 import { show } from "../src/shell/main.ts";
 import { unreachedWhy } from "../src/shell/peer.ts";
-import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, settle, id } from "./shell-kit.ts";
 
 describe("why nothing came back", () => {
   test("a timeout, a refusal and anything else each say what to do, without the transport's words", () => {
@@ -66,7 +66,7 @@ describe("a paired Mac on another version", () => {
   // The same protocol, so the two still talk, but versions apart: said plainly, with which one to update.
   test("is said plainly, with which Mac to update; the same version says nothing", async () => {
     const a = await paired();
-    const read = a.agent.model.peers["the-box"]!.read!;
+    const read = a.agent.model.machines[id("the-box")]!.read!;
     const peer = () => view(a.agent.model, a.agent.now).peers.find((p) => p.name === "the-box")!;
     expect(peer().skew).toBeUndefined();
     a.agent.model.install.version = "4.0.0-rc.6";
@@ -82,7 +82,7 @@ describe("a paired Mac on another version", () => {
   // v4.0.0-rc.5's updater raises check "admin" for its hop to rc.6, which this version doesn't have.
   test("its rc.5 'an admin must approve' is a needs-you with what to do, not 'a check failed'; another unknown check names itself", async () => {
     const a = await paired();
-    const read = a.agent.model.peers["the-box"]!.read!;
+    const read = a.agent.model.machines[id("the-box")]!.read!;
     const status = read.status;
     Object.assign(status, { health: "needs-you", failing: ["admin"] });
     read.at = a.agent.now; // a fresh read

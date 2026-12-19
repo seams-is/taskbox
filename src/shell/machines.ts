@@ -1,10 +1,23 @@
-// The Macs on this network, to pick one to pair with: the network's own list (network.ts nearby), macOS machines
-// only, never this Mac, each marked paired or not, and asked /v1/hello where it is online. Shown as the network
-// shows them: two machines with one name (an old node and a new one) are two rows, never merged.
+// Machines: the one a command names, by id or name; and the Macs on this network, to pick one to pair with: the
+// network's own list (network.ts nearby), macOS machines only, never this Mac, each marked paired or not, and asked
+// /v1/hello where it is online. Shown as the network shows them: two machines with one name are two rows, never merged.
 import { isIP } from "node:net";
+import { type Model } from "../engine/index.ts";
 import type { NetworkRead } from "./network.ts";
 import { advertBase, BONJOUR_MAX, BONJOUR_OS } from "./bonjour.ts";
 import { say } from "../copy/copy.ts";
+
+// The machine typed names: this one or a ready one, by id, or by name when only one has it. A name two machines
+// share (a machine whose key changed, say, beside its old row) is said with each one's id to type instead.
+export function resolve(m: Pick<Model, "self" | "machines">, typed: string): { id: string; name: string } | { why: string } {
+  const t = typed.trim();
+  if (t === m.self.id || t.toLowerCase() === m.self.name.toLowerCase()) return { id: m.self.id, name: m.self.name };
+  const ready = Object.values(m.machines).filter((p) => p.state === "ready");
+  const hits = ready.filter((p) => p.id === t || p.name.toLowerCase() === t.toLowerCase());
+  if (hits.length === 1) return { id: hits[0]!.id, name: hits[0]!.name };
+  if (hits.length > 1) return { why: say("machines.same-name", { name: t, ids: hits.map((p) => p.id).join(", ") }) };
+  return { why: say("cli.no-mac", { mac: t }) };
+}
 
 export interface MacRow {
   name: string; // its tailnet name

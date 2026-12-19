@@ -67,7 +67,7 @@ async function box(o: { connect?: boolean; tty?: boolean; answer?: string } = {}
   const opened: string[] = [];
   const a = mac("box", { clock, ...(o.connect ? { connect: githubConnector({ sys, support, clock, open: (u) => void opened.push(u) }) } : {}) });
   await a.agent.start({ loop: false });
-  installed(a.agent, { vm: false, host: false, github: true, noSecrets: false, ask: false });
+  installed(a.agent, { vm: false, host: false, github: true, noSecrets: false });
   a.agent.fact({ type: "requirement", need: "github", state: "pending" });
   const h: SetupHost = {
     macos: async () => 26,
@@ -313,7 +313,7 @@ describe("taskbox connect github, through the engine", () => {
     expect(await x.go("connect", "github", "an-org")).toBe(1);
     expect(x.out.at(-1)).toBe(say("cli.connect.needs-person"));
     const y = await box({ connect: true, tty: true });
-    y.a.agent.local({ type: "set-offers", offers: { vm: false, host: false, github: false, noSecrets: false, ask: false } });
+    y.a.agent.local({ type: "set-offers", offers: { vm: false, host: false, github: false, noSecrets: false } });
     expect(await y.go("connect", "github", "an-org")).toBe(1);
     expect(y.out.at(-1)).toContain(say("connect.not-offered"));
     expect(y.opened).toEqual([]);

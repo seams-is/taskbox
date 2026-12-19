@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { type Clock, Ticker, within } from "./clock.ts";
 import {
-  type Account, type By, type Code, type Command, create, load as loadOf, type JobProgress, progressProblem, STEP_NAME_MAX, idle, LOG_WAIT_MS, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
+  type Account, type By, type Code, type Command, create, nameOf, load as loadOf, type JobProgress, progressProblem, STEP_NAME_MAX, idle, LOG_WAIT_MS, isActive, isFinal, isOpenService, type Effect, type Event, type Facts, type Fact, type Item, type Model, spaced, READ_EVERY_MS, type Result, RESTARTS_WINDOW_MS, status, step, view, type View,
 } from "../engine/index.ts";
 import { type Executor, type ExecutorCtx, type Payload, PAYLOAD_MAX, type VmSeen, WORK_EFFECTS, WORK_FACTS, type WorkEffect, type WorkFact } from "./effects.ts";
 import { type About, type MacPart, UNREAD, UPDATE_STATES, type UpdateSaid, updateSaidText } from "./about.ts";
@@ -18,7 +18,6 @@ import type { DeviceKey } from "./keys.ts";
 import { type Damaged, dropDamaged, freshShell, load, type Paths, save, type ShellRecord } from "./store.ts";
 import { type Envelope, type Message, seal } from "./wire.ts";
 import { host, Peers, type Reply, type Sent, unreachedWhy } from "./peer.ts";
-import type { Whois } from "./network.ts";
 import { needsPerson, type PersonAction, type Proof, proofProblem } from "./person.ts";
 import { type Handover, HANDOVER_FILES, handoverProblem } from "./handover.ts";
 import { hashFile, SOURCE_FILE } from "./work/order.ts";
@@ -62,8 +61,6 @@ const sizeOf = (f: string) => {
 export interface Host {
   facts(): Promise<Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> }>;
   boot(): Promise<string>; // kern.boottime: tells a crash restart from a reboot
-  // Who the network says is at an address: undefined if no machine there; throws if it can't say (network.ts).
-  whois?(address: string): Promise<Whois | undefined>;
 }
 
 // How Macs reach each other: a signed envelope out, the signed reply back. Throws when the Mac isn't reached.
@@ -97,7 +94,7 @@ export interface Lifecycle {
 export interface AgentDeps {
   paths: Paths;
   clock: Clock;
-  self: { name: string; uid: number };
+  self: Model["self"]; // id: machineId of key
   version: string;
   key: DeviceKey;
   person?(): string | undefined; // this Mac's person key, from Taskbox.app (keys.ts appPersonKey), once made and while not changed
@@ -297,7 +294,7 @@ export class Agent {
   // QUIT_WAIT_MS; what's left then is put right at the next start (W14 and the sweep).
   async quit(): Promise<void> {
     if (!this.model.facts.quitting) {
-      const r = this.apply({ type: "quit", by: { mac: this.model.self.name, at: this.now } });
+      const r = this.apply({ type: "quit", by: { machine: this.model.self.id, at: this.now } });
       if (r.refused) this.d.log(say("agent.quit-refused", { why: r.refused.why }), "bug");
       this.d.log(say("agent.quitting"));
     }
@@ -429,16 +426,8 @@ export class Agent {
     save(this.d.paths.state, m, this.shell);
   }
 
-  // The engine's view, with the exact command each host job asking here would run, for the person who approves
-  // it: private ones too, since they run as this Mac's account and nobody can say yes to what they can't see.
   view(): View {
-    const v = view(this.model, this.now);
-    const needsYou = v.needsYou.map((n) => {
-      const it = n.id && n.mac === this.model.self.name ? this.model.items[n.id] : undefined;
-      const command = it?.state === "asking" && it.kind === "host" ? commandLine(this.readPayload(it.id)) : "";
-      return command ? { ...n, command } : n;
-    });
-    return { ...v, needsYou };
+    return view(this.model, this.now);
   }
 
   watch(f: () => void): () => void {
@@ -462,7 +451,7 @@ export class Agent {
 
   // A person's or agent's command at this Mac. proof: a person's yes, made by Taskbox.app (person.ts).
   local(body: CommandBody, proof?: Proof, payload?: Payload, token?: string): Answer {
-    return this.command({ ...body, by: { mac: this.model.self.name, at: this.now } } as Command, proof, payload, token);
+    return this.command({ ...body, by: { machine: this.model.self.id, at: this.now } } as Command, proof, payload, token);
   }
 
   // This Mac's person key, as Taskbox.app reads it from its protected keychain, where it is pinned (keys.ts
@@ -489,11 +478,11 @@ export class Agent {
     const lost = h.state === "lost" || !!bad;
     const mark = lost ? "lost" : mine!;
     if (this.shell.handover !== mark) {
-      for (const p of paired) if (this.model.peers[p]!.handover !== "lost") this.apply({ type: "handover-due", peer: p, ...(lost ? { lost } : {}) });
+      for (const p of paired) if (this.model.machines[p]!.handover !== "lost") this.apply({ type: "handover-due", peer: p, ...(lost ? { lost } : {}) });
       this.shell.handover = mark;
       this.persist(this.model);
     }
-    if (lost || !paired.some((p) => this.model.peers[p]!.handover === "due")) this.dropOldKey();
+    if (lost || !paired.some((p) => this.model.machines[p]!.handover === "due")) this.dropOldKey();
   }
 
   private dropOldKey(): void {
@@ -503,13 +492,15 @@ export class Agent {
     this.d.log(say("agent.old-key-gone"));
   }
 
-  // Whether a person at by.mac said yes, with Touch ID or the Mac's password there. Nothing a caller says counts
-  // but the proof, here as from a paired Mac: every Mac's app makes a person key, so there is no other way.
+  // Whether a person at by.machine said yes, with Touch ID or the Mac's password there. Nothing a caller says
+  // counts but the proof: every Mac's app makes a person key, so there is no other way.
   private person(c: Command, proof: unknown): string | undefined {
-    const me = this.model.self.name;
-    if (c.by.mac === me && this.model.facts.failing.includes("person-key")) return say("person.key-changed", { mac: me });
-    const key = c.by.mac === me ? this.myPerson() : this.model.peers[c.by.mac]?.pairing === "paired" ? this.model.peers[c.by.mac]!.personKey : undefined;
-    return proofProblem(c, proof, { box: me, mac: c.by.mac, key, now: this.now });
+    const me = this.model.self.id;
+    const name = nameOf(this.model, c.by.machine);
+    if (c.by.machine === me && this.model.facts.failing.includes("person-key")) return say("person.key-changed", { mac: name });
+    const p = this.model.machines[c.by.machine];
+    const key = c.by.machine === me ? this.myPerson() : p?.state === "ready" ? p.personKey : undefined;
+    return proofProblem(c, proof, { box: me, mac: c.by.machine, key, now: this.now, names: { box: this.model.self.name, mac: name } });
   }
 
   command(cmd: Command, proof?: unknown, payload?: Payload, token?: string): Answer {
@@ -523,7 +514,7 @@ export class Agent {
     }
     // A paired Mac's handover to its new person key: its old key's signature, with its person's yes there.
     if (c.type === "hand-over") {
-      const why = handoverProblem(c.by.mac, c.old, c.new, c.sig);
+      const why = handoverProblem(nameOf(this.model, c.by.machine), c.old, c.new, c.sig);
       if (why) return { ok: false, why };
       c = { ...c, by: { ...c.by, person: true } };
     }
@@ -532,7 +523,7 @@ export class Agent {
     if (c.type === "serve" && !!c.service.token !== (typeof token === "string" && token.length > 0)) return { ok: false, why: say("agent.token-needed") };
     if (c.type !== "serve" && token !== undefined) return { ok: false, why: say("agent.token-only-service") };
     if (fresh && payload) {
-      const why = this.savePayload(id!, payload, c.type === "submit", c.by.mac);
+      const why = this.savePayload(id!, payload, c.type === "submit", c.by.machine);
       if (why) return { ok: false, why };
     }
     const r = this.apply(c);
@@ -541,21 +532,19 @@ export class Agent {
       return { ok: false, why: r.refused.why, code: r.refused.code };
     }
     if (c.type === "serve" && token) this.tokens.set(c.service.id, token);
-    if (fresh && c.type === "submit" && c.item.kind === "host") this.ran(c.by.mac, c.item.id, payload);
+    if (fresh && c.type === "submit" && c.item.kind === "host") this.ran(c.by.machine, c.item.id, payload);
     return { ok: true, fired: r.fired, status: status(this.model, this.now) };
   }
 
   // Host work is a command on this Mac as its account: each one is in the log, and one from another Mac is
   // also shown in the menu, so the person here sees that paired Macs run work here. Never its command: the log
-  // can be read by paired Macs and goes into reports, and Notification Center keeps what it showed. Asked
-  // first, the approval shows this Mac's own person the command.
+  // can be read by paired Macs and goes into reports, and Notification Center keeps what it showed.
   private ran(from: string, id: string, payload?: Payload): void {
     const it = this.model.items[id];
     const job = it ? it.shape !== "workspace" : Array.isArray(payload?.command) && payload.command.length > 0;
-    const asking = it?.state === "asking"; // its Needs you entry shows it until a person answers
-    const mac = from === this.model.self.name ? say("words.this-mac") : from;
-    const line = say(job ? (asking ? "ran.job-asks" : "ran.job") : asking ? "ran.workspace-asks" : "ran.workspace", { mac, id });
-    if (from === this.model.self.name || asking) return this.d.log(line);
+    const mac = from === this.model.self.id ? say("words.this-mac") : nameOf(this.model, from);
+    const line = say(job ? "ran.job" : "ran.workspace", { mac, id });
+    if (from === this.model.self.id) return this.d.log(line);
     this.notice(line);
   }
 
@@ -586,8 +575,8 @@ export class Agent {
     for (const x of this.d.executors) for (const v of (await x.vms?.().catch(() => [])) ?? []) if (!seen.has(v.name)) seen.set(v.name, v);
     const m = this.model;
     const owners = new Map<string, Omit<VmRow, "name" | "state">>();
-    for (const i of Object.values(m.items)) if (i.vm && !isFinal(i.state)) owners.set(i.vm, { for: say("vms.item", { shape: i.shape, id: i.id, kind: i.kind, from: i.from, state: i.state }), item: i.id, since: i.startedAt ?? i.since });
-    for (const v of Object.values(m.services)) if (v.vm && !owners.has(v.vm) && ["starting", "live", "closing"].includes(v.state)) owners.set(v.vm, { for: say("vms.service", { id: v.id, from: v.from, state: v.state }), service: v.id });
+    for (const i of Object.values(m.items)) if (i.vm && !isFinal(i.state)) owners.set(i.vm, { for: say("vms.item", { shape: i.shape, id: i.id, kind: i.kind, from: nameOf(m, i.from), state: i.state }), item: i.id, since: i.startedAt ?? i.since });
+    for (const v of Object.values(m.services)) if (v.vm && !owners.has(v.vm) && ["starting", "live", "closing"].includes(v.state)) owners.set(v.vm, { for: say("vms.service", { id: v.id, from: nameOf(m, v.from), state: v.state }), service: v.id });
     for (const w of Object.values(m.warm)) if (!owners.has(w.vm)) owners.set(w.vm, { for: say(w.kind === "macos" ? "vms.runner-macos" : "vms.runner-linux"), since: w.since });
     const names = new Set([...seen.keys(), ...owners.keys()]);
     return [...names].sort().map((name) => {
@@ -613,8 +602,8 @@ export class Agent {
     const rows = await this.vms();
     const row = rows.find((r) => r.name === vm);
     if (!row) return { ok: false, why: say(by ? "vms.none-there" : "vms.none", { me, vm }) };
-    if (by && !(await this.vmsFor(by.mac, rows)).includes(row)) return { ok: false, why: say("vms.others", { vm, me }) };
-    const who = by ? by.mac : say("words.this-mac");
+    if (by && !(await this.vmsFor(by.machine, rows)).includes(row)) return { ok: false, why: say("vms.others", { vm, me }) };
+    const who = by ? nameOf(this.model, by.machine) : say("words.this-mac");
     const as = (body: CommandBody) => (by ? this.command({ ...body, by } as Command) : this.local(body));
     let said: string;
     if (row.item) {
@@ -637,8 +626,8 @@ export class Agent {
   // refusal an older Mac gives a message it doesn't know.
   // kind: the message that carries it, when that isn't the op's own (log-since rides on read-log).
   async remoteOp(peer: string, op: Op, body: Record<string, unknown> = {}, kind: Message["kind"] = op as Message["kind"]): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; why: string; code?: Code; unreached?: true }> {
-    const p = this.model.peers[peer];
-    if (p?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer }), code: "not-paired" };
+    const p = this.model.machines[peer];
+    if (p?.state !== "ready") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer: nameOf(this.model, peer) }), code: "not-paired" };
     if (p.read && this.peers.ops.has(peer) && !this.peers.ops.get(peer)?.includes(op)) return this.older(peer, op);
     const a = await this.send(peer, kind, body);
     // A Mac older than the op refuses its kind: by code, or, from one too old to send codes, in its words.
@@ -648,8 +637,8 @@ export class Agent {
   }
 
   private older(peer: string, op: Op): { ok: false; why: string } {
-    const v = this.model.peers[peer]?.read?.status.version;
-    return { ok: false, why: say("older.cant", { peer, version: v ? say("older.version", { version: v }) : say("older.unknown"), does: say(DOES[op]) }) };
+    const v = this.model.machines[peer]?.read?.status.version;
+    return { ok: false, why: say("older.cant", { peer: nameOf(this.model, peer), version: v ? say("older.version", { version: v }) : say("older.unknown"), does: say(DOES[op]) }) };
   }
 
   // taskbox restart: at once when no work runs, or with now (what runs ends as interrupted); else at the first
@@ -657,7 +646,7 @@ export class Agent {
   restart(by: string, now: boolean): { ok: true; said: string } | { ok: false; why: string } {
     const restart = this.d.restart;
     if (!restart) return { ok: false, why: say("restart.by-hand", { mac: this.model.self.name }) };
-    const who = by === this.model.self.name ? say("words.this-mac") : by;
+    const who = by === this.model.self.id ? say("words.this-mac") : nameOf(this.model, by);
     const running = [...Object.values(this.model.items).filter((i) => isActive(i.state)).map((i) => say("restart.job", { shape: i.shape, id: i.id })), ...Object.values(this.model.services).filter((v) => isOpenService(v.state)).map((v) => say("restart.service", { id: v.id }))];
     const them = running.join(", ");
     const end = say(running.length > 1 ? "restart.end-many" : "restart.end");
@@ -758,6 +747,8 @@ export class Agent {
     now: () => this.now,
     item: (id) => this.model.items[id],
     service: (id) => this.model.services[id],
+    me: () => this.model.self.id,
+    nameOf: (id) => nameOf(this.model, id),
     payload: (id) => {
       const p = this.readPayload(id);
       const t = this.tokens.get(id);
@@ -792,18 +783,14 @@ export class Agent {
           return this.d.log(say("agent.engine-bug", { text: e.text }), "bug");
         case "notify":
           return this.notice(e.text);
-        case "ask-approval":
-          // The request itself is in the view's "Needs you", with Approve and Deny, on every paired Mac.
-          return this.d.log(say("agent.asks-to-run", { id: e.id, from: this.model.items[e.id]?.from ?? "?", mac: this.model.self.name }));
-        case "show-code":
-          return this.notice(e.asked ? say("pair.code-asked", { peer: e.peer, mac: this.model.self.name, code: spaced(e.code) }) : say("pair.code", { peer: e.peer, code: spaced(e.code) }));
-        case "pin-key":
-        case "forget-key":
-          return this.d.log(say(e.do === "pin-key" ? "pair.trusts" : "pair.forgot", { peer: e.peer }));
+        case "show-code": {
+          const peer = nameOf(this.model, e.peer);
+          return this.notice(e.asked ? say("pair.code-asked", { peer, mac: this.model.self.name, code: spaced(e.code) }) : say("pair.code", { peer, code: spaced(e.code) }));
+        }
         case "announce":
           return await this.peers.announce(e.what);
         case "tell":
-          return void (await this.send(e.mac, "tell", { id: e.id, text: e.text }).catch(() => undefined));
+          return void (await this.send(e.machine, "tell", { id: e.id, text: e.text }).catch(() => undefined));
         case "remove-folder":
           return rmSync(this.itemDir(e.id), { recursive: true, force: true });
         case "connect-github":
@@ -870,23 +857,24 @@ export class Agent {
     if (why) return why;
     sweep(join(this.d.paths.dir, "uploads"), this.now);
     const file = this.staged(from, sha as string);
-    const me = this.model.self.name;
-    const full = stagingProblem(file, size as number, { me, ...(from !== me ? { peer: from } : {}) });
+    const me = this.model.self.id;
+    const full = stagingProblem(file, size as number, { me: this.model.self.name, ...(from !== me ? { peer: nameOf(this.model, from) } : {}) });
     return full ?? new Incoming(file, size as number, sha as string);
   }
 
   // Code staged here for a job on a paired Mac: sent on there, beside a signed message naming it, then dropped here.
   async forward(peer: string, sha: string, size: number): Promise<{ ok: true } | { ok: false; why: string; code?: Code; unreached?: true }> {
-    const file = this.staged(this.model.self.name, sha);
+    const file = this.staged(this.model.self.id, sha);
+    const name = nameOf(this.model, peer);
     try {
       const address = this.shell.addresses[peer];
-      if (!address || this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer }), code: "not-paired" };
-      const env = await seal(this.d.key, { kind: "upload", from: this.model.self.name, to: peer, at: this.now, body: { size, sha256: sha } });
+      if (!address || this.model.machines[peer]?.state !== "ready") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer: name }), code: "not-paired" };
+      const env = await seal(this.d.key, { kind: "upload", from: this.model.self.id, to: peer, at: this.now, body: { size, sha256: sha } });
       let raw: unknown;
       try {
         raw = await this.d.transport.upload(address, env, file, bytesMs(size), this.shell.certs?.[peer]);
       } catch (x) {
-        return { ok: false, unreached: true, why: say("submit.not-taken", { peer, why: unreachedWhy(peer, x) }) };
+        return { ok: false, unreached: true, why: say("submit.not-taken", { peer: name, why: unreachedWhy(name, x) }) };
       }
       const r = this.peers.answerOf(peer, env, raw);
       return r.ok ? { ok: true } : r;
@@ -900,18 +888,18 @@ export class Agent {
   // the Mac that placed it (a private GitHub job's stay on GitHub). A GitHub job came from no paired Mac.
   private readable(id: string, asker: string): string | undefined {
     const it = this.model.items[id];
-    const me = this.model.self.name;
-    if (!it || (asker !== me && (it.from !== asker || it.github))) return say("item.not-held", { me, id, asker });
-    if (it.private && it.from !== asker) {
+    const me = this.model.self.id;
+    if (!it || (asker !== me && (it.from !== asker || it.github))) return say("item.not-held", { me: this.model.self.name, id, asker: nameOf(this.model, asker) });
+    if (it.private && (it.from !== asker || it.github)) {
       const stop = isFinal(it.state) ? "" : ` ${say("item.stop-it", { id })}`;
-      return `${it.from === "github" ? say("item.private-github", { id }) : say("item.private-other", { id, from: it.from })}${stop}`;
+      return `${it.github ? say("item.private-github", { id }) : say("item.private-other", { id, from: nameOf(this.model, it.from) })}${stop}`;
     }
     return undefined;
   }
 
   // The item's log from offset, and where it stands.
   // streams: stderr lines keep their mark (ERR, work/folder.ts), for taskbox exec.
-  logOf(id: string, offset: number, asker = this.model.self.name, streams = false): LogChunk {
+  logOf(id: string, offset: number, asker = this.model.self.id, streams = false): LogChunk {
     const no = this.readable(id, asker);
     if (no) return { ok: false, why: no };
     const it = this.model.items[id]!;
@@ -929,7 +917,7 @@ export class Agent {
   // logOf, but a read with nothing new and the item not ended waits, at most wait ms (no more than LOG_WAIT_MS),
   // until its log grows or its state changes: a follow then asks again only when there is something to show.
   // A read past the log's end (job wait's, job show's) wants none of it: only a state change answers it early.
-  async logWhen(id: string, offset: number, asker = this.model.self.name, streams = false, wait = 0): Promise<LogChunk> {
+  async logWhen(id: string, offset: number, asker = this.model.self.id, streams = false, wait = 0): Promise<LogChunk> {
     const first = this.logOf(id, offset, asker, streams);
     if (!first.ok || first.text || first.final || !(wait > 0)) return first;
     const log = folderIn(this.itemDir(id)).log;
@@ -949,7 +937,7 @@ export class Agent {
 
   // The item's outputs archive here, or why there is none. private: the sender says once they have arrived
   // (outputsGot), and they go.
-  outputsOf(id: string, asker = this.model.self.name): { ok: true; file: string; private?: true } | { ok: false; why: string } {
+  outputsOf(id: string, asker = this.model.self.id): { ok: true; file: string; private?: true } | { ok: false; why: string } {
     const no = this.readable(id, asker);
     if (no) return { ok: false, why: no };
     const it = this.model.items[id]!;
@@ -995,7 +983,7 @@ export class Agent {
     const a = await this.send(peer, "read-log", { id, offset, ...(streams ? { streams } : {}), ...(wait > 0 ? { wait } : {}) });
     if (!a.ok) return { ok: false, why: a.why, ...(a.unreached ? { unreached: true as const } : {}) };
     const b = a.body;
-    if (typeof b.text !== "string" || typeof b.offset !== "number" || typeof b.state !== "string") return { ok: false, why: say("log.unreadable", { peer }) };
+    if (typeof b.text !== "string" || typeof b.offset !== "number" || typeof b.state !== "string") return { ok: false, why: say("log.unreadable", { peer: nameOf(this.model, peer) }) };
     // A checklist taskbox can't read is left out: an older Mac sends none.
     const progress = b.progress && typeof b.progress === "object" && !progressProblem(b.progress as JobProgress) ? { progress: b.progress as JobProgress } : {};
     return { ok: true, text: b.text, offset: b.offset, state: b.state, ...(typeof b.reason === "string" ? { reason: b.reason } : {}), final: b.final === true, ...progress };
@@ -1003,7 +991,7 @@ export class Agent {
 
   // The sender has a private job's outputs where it asked for them: they leave this Mac. Only once they have
   // arrived, so a fetch that broke off, or didn't unpack, can be tried again (until 24 h after it ended).
-  outputsGot(id: string, asker = this.model.self.name): { ok: true } | { ok: false; why: string } {
+  outputsGot(id: string, asker = this.model.self.id): { ok: true } | { ok: false; why: string } {
     const no = this.readable(id, asker);
     if (no) return { ok: false, why: no };
     const it = this.model.items[id]!;
@@ -1014,23 +1002,24 @@ export class Agent {
   // A paired Mac's item outputs, fetched into this Mac's folder and checked against the size and hash it signed.
   async fetchOutputs(peer: string, id: string): Promise<{ ok: true; file: string; private?: true } | { ok: false; why: string; code?: Code; unreached?: true }> {
     const address = this.shell.addresses[peer];
-    if (!address || this.model.peers[peer]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer }), code: "not-paired" };
+    const name = nameOf(this.model, peer);
+    if (!address || this.model.machines[peer]?.state !== "ready") return { ok: false, why: say("peer.not-paired-here", { me: this.model.self.name, peer: name }), code: "not-paired" };
     const dir = join(this.d.paths.dir, "fetched");
     sweep(dir, this.now, 0);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, `${peer}-${id}.tar`);
-    const env = await seal(this.d.key, { kind: "outputs", from: this.model.self.name, to: peer, at: this.now, body: { id } });
+    const env = await seal(this.d.key, { kind: "outputs", from: this.model.self.id, to: peer, at: this.now, body: { id } });
     let raw: unknown;
     try {
       raw = await this.d.transport.download(address, env, file, bytesMs(2 * 1024 ** 3), this.shell.certs?.[peer]);
     } catch (x) {
       rmSync(file, { force: true });
-      return { ok: false, unreached: true, why: say("outputs.not-sent", { peer, id, why: unreachedWhy(peer, x) }) };
+      return { ok: false, unreached: true, why: say("outputs.not-sent", { peer: name, id, why: unreachedWhy(name, x) }) };
     }
     const a = this.peers.answerOf(peer, env, raw);
     if (!a.ok) return rmSync(file, { force: true }), a;
     const got = await hashFile(file).catch(() => undefined);
-    if (!got || got.size !== a.body.size || got.sha256 !== a.body.sha256) return rmSync(file, { force: true }), { ok: false, why: say("outputs.mismatch", { id, peer }) };
+    if (!got || got.size !== a.body.size || got.sha256 !== a.body.sha256) return rmSync(file, { force: true }), { ok: false, why: say("outputs.mismatch", { id, peer: name }) };
     return { ok: true, file, ...(a.body.private === true ? { private: true as const } : {}) };
   }
 
@@ -1079,13 +1068,4 @@ export class Agent {
     return r.refused ? { ok: false, why: r.refused.why } : { ok: true, fired: r.fired };
   }
 
-}
-
-// A host job's command as a shell would read it: each word quoted when it holds anything but plain characters.
-// Cut past COMMAND_SHOWN characters, saying how much more there is. Made plain where it is shown (plain.ts, Plain.swift).
-export const COMMAND_SHOWN = 2_000;
-export function commandLine(p: Payload | undefined): string {
-  const words = Array.isArray(p?.command) ? (p.command as unknown[]).map(String) : [];
-  const line = words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`)).join(" ");
-  return line.length > COMMAND_SHOWN ? say("command.more", { line: line.slice(0, COMMAND_SHOWN), n: line.length - COMMAND_SHOWN }) : line;
 }

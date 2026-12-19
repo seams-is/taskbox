@@ -10,7 +10,7 @@ import { CLOCK_EVERY_MS, FDESETUP, FILEVAULT_EVERY_MS, fileVaultOf, PRESSURE_MS,
 import { heldUp, TAILSCALE_DOWN_READS, TAILSCALE_EVERY_MS, tailscaleNetwork } from "../src/shell/tailnet.ts";
 import { tmp } from "./tmpclean.ts";
 
-const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false, ask: false };
+const OFFERS: Offers = { vm: true, host: true, github: false, noSecrets: false };
 
 function fakeMac() {
   const m = { pressure: "1", now: 0, softnet: true, paired: [] as { address: string; direct: boolean }[] };

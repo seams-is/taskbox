@@ -130,7 +130,7 @@ export class Services {
     if (!s || s.vm !== run.vm || !OWN_VM.test(run.vm)) return this.failed(run, say("service.not-here"));
     const o = serveOrderOf(ctx.payload(id));
     if (typeof o === "string") return this.failed(run, o);
-    const bad = this.problem(s, o);
+    const bad = this.problem(s, o, ctx);
     if (bad) return this.failed(run, bad);
     const no = await this.d.guard.room(run.vm, { kind: "linux", memoryGB: s.memoryGB, vm: run.vm });
     if (no) {
@@ -170,11 +170,11 @@ export class Services {
     }
   }
 
-  private problem(s: Service, o: ServeOrder): string | undefined {
+  private problem(s: Service, o: ServeOrder, ctx: ExecutorCtx): string | undefined {
     if (s.token && (s.noSecrets || this.d.noSecrets())) return say("service.token-secret");
     if (s.exit === "cloudflare-named" && !o.token) return say("service.token-gone");
     // A peer may never have this Mac upload one of its own folders to the internet.
-    if (o.source && "dir" in o.source && s.from !== s.holder) return say("service.folder-here-only", { mac: s.from });
+    if (o.source && "dir" in o.source && s.from !== ctx.me()) return say("service.folder-here-only", { mac: ctx.nameOf(s.from) });
     return undefined;
   }
 

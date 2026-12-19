@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { checkLoaded, type Model, step } from "../src/engine/index.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { tmp } from "./tmpclean.ts";
-import { ACCOUNT, ALL_OFFERS, BOX, H, installed, M, MAC_B, MANY, paired } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, BOX, BOX_NAME, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, paired } from "./engine-kit.ts";
 
 const D = 24 * H;
 const URL = "https://quiet-river-1234.trycloudflare.com";
@@ -38,10 +38,10 @@ function saved(rc5 = false): { path: string; at: number } {
 
 // Loaded later by then, and started: nothing kept aside, the Mac still set up and paired, and the first step is taken.
 function startLater(path: string, at: number, alive: string[] = []) {
-  const got = load(path, { name: BOX, uid: ACCOUNT.uid }, "4.0.0", at)!;
+  const got = load(path, { id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0", at)!;
   expect(got.damaged).toBeUndefined();
   expect(got.model.install).toMatchObject({ state: "installed", account: ACCOUNT });
-  expect(got.model.peers[MAC_B]?.pairing).toBe("paired");
+  expect(got.model.machines[MAC_B]?.state).toBe("ready");
   const r = step(got.model, { type: "agent-started", version: "4.0.0", alive }, at);
   expect(r.refused).toBeUndefined();
   return { m: r.model, effects: r.effects };
@@ -84,8 +84,51 @@ describe("an old state loads, and the first step catches it up", () => {
   test("the load check still refuses a state whose shape is broken", () => {
     const b = installed();
     b.submit({ id: "j" });
-    const bad: Model = structuredClone(b.m);
-    bad.items.j!.holder = "elsewhere";
+    const bad = { ...structuredClone(b.m), capacity: "full" } as Model;
     expect(checkLoaded(bad, b.now).map((x) => x.n)).toContain(1);
+  });
+});
+
+// Until v4.0.0-rc.8 a Mac knew each other Mac by its name. Its pairings carry on by the id each pinned key gives,
+// with nothing for the person to do; Ask first is gone, so what was asking waits like any other work.
+describe("an rc.7 state, which knew each Mac by its name", () => {
+  test("loads by id: paired Macs, their work and addresses carry over; GitHub's jobs are this Mac's; asking work waits", () => {
+    const b = paired(installed(ALL_OFFERS, MANY));
+    b.ok({ type: "pause", by: b.me() });
+    b.submit({ id: "ask", kind: "host" }, b.from(MAC_B));
+    const path = join(tmp("taskbox-state-"), "state.json");
+    save(path, b.m, freshShell());
+    const s = JSON.parse(readFileSync(path, "utf8"));
+    const item = s.model.items.ask;
+    delete s.model.machines;
+    s.model.self = { name: BOX_NAME, uid: ACCOUNT.uid };
+    s.model.peers = {
+      [NAME_B]: { name: NAME_B, pairing: "paired", key: KEY_B, personKey: "person-b", watchingSince: 0 },
+      [NAME_C]: { name: NAME_C, pairing: "key-changed", key: KEY_C, newKey: "key-c-2", watchingSince: 0 },
+      "mac-gone": { name: "mac-gone", pairing: "not-paired", watchingSince: 0 },
+    };
+    s.model.settings.offers.ask = true;
+    s.model.items = {
+      ask: { ...item, from: NAME_B, holder: BOX_NAME, state: "asking", lease: b.now + H },
+      gh: { ...item, id: "gh", from: "github", holder: BOX_NAME, github: true },
+    };
+    s.model.admission.by = NAME_B;
+    s.shell.addresses = { [NAME_B]: "100.64.0.2", [NAME_C]: "100.64.0.3", "mac-gone": "100.64.0.4" };
+    writeFileSync(path, JSON.stringify(s));
+    const got = load(path, { id: BOX, name: "renamed", uid: ACCOUNT.uid }, "4.0.0", b.now)!;
+    expect(got.damaged).toBeUndefined();
+    expect(got.model.self).toEqual({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid });
+    expect(Object.keys(got.model.machines).sort()).toEqual([MAC_B, MAC_C].sort());
+    expect(got.model.machines[MAC_B]).toMatchObject({ id: MAC_B, name: NAME_B, via: "paired", state: "ready", key: KEY_B, personKey: "person-b" });
+    // A key that changed under rc.7 stays on the key it pinned: the new one is another machine.
+    expect(got.model.machines[MAC_C]).toMatchObject({ state: "ready", key: KEY_C });
+    expect(got.model.items.ask).toMatchObject({ from: MAC_B, state: "waiting" });
+    expect(got.model.items.ask).not.toHaveProperty("holder");
+    expect(got.model.items.ask!.lease).toBeUndefined();
+    expect(got.model.items.gh!.from).toBe(BOX);
+    expect(got.model.admission.by).toBe(MAC_B);
+    expect(got.model.settings.offers).not.toHaveProperty("ask");
+    expect(got.shell.addresses).toEqual({ [MAC_B]: "100.64.0.2", [MAC_C]: "100.64.0.3" });
+    expect(step(got.model, { type: "agent-started", version: "4.0.0", alive: [] }, b.now).refused).toBeUndefined();
   });
 });

@@ -5,6 +5,8 @@ import { ISSUES } from "./report.ts";
 import { BEAT_GRACE_MS, MACOS_VM_LIMIT, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS, vmBudgetGB } from "./time.ts";
 import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, Settings, WorkKind } from "./types.ts";
 import { CONNECTING, isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
+import { reach } from "./observed.ts";
+import { canStart } from "./tables.ts";
 
 export const CAPACITY_TRANSITIONS = [
   { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside taskbox appears" },
@@ -26,15 +28,15 @@ export const HEALTH_TRANSITIONS = [
 
 export const offeredKinds = (o: Offers): WorkKind[] => [...(o.vm || o.github ? (["macos", "linux"] as const) : []), ...(o.host ? (["host"] as const) : [])];
 
-// What a change of this Mac's settings lowers, each as a setting and which way: an offer turned on, No secrets, Ask
-// first or Private turned off, a cap raised. Only a person at this Mac may lower one (B.offers); raising safety
+// What a change of this Mac's settings lowers, each as a setting and which way: an offer turned on, No secrets or
+// Private turned off, a cap raised. Only a person at this Mac may lower one (B.offers); raising safety
 // (turning an offer off, lowering a cap) needs no one, so a Mac can always be made safer, by anything here.
 // Share health and logs turned on lowers privacy, so it counts too.
-export type Lowered = { what: OfferType | "noSecrets" | "ask" | "private" | "diagnostics"; to: "on" | "off" } | { what: "cap"; kind: WorkKind; to: number };
+export type Lowered = { what: OfferType | "noSecrets" | "private" | "diagnostics"; to: "on" | "off" } | { what: "cap"; kind: WorkKind; to: number };
 export function lowered(s: Settings, offers: Offers, caps?: Record<WorkKind, number>): Lowered[] {
   const out: Lowered[] = [];
   for (const t of OFFER_TYPES) if (offers[t] && !s.offers[t]) out.push({ what: t, to: "on" });
-  for (const k of ["noSecrets", "ask", "private"] as const) if (s.offers[k] && !offers[k]) out.push({ what: k, to: "off" });
+  for (const k of ["noSecrets", "private"] as const) if (s.offers[k] && !offers[k]) out.push({ what: k, to: "off" });
   if (offers.diagnostics && !s.offers.diagnostics) out.push({ what: "diagnostics", to: "on" });
   if (caps) for (const kind of WORK_KINDS) if (caps[kind] > s.caps[kind]) out.push({ what: "cap", kind, to: caps[kind] });
   return out;
@@ -51,8 +53,6 @@ const settingName = (l: Lowered): string => {
       return say("setting.github");
     case "noSecrets":
       return say("setting.no-secrets");
-    case "ask":
-      return say("setting.ask");
     case "private":
       return say("setting.private");
     case "diagnostics":
@@ -295,4 +295,19 @@ export function reasonText(reason: string, mac: string, on = ""): string {
   const [word, ...rest] = reason.split("; ");
   const id = REASONS[word as keyof typeof REASONS];
   return id ? [say(id, { mac, on: on ? ` ${on}` : "" }), ...rest].join("; ") : reason;
+}
+
+// Where work with no machine named goes: here when it could start here now, else the ready machine with the most
+// room by its last read (idle before busy, then by id), else here, where it waits. It reads only what every machine
+// reports, never how a machine came to be one.
+export function place(m: Model, spec: Pick<ItemSpec, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string {
+  if (!canStart(m, spec, now)) return m.self.id;
+  const type: OfferType = spec.kind === "host" ? "host" : spec.github ? "github" : "vm";
+  const open = Object.values(m.machines).filter((p) => {
+    const s = p.read?.status;
+    return s && reach(p, m.facts, now) === "fresh" && s.install === "installed" && s.admission === "open" && s.capacity !== "full" && !s.fullKinds.includes(spec.kind) && s.offered?.some((o) => o.type === type && o.state === "active");
+  });
+  const rank = (s: CapacityState) => (s === "idle" ? 0 : 1);
+  open.sort((a, b) => rank(a.read!.status.capacity) - rank(b.read!.status.capacity) || (a.id < b.id ? -1 : 1));
+  return open[0]?.id ?? m.self.id;
 }

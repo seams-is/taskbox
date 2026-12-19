@@ -54,7 +54,7 @@ for (const p of peers) await pair(box, p);
 // of a Mac that has run for a while. Each paired Mac with items of its own, which the box reads every 15 s.
 const seeded = (m: Mac, n: number) => {
   const items = bigItems(n);
-  for (const i of Object.values(items)) Object.assign(i, { since: clock.now(), holder: m.agent.model.self.name, from: m.agent.model.self.name });
+  for (const i of Object.values(items)) Object.assign(i, { since: clock.now(), from: m.agent.model.self.name });
   Object.assign(m.agent.model.items, items);
 };
 seeded(box, KEPT_MAX);

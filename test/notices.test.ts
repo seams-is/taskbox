@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { NOTICES_KEPT } from "../src/shell/agent.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
-import { confirm, FakeClock, installed, mac, Net, OFFERS, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, OFFERS, settle, id } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 test("notices and approval requests show in watch, a line each time; only the latest are kept", async () => {
@@ -13,7 +13,7 @@ test("notices and approval requests show in watch, a line each time; only the la
   const net = new Net();
   const a = mac("mac-a", { clock, net });
   const b = mac("the-box", { clock, net });
-  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, { ...OFFERS, ask: m === b });
+  for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, OFFERS);
   const dir = tmp("notices-");
   const handle = localHandler(a.agent, {} as never, fileBinding(join(dir, "binding.json"), join(dir, "none")), "4.0.0");
   const lines: Record<string, unknown>[] = [];
@@ -32,14 +32,14 @@ test("notices and approval requests show in watch, a line each time; only the la
   await settle();
 
   // A workspace from mac-a on a box that asks first asks there, and only there: never in mac-a's "Needs you".
-  expect((await a.agent.remote("the-box", { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
+  expect((await a.agent.remote(id("the-box"), { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
   await a.agent.readPeers();
   const needs = (lines.at(-1)!.view as { needsYou: { id?: string; mac: string }[] }).needsYou;
   expect(needs.filter((n) => n.id === "ws")).toEqual([]);
   expect(b.agent.view().needsYou).toContainEqual(expect.objectContaining({ mac: "the-box", id: "ws", action: "Approve or Deny" }));
 
   // A peer's word (the engine's tell) is a notice here.
-  b.agent.apply({ type: "cancel", by: { mac: "the-box", at: clock.now() }, id: "ws" });
+  b.agent.apply({ type: "cancel", by: { machine: id("the-box"), at: clock.now() }, id: "ws" });
   await settle();
   await settle();
   expect(last().map((n) => n.text)).toContainEqual(expect.stringMatching(/^the-box: ws: /));

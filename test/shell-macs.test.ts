@@ -1,19 +1,19 @@
 // Add a Mac's list: the tailnet's Macs from Tailscale's own status, and taskbox pair picking from it.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { listMacs, macsOf, pick } from "../src/shell/macs.ts";
+import { listMacs, macsOf, pick } from "../src/shell/machines.ts";
 import { type Io, main } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
-import type { Machine, NetworkRead } from "../src/shell/network.ts";
+import type { Node, NetworkRead } from "../src/shell/network.ts";
 import { confirm, FakeClock, installed, mac, type Mac, Net, settle } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 const HOUR = 3_600_000;
 const TN = ["", "tail1234", "ts", "net"].join("."); // a MagicDNS suffix, built so the PR check's name search passes it
 const NOW = Date.parse("2026-12-08T12:00:00Z");
-const peer = (name: string, x: Partial<Machine> = {}): Machine => ({ id: `n${name.replace(/\W/g, "")}`, online: true, address: `100.64.0.${10 + name.length}`, name, os: "macOS", ...x });
-const up = (machines: Machine[]): NetworkRead => ({ ok: true, state: { running: true, state: "Running", machines, self: "100.64.0.1", selfId: "nself" } });
+const peer = (name: string, x: Partial<Node> = {}): Node => ({ id: `n${name.replace(/\W/g, "")}`, online: true, address: `100.64.0.${10 + name.length}`, name, os: "macOS", ...x });
+const up = (machines: Node[]): NetworkRead => ({ ok: true, state: { running: true, state: "Running", machines, self: "100.64.0.1", selfId: "nself" } });
 const none = { names: [], addresses: [] };
 
 describe("the tailnet's Macs", () => {
@@ -121,7 +121,7 @@ describe("taskbox pair", () => {
     const c = cliOn(a, tailnet, { answers: ["1"] });
     expect(await c.go("pair")).toBe(0);
     expect(c.out.join("\n")).toMatch(/Pairing with mac-b · Code \d{3} \d{3} · Taskbox shows this code on both Macs\. If they match, approve/);
-    expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
+    expect(b.agent.pairing().map((p) => p.name)).toEqual(["mac-a"]);
   });
 
   test("an unknown name lists the Macs there are; an offline one says why", async () => {
@@ -140,7 +140,7 @@ describe("taskbox pair", () => {
     expect(await c.go("pair")).toBe(1);
     expect(c.out.join("\n")).toContain("No other Macs found. Open Add a Mac on the other Mac too, and type the address it shows there.");
     expect(await c.go("pair", "mac-b")).toBe(0);
-    expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
+    expect(b.agent.pairing().map((p) => p.name)).toEqual(["mac-a"]);
   });
 
   test("Tailscale not running: no list says why, and a typed name is still tried as it is", async () => {
@@ -150,7 +150,7 @@ describe("taskbox pair", () => {
     expect(await c.go("pair")).toBe(1);
     expect(c.out[0]).toContain("Tailscale isn't connected on this Mac (Stopped)");
     expect(await c.go("pair", "mac-b")).toBe(0);
-    expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
+    expect(b.agent.pairing().map((p) => p.name)).toEqual(["mac-a"]);
   });
 
   test("once paired, each Mac lists the other as paired: it doesn't matter which one started", async () => {

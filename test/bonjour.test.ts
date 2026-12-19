@@ -7,8 +7,8 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { advertBase, Bonjour, BONJOUR_ARG, Openers, BONJOUR_HELD, BONJOUR_MAX, BONJOUR_RETRY_MS, BONJOUR_SERVICE, eventOf, type Helper, isInstanceName, type SpawnHelper } from "../src/shell/bonjour.ts";
 import { directNetwork } from "../src/shell/direct.ts";
 import { realHost } from "../src/shell/host.ts";
-import { HELLO_AT_ONCE, HELLO_FAILED_KEPT_MS, HELLO_KEPT_MS, keptHello, listMacs, macsOf, rowLine } from "../src/shell/macs.ts";
-import type { Machine, Network, NetworkRead } from "../src/shell/network.ts";
+import { HELLO_AT_ONCE, HELLO_FAILED_KEPT_MS, HELLO_KEPT_MS, keptHello, listMacs, macsOf, rowLine } from "../src/shell/machines.ts";
+import type { Node, Network, NetworkRead } from "../src/shell/network.ts";
 import { PEER_PORT } from "../src/shell/wire.ts";
 
 const nic = (address: string, netmask = "255.255.255.0") => [{ family: "IPv4", address, netmask, internal: false, mac: "00:00:00:00:00:00", cidr: `${address}/24` }] as NetworkInterfaceInfo[];
@@ -179,8 +179,8 @@ test("Bonjour runs while any opener has Add a Mac open: taskbox pair ending leav
 });
 
 describe("Add a Mac's list, with Bonjour", () => {
-  const found = (): Machine[] => [{ id: "bonjour:mac-b", online: true, address: "192.168.1.30", name: "mac-b", os: "taskbox" }, { id: "bonjour:vm", online: true, address: "192.168.64.9", name: "vm", os: "taskbox" }, { id: "bonjour:far", online: true, address: "172.16.0.9", name: "far", os: "taskbox" }];
-  const local = (machines: Machine[]): NetworkRead => ({ ok: true, state: { running: true, state: "direct", machines, local: true, self: "192.168.1.20" } });
+  const found = (): Node[] => [{ id: "bonjour:mac-b", online: true, address: "192.168.1.30", name: "mac-b", os: "taskbox" }, { id: "bonjour:vm", online: true, address: "192.168.64.9", name: "vm", os: "taskbox" }, { id: "bonjour:far", online: true, address: "172.16.0.9", name: "far", os: "taskbox" }];
+  const local = (machines: Node[]): NetworkRead => ({ ok: true, state: { running: true, state: "direct", machines, local: true, self: "192.168.1.20" } });
 
   test("the direct network lists the Macs found on a network it is directly on: never behind a VM bridge or routed", async () => {
     const n = directNetwork({ interfaces: () => IFS, found: (keep) => found().filter((m) => keep(m.address!)) });
@@ -199,7 +199,7 @@ describe("Add a Mac's list, with Bonjour", () => {
   });
 
   test("nearby rows: listed only once their hello answered with the advertised name; at most BONJOUR_MAX, answered first", async () => {
-    const r = (name: string, ip: string): Machine => ({ id: `bonjour:${name}`, online: true, address: ip, name, os: "taskbox" });
+    const r = (name: string, ip: string): Node => ({ id: `bonjour:${name}`, online: true, address: ip, name, os: "taskbox" });
     const read = local([r("mac-b (2)", "192.168.1.30"), r("mac-b", "192.168.1.66"), r("silent", "192.168.1.67")]);
     // The renamed advert is the real one: its hello says mac-b. The other mac-b is silent, as is "silent".
     const list = macsOf(read, { names: [], addresses: [] }, { "192.168.1.30": { name: "mac-b", install: "installed" } });
@@ -216,7 +216,7 @@ describe("Add a Mac's list, with Bonjour", () => {
   });
 
   test("hellos: a pool of HELLO_AT_ONCE, newest advert first; the read waits no longer than its cap", async () => {
-    const r = (i: number): Machine => ({ id: `bonjour:m${i}`, online: true, address: `192.168.1.${100 + i}`, name: `m${i}`, os: "taskbox" });
+    const r = (i: number): Node => ({ id: `bonjour:m${i}`, online: true, address: `192.168.1.${100 + i}`, name: `m${i}`, os: "taskbox" });
     const asked: string[] = [];
     const slow = new Map<string, () => void>();
     let cap!: () => void;
@@ -239,7 +239,7 @@ describe("Add a Mac's list, with Bonjour", () => {
   });
 
   test("hellos: at most HELLO_AT_ONCE at a time, and each address at most once per HELLO_KEPT_MS", async () => {
-    const many = Array.from({ length: 30 }, (_, i): Machine => ({ id: `bonjour:m${i}`, online: true, address: `192.168.1.${100 + i}`, name: `m${i}`, os: "taskbox" }));
+    const many = Array.from({ length: 30 }, (_, i): Node => ({ id: `bonjour:m${i}`, online: true, address: `192.168.1.${100 + i}`, name: `m${i}`, os: "taskbox" }));
     let open = 0;
     let most = 0;
     let dials = 0;

@@ -4,7 +4,7 @@
 import { createHash, generateKeyPairSync, sign as ecSign } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../src/shell/clock.ts";
-import type { Facts, Offers, WorkKind } from "../src/engine/index.ts";
+import { type Facts, machineId, type Offers, type WorkKind } from "../src/engine/index.ts";
 import { Agent, type AgentDeps, type Host, type Transport } from "../src/shell/agent.ts";
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
 import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
@@ -112,7 +112,6 @@ export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; si
 
 export class FakeHost implements Host {
   bootId = "boot-1";
-  whois?: Host["whois"]; // none: no Tailscale to ask, so a pairing ask's name isn't checked
   f: Partial<Facts> & { addresses?: Record<string, boolean>; names?: Record<string, string> } = { ramGB: 64, failing: [], sleeps: false, network: { selfOnline: true, peers: {} }, addresses: {} };
   reads = 0;
   async facts() {
@@ -220,6 +219,10 @@ export function personDep(k = personKey()): () => string {
 // A test agent's own figures: fixed, so a test process's real memory never raises check taskbox-memory.
 export const fakeStats = () => ({ footprint: 50e6, rss: 60e6, cpu: { user: 1.5, system: 0.5 }, uptime: 600 });
 
+// Each test Mac's id by its name: the id its device key gives, as the model knows it by.
+const IDS = new Map<string, string>();
+export const id = (name: string): string => IDS.get(name) ?? name;
+
 // Every Mac has a person key, as Taskbox.app makes on every Mac; person: null is one whose app hasn't made it yet.
 export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null; connect?: AgentDeps["connect"]; restartDue?: AgentDeps["restartDue"]; stats?: AgentDeps["stats"]; appStats?: AgentDeps["appStats"] } = { clock: new FakeClock() }): Mac {
   const dir = o.dir ?? tmp(`shell-${name}-`);
@@ -234,22 +237,23 @@ export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string
   const net = o.net ?? new Net();
   const person = o.person === null ? undefined : (o.person ?? personKey());
   const agent = new Agent({
-    paths, clock: o.clock, self: { name, uid: o.uid ?? 501 }, version: "4.0.0", key, person: person && "signNow" in person ? personDep(person as ReturnType<typeof testKey>) : () => person?.key, host, transport: net.transportFor(name), executors: [exec],
+    paths, clock: o.clock, self: { id: machineId(key.key), name, uid: o.uid ?? 501 }, version: "4.0.0", key, person: person && "signNow" in person ? personDep(person as ReturnType<typeof testKey>) : () => person?.key, host, transport: net.transportFor(name), executors: [exec],
     lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log, ...(o.connect ? { connect: o.connect } : {}), ...(o.restartDue ? { restartDue: o.restartDue } : {}), stats: o.stats ?? fakeStats, ...(o.appStats ? { appStats: o.appStats } : {}),
   });
   net.agents.set(name, agent);
+  IDS.set(name, machineId(key.key));
   return { agent, host, exec, key, dir, notices, logs, ...(person ? { person } : {}) };
 }
 
-// A person's yes at m, as Taskbox.app sends it: for action on box (m itself by default) about id.
-export function yes(m: Mac, action: Proof["action"], id: string, on = m.agent.model.self.name, at = m.agent.now): Promise<Proof> {
+// A person's yes at m, as Taskbox.app sends it: for action on box (m itself by default) about what.
+export function yes(m: Mac, action: Proof["action"], what: string, on = m.agent.model.self.id, at = m.agent.now): Promise<Proof> {
   if (!m.person) throw new Error(`${m.agent.model.self.name} has no person key`);
-  return proof(m.person, { mac: m.agent.model.self.name, on, action, id, at });
+  return proof(m.person, { machine: m.agent.model.self.id, on, action, id: what, at });
 }
 
-// The person at m typed the code peer shows, and said yes.
+// The person at m typed the code peer (by name or id) shows, and said yes.
 export async function confirm(m: Mac, peer: string, code: string) {
-  return m.agent.confirm(peer, code, await yes(m, "confirm-code", peer));
+  return m.agent.confirm(id(peer), code, await yes(m, "confirm-code", id(peer)));
 }
 
 // A person key, as Touch ID signs: the user-present flag set, under taskbox-person.
@@ -260,7 +264,7 @@ export async function proof(person: DeviceKey, p: Omit<Proof, "sig">): Promise<P
 }
 
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
-export const OFFERS = { vm: true, host: true, github: false, noSecrets: false, ask: false };
+export const OFFERS = { vm: true, host: true, github: false, noSecrets: false };
 
 // The person's yes at a's Mac to these settings, as the app signs it after Touch ID (none: a Mac with no person key).
 export function offersYes(a: Agent, offers: Offers, caps?: Record<WorkKind, number>): Proof | undefined {
@@ -268,10 +272,10 @@ export function offersYes(a: Agent, offers: Offers, caps?: Record<WorkKind, numb
 }
 
 // The person's yes at a's Mac to one action on it, as the app signs it after Touch ID (none: no person key).
-export function personYes(a: Agent, action: ProofAction, id: string): Proof | undefined {
+export function personYes(a: Agent, action: ProofAction, what: string): Proof | undefined {
   const k = a.d.person && persons.get(a.d.person);
   if (!k) return undefined;
-  const p = { mac: a.model.self.name, on: a.model.self.name, action, id, at: a.now };
+  const p = { machine: a.model.self.id, on: a.model.self.id, action, id: what, at: a.now };
   return { ...p, sig: k.signNow(proofText(p)) };
 }
 
@@ -288,7 +292,9 @@ export function fakeApp(socket: string, person: DeviceKey, mac: string, now: () 
         k.event.type === "set-whole-mac" ? { action: "set-whole-mac", id: k.event.account!.name }
         : k.wholeMac ? { action: BOTH, id: bothId(k.event.offers, k.wholeMac.name, k.event.caps) }
         : { action: "set-offers", id: offersId(k.event.offers, k.event.caps) };
-      void proof(person, { mac, on: mac, ...yes, at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
+      // The snapshot names this Mac's id, which the proof names.
+      const me = typeof v.id === "string" ? v.id : id(mac);
+      void proof(person, { machine: me, on: me, ...yes, at: now() }).then((p) => ask(socket, { op: "answer-ask", id: k.id, proof: p })).catch(() => undefined);
     }
     return !stopped;
   }).catch(() => undefined);

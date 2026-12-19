@@ -63,10 +63,10 @@ struct MenuContent: View {
 
   @ViewBuilder private func content(_ s: Snapshot) -> some View {
     if let banner = s.view.banner { Label(banner, systemImage: "wifi.slash").foregroundStyle(.orange) }
-    MacRow(name: s.name, here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act, about: { about(s.name, on: nil) })
+    MacRow(id: s.id ?? s.name, name: s.name, names: s.names ?? [:], here: true, headline: s.view.me, items: s.items ?? [], services: s.services ?? [], generation: s.generation, act: act, about: { about(s.name, on: nil) })
     ForEach(s.view.offered ?? []) { o in OfferedLine(row: o) }
     ForEach(s.view.peers) { p in
-      MacRow(name: p.name, here: false, headline: p.headline, offers: p.offers, skew: p.skew, items: s.peerItems?[p.name] ?? [], services: s.peerServices?[p.name] ?? [], generation: s.generations?[p.name], act: act, about: { about(p.name, on: p.name) })
+      MacRow(id: p.id, name: p.name, names: s.names ?? [:], here: false, headline: p.headline, offers: p.offers, skew: p.skew, items: s.peerItems?[p.id] ?? [], services: s.peerServices?[p.id] ?? [], generation: s.generations?[p.id], act: act, about: { about(p.name, on: p.id) })
     }
     if !s.view.needsYou.isEmpty {
       Divider()
@@ -95,13 +95,8 @@ struct MenuContent: View {
     VStack(alignment: .leading, spacing: 4) {
       // Selectable: a notice may hold a command to copy (src/engine/view.ts adminOld).
       Text(n.mac == s.name ? n.text : "\(n.mac): \(n.text)").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-      if let c = n.command { Text(Copy.approvalRuns(command: c)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
       HStack {
-        if let item = n.item {
-          // While the background process is another version than this app, it can't check this app's yes: the buttons wait.
-          Button(Copy.appApprove) { act { await Approvals.answer(item, on: n.mac, yes: true) } }.buttonStyle(.borderedProminent).disabled(feed.skew != nil)
-          Button(Copy.appDeny) { act { await Approvals.answer(item, on: n.mac, yes: false) } }.disabled(feed.skew != nil)
-        } else if n.action == "Resume" {
+        if n.action == "Resume" {
           Button(Copy.appMenuResume) { act { await Agent.send(["type": "resume", "generation": (on.flatMap { s.generations?[$0] } ?? s.generation) ?? 0], on: on) } }
         } else if n.action == Copy.appAcceptKey && on == nil {
           Button(Copy.appAcceptKey) { act { await Person.acceptKey() } }
@@ -163,7 +158,8 @@ struct MenuContent: View {
     let event: [String: Any] = everything ? ["type": "remove", "everything": true] : ["type": "remove"]
     let reason = everything ? Copy.appSheetRemoveEverything(mac: me, size: TartData.text(TartData.total(data))) : nil
     act {
-      let r = await Person.ask(["op": "command", "event": event], me: me, on: me, action: "remove", id: everything ? "\(me);everything" : me, reason: reason)
+      let box = Feed.shared.snapshot?.id ?? me
+      let r = await Person.ask(["op": "command", "event": event], me: me, action: "remove", id: everything ? "\(box);everything" : box, reason: reason)
       // The person's yes was just given: the approval key goes now, so Remove's last part asks no second time.
       if r.ok { PersonKey.store.forget() }
       return r
@@ -229,12 +225,9 @@ struct SettingsSection: View {
     ("host", Copy.appSettingsHost, Copy.appSettingsHostHelp),
     ("github", Copy.settingGithub, Copy.appSettingsGithubHelp),
     ("noSecrets", Copy.settingNoSecrets, Copy.appSettingsNoSecretsHelp),
-    ask,
     ("private", Copy.settingPrivate, Copy.appSettingsPrivateHelp),
     ("diagnostics", Copy.settingDiagnostics, Copy.appSettingsDiagnosticsHelp),
   ]
-  // The same words as the CLI's (cli.ask-help) and setup's.
-  static let ask = (key: "ask", title: Copy.settingAsk, help: Copy.cliAskHelp)
 
   init(offers: [String: Bool], caps: [String: Int]? = nil, open: Bool = false) {
     self.offers = offers
@@ -308,7 +301,9 @@ struct SettingsSection: View {
 }
 
 struct MacRow: View {
+  let id: String
   let name: String
+  let names: [String: String] // each machine's name by its id
   let here: Bool
   let headline: Headline?
   var offers: String? = nil // another Mac's offers, read-only: only that Mac changes them
@@ -328,7 +323,7 @@ struct MacRow: View {
         if here { Text(Copy.cliThisMac).font(.caption).foregroundStyle(.secondary) }
         Spacer()
         control
-        RowActions(name: name, here: here, headline: headline, items: items, services: services, act: act, about: about)
+        RowActions(id: id, name: name, names: names, here: here, headline: headline, items: items, services: services, act: act, about: about)
       }
       TimelineView(.periodic(from: .now, by: 5)) { t in
         Text(headline?.line(t.date) ?? Copy.cliStatusNotPaired).font(.callout).foregroundStyle(headline?.grey == true ? .secondary : .primary)
@@ -344,17 +339,17 @@ struct MacRow: View {
         // A waiting item says what it waits for; a starting one, what it is doing (its image's download).
         let why = i.state == "waiting" || i.state == "starting" ? i.reason.map { ": \($0)" } ?? "" : ""
         let what = i.shape == "workspace" ? (i.private == true ? Copy.appItemPrivateWorkspace : Copy.appItemWorkspace) : (i.private == true ? Copy.appItemPrivateJob : Copy.appItemJob)
-        Text(Copy.appItemLine(what: what, id: i.id, kind: i.kind, state: i.state, from: i.from == name ? "" : Copy.appItemFrom(mac: i.from), why: why, progress: i.progress))
+        Text(Copy.appItemLine(what: what, id: i.id, kind: i.kind, state: i.state, from: i.from == id ? "" : Copy.appItemFrom(mac: names[i.from] ?? i.from), why: why, progress: i.progress))
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         // A thin bar when the job says how far it is.
         if i.state == "running", let p = i.percent { ProgressView(value: Double(min(max(p, 0), 100)), total: 100).controlSize(.mini) }
       }
-      ForEach(services.filter(\.open)) { sv in ServiceLine(service: sv, on: here ? nil : name, act: act) }
+      ForEach(services.filter(\.open)) { sv in ServiceLine(service: sv, on: here ? nil : id, act: act) }
     }
   }
 
   @ViewBuilder private var control: some View {
-    let on = here ? nil : name
+    let on = here ? nil : id
     if let h = headline, h.grey != true {
       if h.word == "Paused", let g = generation {
         Button(Copy.appMenuResume) { act { await Agent.send(["type": "resume", "generation": g], on: on) } }.controlSize(.small)
@@ -368,7 +363,9 @@ struct MacRow: View {
 // A Mac row's other actions, in one small menu: About this Mac, Log, Make a report, Pause now (when something runs) and, for a
 // paired Mac, Unpair. The last two ask first, naming what they end; neither needs a person's yes (docs/engine.md rule 1).
 struct RowActions: View {
+  let id: String
   let name: String
+  let names: [String: String]
   let here: Bool
   let headline: Headline?
   let items: [ItemRow]
@@ -383,33 +380,27 @@ struct RowActions: View {
   private var running: [String] {
     items.filter { $0.state == "starting" || $0.state == "running" }.map { (i) -> String in
       let ws = i.shape == "workspace"
-      if i.from == name { return ws ? Copy.appRowEndsWorkspace(id: i.id) : Copy.appRowEndsJob(id: i.id) }
-      return ws ? Copy.appRowEndsWorkspaceFrom(id: i.id, mac: i.from) : Copy.appRowEndsJobFrom(id: i.id, mac: i.from)
+      if i.from == id { return ws ? Copy.appRowEndsWorkspace(id: i.id) : Copy.appRowEndsJob(id: i.id) }
+      let from = names[i.from] ?? i.from
+      return ws ? Copy.appRowEndsWorkspaceFrom(id: i.id, mac: from) : Copy.appRowEndsJobFrom(id: i.id, mac: from)
     } + services.filter(\.open).map { Copy.appRowEndsService(id: $0.id) }
   }
 
-  // As taskbox unpair: a Mac whose key changed can't be told, so it is forgotten here instead.
-  private func unpair() async -> Reply {
-    let r = await Agent.send(["type": "unpair", "peer": name])
-    if r.ok { return r }
-    let f = await Agent.send(["type": "forget", "peer": name])
-    return f.ok ? f : r
-  }
 
   var body: some View {
     let live = headline.map { $0.grey != true } ?? false
     Menu {
       Button(Copy.appRowAbout) { about() }
-      Button(Copy.appRowLog) { Diagnose.show(.log, name: name, on: here ? nil : name) }
-      Button(Copy.appRowReport) { Diagnose.show(.report, name: name, on: here ? nil : name) }
+      Button(Copy.appRowLog) { Diagnose.show(.log, name: name, on: here ? nil : id) }
+      Button(Copy.appRowReport) { Diagnose.show(.report, name: name, on: here ? nil : id) }
       if live && !running.isEmpty { Button(Copy.appRowPauseNow) { asking = .pauseNow } }
       if !here { Button(Copy.appRowUnpair) { asking = .unpair } }
     } label: { Image(systemName: "ellipsis.circle") }
       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
       .confirmationDialog(asking == .unpair ? Copy.appRowUnpairAsk(mac: name) : Copy.appRowPauseAsk(mac: name), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { a in
         switch a {
-        case .pauseNow: Button(Copy.appRowPauseConfirm, role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : name) } }
-        case .unpair: Button(Copy.appRowUnpairConfirm, role: .destructive) { act { await unpair() } }
+        case .pauseNow: Button(Copy.appRowPauseConfirm, role: .destructive) { act { await Agent.send(["type": "pause-now"], on: here ? nil : id) } }
+        case .unpair: Button(Copy.appRowUnpairConfirm, role: .destructive) { act { await Agent.send(["type": "unpair", "peer": id]) } }
         }
       } message: { a in
         switch a {

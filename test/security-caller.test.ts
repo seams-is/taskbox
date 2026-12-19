@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { FakeClock, installed, mac, offersYes, type Mac } from "./shell-kit.ts";
+import { FakeClock, installed, mac, offersYes, type Mac, id } from "./shell-kit.ts";
 import { ask, type Gate, listen } from "../src/shell/socket.ts";
 import { fromAppOnly, localHandler } from "../src/shell/service.ts";
 import { callerCheck, TEAM_REQUIREMENT } from "../src/shell/security.ts";
@@ -13,7 +13,7 @@ import { TEAM } from "../src/shell/update/app.ts";
 import { say } from "../src/copy/copy.ts";
 import type { Offers } from "../src/engine/index.ts";
 
-const SAFE: Offers = { vm: true, host: false, github: false, noSecrets: true, ask: true };
+const SAFE: Offers = { vm: true, host: false, github: false, noSecrets: true };
 
 async function onSocket(a: Mac, check: Gate["check"], f: (sock: string, logs: string[]) => Promise<void>) {
   const short = mkdtempSync("/tmp/tb-caller-"); // short: the socket's path has a length limit
@@ -39,7 +39,7 @@ async function box() {
 describe("what only Taskbox.app sends", () => {
   test("a proof, an ask's answer and the update check's word; nothing else the CLI sends", () => {
     expect(fromAppOnly({ op: "command", event: { type: "remove" }, proof: {} })).toBe(true);
-    expect(fromAppOnly({ op: "confirm", peer: "mac-a", code: "1234", proof: {} })).toBe(true);
+    expect(fromAppOnly({ op: "confirm", peer: id("mac-a"), code: "1234", proof: {} })).toBe(true);
     expect(fromAppOnly({ op: "setup", proof: {} })).toBe(true);
     expect(fromAppOnly({ op: "answer-ask", id: "x", why: "no" })).toBe(true);
     expect(fromAppOnly({ op: "update-said", state: "done" })).toBe(true);

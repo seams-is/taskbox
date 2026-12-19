@@ -370,6 +370,8 @@ export function rig(): Rig {
     now: () => mac.now(),
     item: (id) => r.items.get(id),
     service: (id) => r.services.get(id),
+    me: () => "the-box",
+    nameOf: (m) => m,
     payload: (id) => r.orders.get(id) as unknown as Record<string, unknown> | undefined,
     dir: (id) => {
       const f = join(root, "items", id);
@@ -385,7 +387,7 @@ export function rig(): Rig {
 
 export function item(id: string, over: Partial<Item> = {}): Item {
   const kind = over.kind ?? "host";
-  return { id, kind, shape: "job", memoryGB: 8, state: "starting", holder: "the-box", from: "mac-b", queuedAt: 0, since: 0, ran: false, ...(kind !== "host" ? { vm: `tb-${id}` } : {}), ...over };
+  return { id, kind, shape: "job", memoryGB: 8, state: "starting", from: "mac-b", queuedAt: 0, since: 0, ran: false, ...(kind !== "host" ? { vm: `tb-${id}` } : {}), ...over };
 }
 
 // What the executors reported, but each job's checklist, which test/progress.test.ts follows on its own.

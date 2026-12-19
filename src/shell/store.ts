@@ -5,7 +5,7 @@
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NAME } from "./dev.ts";
-import { checkLoaded, create, INSTALL, migrate, type Model, type stored, storedView } from "../engine/index.ts";
+import { checkLoaded, create, idsOf, INSTALL, migrate, type Model, type stored, storedView } from "../engine/index.ts";
 import { say } from "../copy/copy.ts";
 
 export interface Paths {
@@ -33,8 +33,8 @@ export const pathsFor = (home: string, dir = join(home, "Library", "Application 
 
 // The shell's own records beside the model: where each paired Mac answers, and the agent's past starts.
 export interface ShellRecord {
-  addresses: Record<string, string>; // peer name: host or host:port it answers at
-  certs?: Record<string, string>; // peer name: its TLS certificate (DER, base64), pinned at pairing on the direct path
+  addresses: Record<string, string>; // machine id: host or host:port it answers at
+  certs?: Record<string, string>; // machine id: its TLS certificate (DER, base64), pinned at pairing on the direct path
   starts: number[]; // starts that followed a crash, not a clean stop or a reboot (Health: restart loop)
   running: boolean; // set while the agent runs; still set at the next start means it crashed
   boot: string; // the boot it ran in (kern.boottime), so a reboot isn't counted as a crash
@@ -119,7 +119,7 @@ export interface Damaged {
   kept: string[];
   why: string;
 }
-type Self = { name: string; uid: number };
+type Self = Model["self"];
 
 // Undefined when there is no state yet. A file that is there but can't be read is never taken for none, nor
 // left in place: it is kept aside as state.damaged-TIME.json, and the state comes from the copy before it, or,
@@ -167,13 +167,22 @@ function read(path: string, self: Self, version: string, now: number): { model: 
     throw new Unreadable(say("state.not-json", { path }));
   }
   const m = v?.model;
-  if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !(INSTALL.includes(m.install?.state) || (m.install?.state as string) === "updating") || typeof m.items !== "object" || typeof m.peers !== "object") throw new Unreadable(say("state.other-version", { path }));
+  if (v?.v !== 1 || !m || typeof m.self?.name !== "string" || !(INSTALL.includes(m.install?.state) || (m.install?.state as string) === "updating") || typeof m.items !== "object" || (typeof m.machines !== "object" && typeof (m as { peers?: unknown }).peers !== "object")) throw new Unreadable(say("state.other-version", { path }));
   // Facts are observed, never stored: a fresh start knows only that its user is logged in (it runs). A state
   // saved by an earlier version is brought up to this one's (the engine's migrate).
-  const model: Model = { ...migrate(m as Parameters<typeof migrate>[0], create(self, version)), self: { name: m.self.name, uid: self.uid } };
+  const old = m as Parameters<typeof migrate>[0];
+  const model: Model = migrate(old, create({ ...self, name: m.self.name }, version));
   // Only what can't change while taskbox is off: an old state is no damaged one (the first step catches it up).
   const broken = checkLoaded(model, now);
   if (broken.length) throw new Unreadable(say("state.breaks", { path, broken: broken.map((b) => say("state.invariant", { n: b.n, text: b.text })).join(", ") }));
-  return { model, shell: { ...freshShell(), ...v.shell } };
+  // Until v4.0.0-rc.8 the shell's records were by name: each goes to its machine's id, as the model's did.
+  const shell = { ...freshShell(), ...v.shell };
+  if (old.peers) {
+    const ids = idsOf(old, self.id);
+    const byId = (r: Record<string, string> = {}) => Object.fromEntries(Object.entries(r).flatMap(([name, v]) => (ids[name] ? [[ids[name], v]] : [])));
+    shell.addresses = byId(shell.addresses);
+    if (shell.certs) shell.certs = byId(shell.certs);
+  }
+  return { model, shell };
 }
 

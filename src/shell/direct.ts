@@ -6,7 +6,7 @@ import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { isIPv4 } from "node:net";
 import { say } from "../copy/copy.ts";
 import { realClock } from "./clock.ts";
-import type { Health, Look, Machine, Network, NetworkRead } from "./network.ts";
+import type { Health, Look, Node, Network, NetworkRead } from "./network.ts";
 
 // Nothing new for a job's VM to be kept from: Softnet passes only globally routable IPv4 and the vmnet gateway,
 // the box's own addresses (where this listens) are blocked at the VM's start (work/tart.ts boxAddresses), and the
@@ -68,7 +68,7 @@ export interface DirectDeps {
   interfaces?: Interfaces;
   now?: () => number; // for the per-turn read the listener answers by (tests: a fake clock)
   // Machines an enhancement found (Bonjour, bonjour.ts): those at an address keep takes are listed by nearby().
-  found?: (keep: (ip: string) => boolean) => Machine[];
+  found?: (keep: (ip: string) => boolean) => Node[];
 }
 // The interfaces the listener answers by are read at most once a turn, however many requests come.
 export const ANSWERS_EVERY_MS = 5_000;

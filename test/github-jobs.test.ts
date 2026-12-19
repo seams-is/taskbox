@@ -101,7 +101,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   const paths = pathsFor(dir, join(dir, "state"));
   const host = new FakeHost();
   const agent = new Agent({
-    paths, clock, self: { name: "the-box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("the-box"), executors: [vm],
+    paths, clock, self: { id: "machine_" + "0".repeat(32), name: "the-box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("the-box"), executors: [vm],
     lifecycle: lifecycle({ paths, unregister: async () => {}, log: (l) => logs.push(l), notify: () => {} }), notify: () => {}, log: (l) => logs.push(l), stats: fakeStats,
   });
   await agent.start({ loop: false });

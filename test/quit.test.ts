@@ -6,7 +6,7 @@ import { QUIT_SAYS, quitEnds, view } from "../src/engine/index.ts";
 import { type Io, main, NOT_RUNNING } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { fileBinding } from "../src/shell/setup.ts";
-import { type FakeClock, FakeClock as Clock, installed, type Mac, mac, Net, settle } from "./shell-kit.ts";
+import { type FakeClock, FakeClock as Clock, installed, type Mac, mac, Net, settle, id } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 // The CLI against one Mac's agent, as bin.ts joins them: once Quit has run, nothing answers, as with the socket gone.
@@ -83,7 +83,7 @@ describe("Quit", () => {
 
   test("with work running it names what ends and asks first; --yes ends it, and the paired Mac shows Stopped", async () => {
     const { clock, box, b } = await twoMacs();
-    const placed = await b.agent.remote("box", { type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 4 } });
+    const placed = await b.agent.remote(id("box"), { type: "submit", item: { id: "j1", kind: "linux", shape: "job", memoryGB: 4 } });
     expect(placed.ok).toBe(true);
     await box.agent.turn();
     await settle();

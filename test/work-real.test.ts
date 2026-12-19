@@ -39,6 +39,8 @@ function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
     now: () => realClock.now(),
     item: (id) => items[id],
     service: () => undefined,
+    me: () => "here",
+    nameOf: (m) => m,
     payload: (id) => orders[id] as unknown as Record<string, unknown>,
     dir: (id) => {
       mkdirSync(join(root, id), { recursive: true });
@@ -53,7 +55,7 @@ function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
   return { procs, root, events, lines, ctx, until, tart: new Tart(procs, tartConfig), ...x };
 }
 
-const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item => ({ id, kind, shape: "job", memoryGB, state: "starting", holder: "here", from: "here", queuedAt: 0, since: 0, ran: false, ...(vm ? { vm } : {}) });
+const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item => ({ id, kind, shape: "job", memoryGB, state: "starting", from: "here", queuedAt: 0, since: 0, ran: false, ...(vm ? { vm } : {}) });
 
 (ON ? test.serial : test.skip)(
   "a Linux VM job, for real: code in, command run, exit as the result, outputs out, VM deleted",

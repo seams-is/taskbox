@@ -10,7 +10,7 @@ struct SetupView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var reply: Reply?
   @State private var busy = false
-  @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "noSecrets": false, "ask": false]
+  @State private var offers: [String: Bool] = ["vm": false, "host": false, "github": false, "noSecrets": false]
   @State private var wrongAccount = false
   @State private var wholePick: String? // the whole-Mac account, picked with the offers so one yes covers both
 
@@ -66,14 +66,14 @@ struct SetupView: View {
     if let r = reply, !r.ok, r.code == "needs-person", let me = feed.snapshot?.name {
       let req = answers.merging(["op": "setup"]) { a, _ in a }
       if r.person == "set-offers-whole-mac", let offers = answers["offers"] as? [String: Bool], let name = answers["wholeMac"] as? String {
-        reply = await Person.ask(req, me: me, on: me, action: "set-offers-whole-mac", id: Person.offersId(offers, caps: nil) + "|" + name,
+        reply = await Person.ask(req, me: me, action: "set-offers-whole-mac", id: Person.offersId(offers, caps: nil) + "|" + name,
                                  reason: Copy.appPersonBoth(offers: Person.offersReason(me: me, offers: offers, caps: nil), name: name))
       } else if r.person == "set-whole-mac", let name = answers["wholeMac"] as? String {
-        reply = await Person.ask(req, me: me, on: me, action: "set-whole-mac", id: name, reason: Copy.appPersonWholeMac(mac: me, name: name))
+        reply = await Person.ask(req, me: me, action: "set-whole-mac", id: name, reason: Copy.appPersonWholeMac(mac: me, name: name))
       } else if let offers = answers["offers"] as? [String: Bool] {
-        reply = await Person.ask(req, me: me, on: me, action: "set-offers", id: Person.offersId(offers, caps: nil), reason: Person.offersReason(me: me, offers: offers, caps: nil))
+        reply = await Person.ask(req, me: me, action: "set-offers", id: Person.offersId(offers, caps: nil), reason: Person.offersReason(me: me, offers: offers, caps: nil))
       } else {
-        reply = await Person.ask(req, me: me, on: me, action: "set-up-again", id: me)
+        reply = await Person.ask(req, me: me, action: "set-up-again", id: feed.snapshot?.id ?? me)
       }
     }
     busy = false
@@ -94,7 +94,6 @@ struct SetupView: View {
       }
       Toggle(Copy.appSetupOfferGithub, isOn: bind("github"))
       Toggle(Copy.appSetupOfferNoSecrets, isOn: bind("noSecrets"))
-      Toggle("\(SettingsSection.ask.title): \(SettingsSection.ask.help)", isOn: bind("ask"))
       HStack {
         Spacer()
         Button(Copy.appSetupContinue) {

@@ -18,7 +18,7 @@ import { serveOrderOf } from "../src/shell/work/serve.ts";
 import { Tart } from "../src/shell/work/tart.ts";
 import { VM_CPUS } from "../src/shell/work/vm.ts";
 import { installed, MAC_B, paired } from "./engine-kit.ts";
-import { FakeClock, mac } from "./shell-kit.ts";
+import { FakeClock, mac, id } from "./shell-kit.ts";
 import { FakeMac, item, of, rig, SOFTNET, TART } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -30,15 +30,15 @@ describe("code sent ahead of its job", () => {
     mkdirSync(dir, { recursive: true });
     const staged = (n: number) => join(dir, `${String(n).padStart(64, "0")}.tar`);
     const plenty = 500 * GB;
-    expect(stagingProblem(staged(1), SOURCE_MAX, { me: "the-box", peer: "mac-b", free: plenty })).toBeUndefined();
+    expect(stagingProblem(staged(1), SOURCE_MAX, { me: "the-box", peer: id("mac-b"), free: plenty })).toBeUndefined();
     writeFileSync(staged(1), "");
     truncateSync(staged(1), SOURCE_MAX);
     // A second archive while the first is still waiting: over STAGED_BYTES_MAX, so refused with the limit and what to do.
-    expect(stagingProblem(staged(2), 1, { me: "the-box", peer: "mac-b", free: plenty })).toBe(
+    expect(stagingProblem(staged(2), 1, { me: "the-box", peer: id("mac-b"), free: plenty })).toBe(
       `place the jobs mac-b already sent, or wait up to an hour for the code to be dropped, then send this one again: mac-b already has 2 GB of code on the-box for jobs it hasn't placed yet, and the-box holds at most ${STAGED_FILES_MAX} archives or 2 GB from one Mac`,
     );
     // The same archive again (a retry) replaces itself, so it doesn't count against itself.
-    expect(stagingProblem(staged(1), SOURCE_MAX, { me: "the-box", peer: "mac-b", free: plenty })).toBeUndefined();
+    expect(stagingProblem(staged(1), SOURCE_MAX, { me: "the-box", peer: id("mac-b"), free: plenty })).toBeUndefined();
     // This Mac's own code (the CLI here) has no share, only the floor.
     expect(stagingProblem(staged(2), 1, { me: "the-box", free: plenty })).toBeUndefined();
     expect(stagingProblem(staged(2), 2 * GB, { me: "the-box", free: 11 * GB })).toMatch(/^the-box has 10\.2 GB free, and taking 1\.9 GB of code would leave less than the 10 GB taskbox keeps free: free some space on the-box, then send it again$/);
@@ -49,7 +49,7 @@ describe("code sent ahead of its job", () => {
   test("archives still coming count, by number too, and stop counting once they land or are dropped", () => {
     const dir = join(tmp("bounds-"), "uploads", "mac-c");
     const file = (n: number) => join(dir, `${String(n).padStart(64, "0")}.tar`);
-    const plenty = { me: "the-box", peer: "mac-c", free: 500 * GB };
+    const plenty = { me: "the-box", peer: id("mac-c"), free: 500 * GB };
     const coming = Array.from({ length: STAGED_FILES_MAX }, (_, i) => new Incoming(file(i), 10, "0".repeat(64)));
     expect(stagingProblem(file(99), 10, plenty)).toMatch(/at most 10 archives/);
     for (const c of coming) c.abort();

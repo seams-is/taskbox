@@ -19,7 +19,7 @@ import type { Runner } from "../src/shell/run.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { bigItems } from "./bench-kit.ts";
 import { keyPair } from "./sshsig.ts";
-import { ALL_OFFERS, BOX, installed } from "./engine-kit.ts";
+import { ALL_OFFERS, installed, BOX_NAME } from "./engine-kit.ts";
 import { localHandler } from "../src/shell/service.ts";
 import { appendLog, closeLog, freshFolder } from "../src/shell/work/folder.ts";
 import { fileBinding } from "../src/shell/setup.ts";
@@ -238,7 +238,7 @@ test.serial("count: the recorder adds no spawns to an idle turn", async () => {
   b.spawn = (...a) => (spawns++, spawn(...a));
   b.spawnSync = (...a) => (spawns++, spawnSync(...a));
   try {
-    const a = mac(BOX, { clock: new FakeClock(), stats: () => readStats() });
+    const a = mac(BOX_NAME, { clock: new FakeClock(), stats: () => readStats() });
     await a.agent.start({ loop: false });
     installShell(a.agent);
     await a.agent.turn();
@@ -288,7 +288,7 @@ test.serial("memory: a 5,000-item model with three peers holds at most 250 MB", 
 // facts (14 ms each before the step copied only once a row fired, the save check stopped copying and
 // serialising, and the watchers shared one view). A tick that moves nothing copies nothing.
 test.serial("time: an agent's tick and facts with 2,000 items and five watchers", async () => {
-  const a = mac(BOX, { clock: new FakeClock() });
+  const a = mac(BOX_NAME, { clock: new FakeClock() });
   await a.agent.start({ loop: false });
   installShell(a.agent);
   const items = bigItems(2000);

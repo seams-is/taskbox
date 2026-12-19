@@ -11,7 +11,7 @@ import { fromAppOnly, localHandler } from "../src/shell/service.ts";
 import { listen, request } from "../src/shell/socket.ts";
 import { fileBinding } from "../src/shell/setup.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
-import { answer, installed as engineInstalled, MAC_B, MAC_C, paired } from "./engine-kit.ts";
+import { KEY_C, MAC_B, NAME_C, answer, installed as engineInstalled, paired, NAME_B, KEY_B } from "./engine-kit.ts";
 import { cliFor } from "./cli-kit.ts";
 import { FakeClock, fakeStats, installed, mac, settle } from "./shell-kit.ts";
 import { say } from "../src/copy/copy.ts";
@@ -78,7 +78,6 @@ describe("the recorder", () => {
     expect(resultOf({ state: "done", reason: "ended by mac-b" })).toEqual({ result: "success" });
     expect(resultOf({ state: "done", reason: "exit 2" })).toEqual({ result: "failure", error: "exit 2" });
     expect(resultOf({ state: "cancelled", reason: "by mac-b" })).toEqual({ result: "cancellation" });
-    expect(resultOf({ state: "denied", reason: "denied by mac-b" })).toEqual({ result: "cancellation" });
     expect(resultOf({ state: "failed", reason: "timed-out" })).toEqual({ result: "timeout", error: "timed-out" });
     expect(resultOf({ state: "failed", reason: "lost: vm" })).toEqual({ result: "error", error: "lost: vm" });
     expect(resultOf({ state: "failed", reason: "interrupted; cleanup also failed" })).toEqual({ result: "error", error: "interrupted" });
@@ -122,9 +121,9 @@ describe("the recorder", () => {
   });
 
   test("active runs by kind and state (pending is the queue), and paired Macs by reach", () => {
-    const b = paired(engineInstalled(), [[MAC_B, "key-b-1"], [MAC_C, "key-c-1"]]);
+    const b = paired(engineInstalled(), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     answer(b, MAC_B, { capacity: "busy" });
-    const base = { holder: "the-box", from: "the-box", queuedAt: b.now, since: b.now, ran: false, memoryGB: 4, shape: "job" as const };
+    const base = { from: "the-box", queuedAt: b.now, since: b.now, ran: false, memoryGB: 4, shape: "job" as const };
     b.m.items = {
       w: { ...base, id: "w", kind: "linux", state: "waiting" },
       s: { ...base, id: "s", kind: "linux", state: "starting" },

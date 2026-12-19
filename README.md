@@ -32,7 +32,7 @@ taskbox run --kind linux -- make test
 taskbox run --kind macos --on mac-b --out results -- xcodebuild test
 ```
 
-`run` sends the repo at HEAD (or `--source DIR`), shows the log, and exits with the job's own exit status. What the job leaves in `out/` comes back into `--out`'s folder, never over a file already there (`--force` overwrites). `taskbox job list` lists open jobs and the last day's (`--all` for older ones), `taskbox status` shows what each Mac is doing, and `taskbox check` says what needs fixing.
+Without `--on`, a job runs on this Mac if it has room, else on the paired Mac with the most. `run` sends the repo at HEAD (or `--source DIR`), shows the log, and exits with the job's own exit status. What the job leaves in `out/` comes back into `--out`'s folder, never over a file already there (`--force` overwrites). `taskbox job list` lists open jobs and the last day's (`--all` for older ones), `taskbox status` shows what each Mac is doing, and `taskbox check` says what needs fixing.
 
 A job shows how far it has got by printing `::taskbox-step::NAME` as each step starts, `::taskbox-step-end::failed` (or `skipped`) when one doesn't pass, and `::taskbox-progress::40 TEXT` for a percentage. GitHub's `::group::NAME` lines count as steps too, and a GitHub job shows its workflow's own steps. Every Mac's `taskbox job list` and menu show the current step; `taskbox job show ID` shows the checklist, taskbox's own setup steps first. The result is still the exit status.
 
@@ -42,7 +42,7 @@ A job shows how far it has got by printing `::taskbox-step::NAME` as each step s
 taskbox run --whole-mac --on mac-b
 ```
 
-Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, in its whole-Mac account, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. That account is a separate one, never the Mac person's own: setup lists the Mac's accounts to choose from, or opens System Settings to add one (`taskbox setup --whole-mac-account ACCOUNT` later). taskbox runs nothing in it. A Mac that should ask first offers `ask` (`taskbox offer vm,host,ask`, or **Ask first** in its menu): a person there then approves each host job or whole-Mac request from another Mac.
+Pairing is the consent: it starts without anyone approving it, and that Mac's person is told who is using it and how to end it. The Mac is then yours, in its whole-Mac account, over Screen Sharing or ssh at the address `run` prints; new jobs wait until `taskbox job end ID MAC`. That account is a separate one, never the Mac person's own: setup lists the Mac's accounts to choose from, or opens System Settings to add one (`taskbox setup --whole-mac-account ACCOUNT` later). taskbox runs nothing in it.
 
 ## Secrets
 
@@ -55,7 +55,7 @@ taskbox run --kind linux --no-secrets -- make test
 
 The first sets it for the Mac you type it on, the second for one job.
 
-A Mac offers nothing until you choose. Turning something on, turning No secrets, Ask first or Private off, or letting more host jobs run at once (`taskbox offer --host-jobs 2`; 1 by default, each in its own folder) asks for Touch ID or the Mac's password in Taskbox, from the menu or the CLI. Turning things off asks nothing, and no other Mac can change them.
+A Mac offers nothing until you choose. Turning something on, turning No secrets or Private off, or letting more host jobs run at once (`taskbox offer --host-jobs 2`; 1 by default, each in its own folder) asks for Touch ID or the Mac's password in Taskbox, from the menu or the CLI. Turning things off asks nothing, and no other Mac can change them.
 
 ## Private jobs
 

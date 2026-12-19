@@ -1,5 +1,5 @@
 // For working on the app without an install: two background processes (startShell) on temp folders, with a
-// fake Tart and a fake Mac, paired over loopback, one job running and one approval waiting. Prints the
+// fake Tart and a fake Mac, paired over loopback, two jobs running. Prints the
 // TASKBOX_SOCKET the app should use, and deletes its folders on Ctrl-C. Usage: bun app/dev.ts
 // mac-a's approval key is the app's stand-in (PersonKey.swift StandInStore, a software key in the temp folder): its
 // person confirms the pairing in the app's menu, and nothing asks for Touch ID or touches the keychain. The box's is a test key.
@@ -66,25 +66,26 @@ async function macAt(name: string, offers: string, app: boolean) {
   const cli = (argv: string[], prompt = async () => "") =>
     main(argv, { call: (r) => ask(paths.socket, r), stream: (r, f) => request(paths.socket, r, f), out: (l) => console.log(`${name}$ ${l}`), tty: true, prompt, sleep: (ms) => Bun.sleep(ms) }, () => fm.now());
   await cli(["setup", "--offer", offers, "--yes"]);
+  const me = shell.agent.model.self.id;
   const confirm = async (peer: string, code: string) =>
-    ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { mac: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
-  return { name, paths, agent: shell.agent, port: shell.peerPort()!, cli, confirm };
+    ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { machine: me, on: me, action: "confirm-code", id: peer, at: fm.now() }) });
+  return { name, id: me, paths, agent: shell.agent, port: shell.peerPort()!, cli, confirm };
 }
 
 const here = await macAt("mac-a", "none", true);
-const box = await macAt("box", "vm,host,ask", false); // box asks first, so render-1 waits for a yes
+const box = await macAt("box", "vm,host", false);
 console.log(`\nOpen the app now, so it makes mac-a's approval key:\n  TASKBOX_SOCKET="${here.paths.socket}" app/build.noindex/Taskbox.app/Contents/MacOS/Taskbox\n`);
 while (!readAppKey(here.paths.socket)) await Bun.sleep(500);
 await here.cli(["pair", `127.0.0.1:${box.port}`]);
-const mine = ((await ask(here.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === "box")!.code;
-await box.confirm("mac-a", mine);
-box.agent.shell.addresses["mac-a"] = `127.0.0.1:${here.port}`; // one loopback: the two differ by port
+const mine = ((await ask(here.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === box.id)!.code;
+await box.confirm(here.id, mine);
+box.agent.shell.addresses[here.id] = `127.0.0.1:${here.port}`; // one loopback: the two differ by port
 console.log("Approve the pairing in the window the app opens: check its code matches box's, then approve (the stand-in key asks nothing).");
 while (here.agent.view().peers[0]?.reach !== "fresh") await Bun.sleep(500);
 await here.cli(["run", "--kind", "linux", "--memory", "4", "--image", "ghcr.io/cirruslabs/ubuntu:latest", "--id", "build-1", "--on", "box", "--detach", "--", "long"]);
 await here.cli(["run", "--kind", "host", "--memory", "16", "--whole-mac", "--id", "render-1", "--on", "box", "--", "long"]);
 
-console.log("\nReady: one job runs on box and render-1 asks for approval. Ctrl-C to stop and delete the temp folders.");
+console.log("\nReady: two jobs run on box. Ctrl-C to stop and delete the temp folders.");
 const end = () => {
   for (const s of stops.reverse()) s();
   for (const d of dirs) rmSync(d, { recursive: true, force: true });

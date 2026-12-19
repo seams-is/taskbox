@@ -44,12 +44,14 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
       ].join("\n"),
     );
     const t0 = realClock.now();
-    const sv: Service = { id, port: 8080, memoryGB: 2, forMs: 10 * 60_000, exit: "cloudflare-quick", state: "starting", holder: "here", from: "here", since: t0, startedAt: t0, until: t0 + 10 * 60_000, vm };
+    const sv: Service = { id, port: 8080, memoryGB: 2, forMs: 10 * 60_000, exit: "cloudflare-quick", state: "starting", from: "here", since: t0, startedAt: t0, until: t0 + 10 * 60_000, vm };
     const events: Fact[] = [];
     const ctx: ExecutorCtx = {
       now: () => realClock.now(),
       item: () => undefined,
       service: (s) => (s === id ? sv : undefined),
+      me: () => "here",
+      nameOf: (m) => m,
       payload: () => ({ image: IMAGE, source: { dir: code }, command: ["python3", "app.py"] }),
       dir: (s) => {
         mkdirSync(join(root, s), { recursive: true });

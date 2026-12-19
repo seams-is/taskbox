@@ -15,7 +15,7 @@ import { realRun } from "../src/shell/run.ts";
 import { DEFAULT_IMAGES, hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/work/order.ts";
 import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
 import { show, USAGE } from "../src/shell/main.ts";
-import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, settle, id } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 
@@ -147,7 +147,7 @@ describe("taskbox run", () => {
   test.serial("on a paired Mac that stops answering for a while: it waits, picks the log up where it was, and fetches the outputs", async () => {
     const { a, b, net, clock } = await paired();
     const c = cliFor(a.agent, { cwd: "/" });
-    const address = a.agent.shell.addresses["the-box"]!;
+    const address = a.agent.shell.addresses[id("the-box")]!;
     const log = () => folderIn(b.exec.ctx!.dir("held")).log;
     noWait(c.io);
     let n = 0;
@@ -177,7 +177,7 @@ describe("taskbox run", () => {
   test.serial("on a paired Mac gone for good: it gives up after 15 min, saying the job runs on and how to pick it up", async () => {
     const { a, net, clock } = await paired();
     const c = cliFor(a.agent, { cwd: "/" });
-    const address = a.agent.shell.addresses["the-box"]!;
+    const address = a.agent.shell.addresses[id("the-box")]!;
     noWait(c.io);
     let n = 0;
     const sleep = c.io.sleep;
@@ -259,7 +259,7 @@ describe("taskbox run", () => {
     const { a, b, net } = await paired();
     const c = cliFor(a.agent, { cwd: "/" });
     expect(await c.go("run", "--kind", "linux", "--id", "w2", "--on", "the-box", "--detach", "--", "hold")).toBe(0);
-    const address = a.agent.shell.addresses["the-box"]!;
+    const address = a.agent.shell.addresses[id("the-box")]!;
     net.down.add(address);
     const w = cliFor(a.agent);
     noWait(w.io);
@@ -343,7 +343,7 @@ describe("check, log and the duplicates", () => {
     expect(await c.go("remove")).toBe(1);
     expect(c.out.at(-1)).toBe("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
     expect(USAGE).not.toMatch(/taskbox remove|offer LIST \[MAC\]/);
-    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "the-box", code: "123456" }] };
+    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: id("the-box"), code: "123456" }] };
     const text = show(v, 0).join("\n");
     expect(text).toContain("If they match, approve in Taskbox on each");
     expect(text).not.toContain("pair confirm");

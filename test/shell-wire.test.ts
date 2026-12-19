@@ -9,7 +9,7 @@ import { ask, listen, peerUid, request } from "../src/shell/socket.ts";
 import { startViaApp, unregisterViaApp } from "../src/shell/launchagent.ts";
 import { urlOf } from "../src/shell/net.ts";
 import { tailscaleNetwork } from "../src/shell/tailnet.ts";
-import { FakeClock, testKey } from "./shell-kit.ts";
+import { FakeClock, testKey, id } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 describe("signatures and messages", () => {
@@ -24,7 +24,7 @@ describe("signatures and messages", () => {
   test("open takes a message only for this Mac, in time, signed by the key named for its sender", async () => {
     const c = new FakeClock();
     const k = testKey();
-    const e = await seal(k, { kind: "status", from: "mac-a", to: "mac-b", at: c.now(), body: {} });
+    const e = await seal(k, { kind: "status", from: id("mac-a"), to: id("mac-b"), at: c.now(), body: {} });
     expect(open(e, "mac-b", c.now(), () => k.key).ok).toBe(true);
     expect(open(e, "mac-c", c.now(), () => k.key).ok).toBe(false);
     expect(open(e, "mac-b", c.now() + 5 * 60_000 + 1, () => k.key).ok).toBe(false);

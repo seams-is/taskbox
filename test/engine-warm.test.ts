@@ -23,7 +23,7 @@ describe("a stored GitHub connection is proved again before a warm VM starts", (
     const s = stored(m) as unknown as Record<string, any>;
     delete s.settings.needs;
     s.install.setup = { ...s.install.setup, tools: { state: "done" }, github: { state: "done" } };
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ name: m.self.name, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ ...m.self, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     b.ok({ type: "facts", facts: { ramGB: 64 } });
     b.ok({ type: "agent-started", version: "4.0.0", alive: [] });
     expect(warm(b, "tb-warm-a").refused).toBeDefined();
