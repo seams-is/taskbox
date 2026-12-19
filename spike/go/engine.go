@@ -47,17 +47,20 @@ type Item struct {
 }
 
 type Model struct {
-	Self      struct{ Name string; UID int }
+	Self struct {
+		Name string
+		UID  int
+	}
 	Install   struct{ State, Version string }
 	Admission struct {
 		State      string
 		Generation int
 	}
-	Items    map[string]*Item
-	Offers   struct{ VM, Host, Github bool }
-	Caps     map[string]int
-	RAMGB    int
-	Failing  []string
+	Items   map[string]*Item
+	Offers  struct{ VM, Host, Github bool }
+	Caps    map[string]int
+	RAMGB   int
+	Failing []string
 }
 
 // A deep copy: items are copied as each row changes them would be, so a refused step leaves m as it was.

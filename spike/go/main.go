@@ -21,11 +21,11 @@ import (
 )
 
 const (
-	version   = "4.0.0-rc.7"
-	turn      = 5 * time.Second
-	lineMax   = 512 * 1024
+	version    = "4.0.0-rc.7"
+	turn       = 5 * time.Second
+	lineMax    = 512 * 1024
 	sunPathMax = 103
-	name      = "the-box"
+	name       = "the-box"
 )
 
 func socketPath() string {
