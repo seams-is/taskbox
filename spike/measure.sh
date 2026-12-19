@@ -54,7 +54,7 @@ cmp -s "$B/tb-bun" "$B/tb-bun.2" && say "bun: identical" || say "bun: differ ($(
 cmp -s "$B/tb-go-arm64" "$B/tb-go-arm64.2" && say "go (fresh build cache): identical" || say "go: differ"
 
 say "## dependencies"
-say "bun: package.json runtime dependencies: $(bun -e 'console.log(Object.keys(require("./package.json").dependencies ?? {}).length)'); dev packages installed: $(ls node_modules | grep -v '^\.' | while read -r d; do case $d in @*) ls "node_modules/$d" | sed "s|^|$d/|";; *) echo "$d";; esac; done | wc -l | tr -d ' ')"
+say "bun: package.json runtime dependencies: $(bun -e 'console.log(Object.keys(require("./package.json").dependencies ?? {}).length)'); dev packages in bun.lock: $(bun -e 'const t = await Bun.file("bun.lock").text(); console.log(Object.keys(Bun.JSONC ? Bun.JSONC.parse(t).packages : eval("(" + t + ")").packages).length)')"
 
 say "## hardened runtime (ad hoc sign --options runtime, no entitlements), then run help"
 for b in tb-bun tb-go; do
@@ -115,7 +115,7 @@ for c in help "status --json"; do
   say "bun $(HOME=$HB "$B/drive" cold 200 -- "$B/tb-bun" $c)"
   say "go  $(HOME=$HG "$B/drive" cold 200 -- "$B/tb-go" $c)"
 done
-say "bun with --smol? n/a; bun agent RSS now: $(ps -o rss= -p $PB) KB; go: $(ps -o rss= -p $PG) KB"
+say "bun agent RSS now: $(ps -o rss= -p $PB) KB; go: $(ps -o rss= -p $PG) KB"
 
 say "## load, one agent at a time: 4 clients asking view flat out + 4 submits/s, 60 s"
 say "bun $("$B/drive" load "$SB" "$PB" 60 4 4)"
