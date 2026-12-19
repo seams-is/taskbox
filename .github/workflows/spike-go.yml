@@ -1,0 +1,36 @@
+# Spike (not for merge): Bun vs Go on one slice of taskbox (spike/), measured on a GitHub-hosted runner.
+name: spike-go
+
+on:
+  push:
+    branches: [spike/go]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bun
+      - run: bun install --frozen-lockfile
+      # Go from go.dev by version and SHA-256 (https://go.dev/dl/?mode=json), as the bun action does for Bun.
+      - name: Go 1.27.5
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/go.tgz" https://go.dev/dl/go1.27.5.darwin-arm64.tar.gz
+          echo "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0  $RUNNER_TEMP/go.tgz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/go.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+      - run: spike/measure.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: spike-results
+          path: ${{ runner.temp }}/results.txt
