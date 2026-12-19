@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { feedSignedBy, itemsOf } from "../release/appcast.ts";
-import { publish } from "../release/publish.ts";
+import { publish, spawn } from "../release/publish.ts";
 import { publishWorld, type World } from "./publish-fixture.ts";
 
 const published = (calls: string[][]) => calls.some((c) => c[1] === "release" && c[2] === "edit");
@@ -12,6 +12,14 @@ const signed = (calls: string[][]) => calls.some((c) => c[0] === "sign_update");
 const edit = (calls: string[][]) => calls.findIndex((c) => c[1] === "release" && c[2] === "edit");
 
 describe("publish", () => {
+  test("spawn shows each stderr line as it comes and keeps it, and keeps stdout apart", async () => {
+    const shown: string[] = [];
+    const r = await spawn([process.execPath, "-e", 'console.error("one"); console.log("url"); console.error("two")'], (l) => shown.push(l));
+    expect(shown).toEqual(["one", "two"]);
+    expect(r).toEqual({ code: 0, stdout: "url\n", stderr: "one\ntwo\n" });
+  });
+
+
   test("checks the draft, shows its changes, signs the zip and the feed, uploads the feed, publishes a candidate as a pre-release, then puts the feed up on the channel", async () => {
     const w = publishWorld();
     expect(await publish(w.d, w.version)).toBe(0);
@@ -32,9 +40,9 @@ describe("publish", () => {
     expect(w.channel).toEqual([feed]);
     const clone = w.calls.findIndex((c) => c[1] === "repo" && c[2] === "clone");
     expect(clone).toBeGreaterThan(edit(w.calls));
-    expect(w.calls.at(-1)).toEqual(["bun", join(w.calls[clone]![4]!, "feed.ts"), "publish", "taskbox", join(w.d.work, "draft", "appcast.xml")]);
+    expect(w.calls.at(-1)).toEqual(["bun", join(w.calls[clone]![4]!, "releases.ts"), "publish", "taskbox", join(w.d.work, "draft", "appcast.xml")]);
     expect(w.said.at(-1)).toContain(`published ${w.tag}`);
-    expect(w.said.at(-1)).toContain("releases.seams.is serves its feed once https://github.com/seams-is/releases/pull/7 merges");
+    expect(w.said.at(-1)).toContain("releases.seams.is serves its feed (https://github.com/seams-is/releases/pull/7)");
   });
 
   test("a release is published as a release, not a pre-release", async () => {
@@ -104,7 +112,7 @@ describe("publish", () => {
     expect(published(w.calls)).toBe(true);
     expect(w.said.at(-1)).toContain("is published, but seams-is/releases didn't take its feed");
     expect(w.said.at(-1)).toContain(`gh release download ${w.tag} --repo seams-is/taskbox --pattern appcast.xml`);
-    expect(w.said.at(-1)).toContain("bun feed.ts publish taskbox");
+    expect(w.said.at(-1)).toContain("bun releases.ts publish taskbox");
   });
 
   test("run again after a Ctrl-C between uploading the signed feed and publishing: it publishes that feed as it is, signing nothing again", async () => {
@@ -131,7 +139,7 @@ describe("publish", () => {
     expect(stopped.said.at(-1)).toContain(`stopped: ${stopped.tag} stays published with no feed`);
   });
 
-  test("run again with the feed's PR open (feed.ts stopped before it set it to merge), it sets it to merge again and opens no other", async () => {
+  test("run again with the feed's PR open (releases.ts stopped before it set it to merge), it sets it to merge again and opens no other", async () => {
     const w = publishWorld({ draft: false, feedSigned: true, feedPR: true });
     expect(await publish(w.d, w.version)).toBe(0);
     expect(w.channel).toEqual([]);

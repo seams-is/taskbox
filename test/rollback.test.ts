@@ -61,6 +61,7 @@ interface World {
   channelKey?: "none"; // seams-is/releases' namespaces.json pins no key for taskbox
   channelDown?: boolean; // the channel can't be cloned
   channelServesGood?: boolean; // the channel serves the good feed already
+  channelUnchanged?: boolean; // the channel's releases.ts says it is live, but serves what it did
 }
 
 function world(o: World = {}) {
@@ -73,7 +74,7 @@ function world(o: World = {}) {
   const calls: string[][] = [];
   const said: string[] = [];
   const changing = (a: string[]) => (a[0] === "release" && ["edit", "delete"].includes(a[1]!)) || (a[0] === "pr" && a[1] === "create") || a[0] === "bun";
-  // What each feed URL serves: the channel's changes once its feed.ts has opened the PR (which the fake merges at once).
+  // What each feed URL serves: the channel's changes once its releases.ts returns (the PR merged and deployed).
   const served = new Map([[FEED, o.channelServesGood ? feed : "the bad release's feed"]]);
   const gh = async (a: string[]): Promise<Run> => {
     calls.push(a);
@@ -95,7 +96,7 @@ function world(o: World = {}) {
     },
     bun: async (a) => {
       calls.push(["bun", ...a]);
-      served.set(FEED, readFileSync(a[3]!, "utf8"));
+      if (!o.channelUnchanged) served.set(FEED, readFileSync(a[3]!, "utf8"));
       return ok("https://github.com/seams-is/releases/pull/3\n");
     },
     feed: async (url) => served.get(url),
@@ -104,7 +105,6 @@ function world(o: World = {}) {
     work: tmp("taskbox-rollback-work-"),
     out: (l) => void said.push(l),
     ask: async () => o.typed ?? "",
-    sleep: async () => {},
   };
   return { d, calls, said, changed: () => calls.filter(changing), ...r };
 }
@@ -122,7 +122,7 @@ describe("rollback", () => {
     expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(0);
     expect(w.changed()).toEqual([
       ["release", "edit", "v1.0.0-rc.2", "--repo", expect.any(String), "--draft=true"],
-      ["bun", expect.stringMatching(/\/releases\/feed\.ts$/), "publish", "taskbox", join(w.d.work, "v1.0.0-rc.1", "appcast.xml")],
+      ["bun", expect.stringMatching(/\/releases\/releases\.ts$/), "publish", "taskbox", join(w.d.work, "v1.0.0-rc.1", "appcast.xml")],
       ["pr", "create", "--repo", expect.any(String), "--base", "main", "--head", "rollback/v1.0.0-rc.3", "--title", "release: 1.0.0-rc.3, rolling 1.0.0-rc.2 back to 1.0.0-rc.1", "--body", expect.any(String)],
     ]);
     // The branch on origin: main, less b (the PR rc.2 brought), c kept, at the next version.
@@ -146,6 +146,13 @@ describe("rollback", () => {
     const said = down.said.join("\n");
     expect(said).toContain("FAILED seams-is/releases didn't take v1.0.0-rc.1's feed");
     expect(said).toContain("gh release download v1.0.0-rc.1 --repo seams-is/taskbox --pattern appcast.xml");
+  });
+
+  test("a channel that says it is live but still serves the bad feed is reported, and the roll-forward is still made", async () => {
+    const w = world({ channelUnchanged: true });
+    expect(await rollback(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.changed().map((c) => c[0])).toEqual(["release", "bun", "pr"]);
+    expect(w.said.join("\n")).toContain(`FAILED ${FEED} doesn't serve v1.0.0-rc.1's feed`);
   });
 
   test("--dry-run says the plan and changes nothing", async () => {

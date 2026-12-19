@@ -4,7 +4,8 @@
 //      Mac and no person is offered it, and the release channel (channel.ts) serves again the feed of the release
 //      before it. That feed was signed with the Sparkle key when it was published (publish.ts); this
 //      checks its signature against the key the app pins before it is served, so it needs no key itself. It is put
-//      up as it is (feed.ts publish, not feed.ts rollback), so running this again never goes back further. A Mac that
+//      up as it is (releases.ts publish; its withdraw is for releases stored on the channel, and taskbox's zips are
+//      on GitHub), so running this again never goes back further. A Mac that
 //      hasn't installed VERSION never will.
 //   2. rolled forward. A Mac that installed VERSION keeps it until a newer version. This opens a PR, from main, that
 //      reverts each change VERSION brought since the release before it and sets the next version. Merge it once CI
@@ -21,14 +22,13 @@ import { guardClone } from "./clone.ts";
 export interface Deps {
   gh(args: string[]): Promise<Run>;
   git(args: string[], cwd: string): Promise<Run>;
-  bun(args: string[]): Promise<Run>; // bun itself, running the release channel's feed.ts
+  bun(args: string[]): Promise<Run>; // bun itself, running the release channel's releases.ts
   feed(url: string): Promise<string | undefined>; // what a feed URL serves now
   edKey: string | undefined; // app/Info.plist SUPublicEDKey in this clone
   root: string; // this clone
   work: string; // a temp folder, removed afterwards
   out(line: string): void;
   ask(q: string): Promise<string | undefined>;
-  sleep(ms: number): Promise<void>;
 }
 
 const VERSION = /^v?((0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-rc\.[1-9][0-9]{0,3})?)$/;
@@ -134,16 +134,13 @@ async function pull(d: Deps, p: Plan): Promise<void> {
   if (!p.good) return;
   const good = p.good;
   if ((await d.feed(FEED)) === good.feed) return d.out(`  ${FEED} serves v${good.version}'s feed already`);
-  d.out(`serving v${good.version}'s feed again on ${CHANNEL}`);
+  d.out(`serving v${good.version}'s feed again on ${CHANNEL}: a PR that merges itself once its CI has checked the signature, then deploys. This waits until releases.seams.is serves it (up to ~30 minutes)`);
   const put = await putFeed(d, join(d.work, `v${good.version}`, "appcast.xml"));
   if ("problem" in put) return d.out(`  FAILED ${CHANNEL} didn't take v${good.version}'s feed: ${put.problem}. Put it up by hand: ${byHand(`v${good.version}`, REPO)}`);
-  d.out(`  PR: ${put.url} (merges itself once its CI has checked the signature, then deploys)`);
-  let served = false;
-  for (let i = 0; i < 20 && !served; i++) {
-    served = (await d.feed(FEED)) === good.feed;
-    if (!served) await d.sleep(30_000);
-  }
-  d.out(served ? `  ${FEED} is v${good.version}'s signed feed again` : `  NOTE ${FEED} doesn't show v${good.version}'s feed yet: its PR's CI and the deploy can take a few minutes. Check it again later.`);
+  if (put.url) d.out(`  PR: ${put.url}`);
+  // releases.ts returns once its change is live, but reuses any earlier PR for the same feed, merged or not.
+  if ((await d.feed(FEED)) === good.feed) return d.out(`  ${FEED} is v${good.version}'s signed feed again`);
+  d.out(`  FAILED ${FEED} doesn't serve v${good.version}'s feed, though ${CHANNEL}'s releases.ts said it is live (it reuses an earlier PR for the same feed, even a merged one). Report this to ${CHANNEL}.`);
 }
 
 async function forward(d: Deps, version: string, p: Plan): Promise<void> {
@@ -221,7 +218,7 @@ if (import.meta.main) {
           const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
           return { code, stdout, stderr };
         },
-        bun: (a) => spawn([process.execPath, ...a]),
+        bun: (a) => spawn([process.execPath, ...a], (l) => console.log(`  ${l}`)),
         feed: async (url) => {
           const r = await fetch(`${url}?t=${Date.now()}`, { signal: AbortSignal.timeout(20_000) }).catch(() => undefined);
           return r?.ok ? await r.text() : undefined;
@@ -231,7 +228,6 @@ if (import.meta.main) {
         work,
         out: (l) => console.log(l),
         ask: async (q) => (process.stdin.isTTY ? (prompt(q) ?? "") : undefined),
-        sleep: (ms) => Bun.sleep(ms),
       },
       version,
       dryRun,
