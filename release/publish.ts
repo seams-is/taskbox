@@ -19,7 +19,7 @@ export interface Deps {
   gh(args: string[]): Promise<Run>;
   tool(path: string, args: string[]): Promise<Run>; // Apple's own tools, by full path
   signUpdate(args: string[]): Promise<Run>; // Sparkle's sign_update at its pin: the key from the login Keychain
-  bun(args: string[]): Promise<Run>; // bun itself, running the release channel's feed.ts
+  bun(args: string[]): Promise<Run>; // bun itself, running the release channel's releases.ts
   edKey: string | undefined; // app/Info.plist SUPublicEDKey in this clone
   work: string;
   out(line: string): void;
@@ -212,12 +212,14 @@ async function finishFeed(d: Deps, version: string): Promise<number> {
     await ghOut(d, ["pr", "merge", p.url, "--auto", "--squash"], `${p.url} couldn't be set to merge`);
   }
   if (open.prs.length) return 0;
-  d.out(`putting its feed up on ${CHANNEL}`);
+  d.out(putting);
   const put = await putFeed(d, file);
   if ("problem" in put) throw new Stop(`${CHANNEL} didn't take ${tag}'s feed: ${put.problem}. Run this again, or put it up by hand: ${byHand(tag, REPO)}`);
-  d.out(`releases.seams.is serves ${tag}'s feed once ${put.url} merges (its CI checks the signature, then deploys)`);
+  d.out(`releases.seams.is serves ${tag}'s feed${put.url ? ` (${put.url})` : ""}`);
   return 0;
 }
+
+const putting = `putting its feed up on ${CHANNEL}: a PR that merges itself once its CI has checked the signature, then deploys. This waits until releases.seams.is serves it (up to ~30 minutes)`;
 
 export const publishFlags = (version: string) => ["--draft=false", `--prerelease=${version.includes("-rc.")}`];
 
@@ -235,10 +237,10 @@ export async function publish(d: Deps, version: string): Promise<number> {
     d.out(`publishing ${draft.tag}`);
     await ghOut(d, ["release", "edit", draft.tag, ...publishFlags(version)], "the draft couldn't be published");
     // Only now: the feed's zip is public once the release is.
-    d.out(`putting its feed up on ${CHANNEL}`);
+    d.out(putting);
     const put = await putFeed(d, draft.feed);
     if ("problem" in put) throw new Stop(`${draft.tag} is published, but ${CHANNEL} didn't take its feed: ${put.problem}. Run this again to put it up, or by hand: ${byHand(draft.tag, REPO)}`);
-    d.out(`published ${draft.tag}: releases.seams.is serves its feed once ${put.url} merges (its CI checks the signature, then deploys). Macs take it at their next check, within the hour`);
+    d.out(`published ${draft.tag}: releases.seams.is serves its feed${put.url ? ` (${put.url})` : ""}. Macs take it at their next check, within the hour`);
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
@@ -248,10 +250,25 @@ export async function publish(d: Deps, version: string): Promise<number> {
 }
 
 // What the owner's Terminal runs: gh, Apple's tools, and Sparkle's sign_update fetched at its pin (sha256 checked)
-// into the same cache app/build.sh keeps.
-export const spawn = async (cmd: string[]): Promise<Run> => {
+// into the same cache app/build.sh keeps. With show, each line of stderr is shown as it comes, and kept too.
+export const spawn = async (cmd: string[], show?: (line: string) => void): Promise<Run> => {
   const p = Bun.spawn(cmd, { stdin: "inherit", stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const err = async () => {
+    if (!show) return new Response(p.stderr).text();
+    let all = "";
+    let line = "";
+    const text = new TextDecoder();
+    for await (const chunk of p.stderr) {
+      const s = text.decode(chunk, { stream: true });
+      all += s;
+      const lines = (line + s).split("\n");
+      line = lines.pop()!;
+      for (const l of lines) show(l);
+    }
+    if (line) show(line);
+    return all;
+  };
+  const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), err(), p.exited]);
   return { code, stdout, stderr };
 };
 
@@ -298,7 +315,7 @@ if (import.meta.main) {
         gh: (a) => spawn(["gh", ...a]),
         tool: (p, a) => spawn([p, ...a]),
         signUpdate: async (a) => spawn([(tool ??= await signUpdatePath(root, (l) => console.log(l))), ...a]),
-        bun: (a) => spawn([process.execPath, ...a]),
+        bun: (a) => spawn([process.execPath, ...a], (l) => console.log(`  ${l}`)),
         edKey: pinnedKey(readFileSync(join(root, "app", "Info.plist"), "utf8")),
         work,
         out: (l) => console.log(l),

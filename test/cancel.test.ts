@@ -62,7 +62,7 @@ function world(o: World = {}) {
     if (j.startsWith(`release delete ${T}`)) return (s.release = undefined), ok();
     if (j.startsWith("api repos/seams-is/releases/contents/site/taskbox/appcast.xml?ref=main")) return ok(feedOf(s.served ? V : "1.0.0-rc.1"));
     if (j.startsWith("api repos/seams-is/releases/contents/site/taskbox/appcast.xml?ref=")) return ok(feedOf(V));
-    if (j.startsWith("pr list --repo seams-is/releases")) return ok(JSON.stringify(s.prOpen ? [{ number: 8, url: "https://github.com/seams-is/releases/pull/8", headRefName: "feed/taskbox-1", headRefOid: "f".repeat(40) }] : []));
+    if (j.startsWith("pr list --repo seams-is/releases")) return ok(JSON.stringify(s.prOpen ? [{ number: 8, url: "https://github.com/seams-is/releases/pull/8", headRefName: "publish/taskbox-1", headRefOid: "f".repeat(40) }] : []));
     if (j.startsWith("pr close 8 --repo seams-is/releases")) return (s.prOpen = false), ok();
     return no(`the fake gh doesn't know ${j}`);
   };
