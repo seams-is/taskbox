@@ -329,16 +329,18 @@ var CHECK_INFO = map[string]CheckInfo{
 	"app-memory":      {"none", "", true, say("check.app-memory", "issues", ISSUES), ""},
 	"job-stuck":       {"none", "", true, say("check.job-stuck"), ""},
 	"tls-key":         {"none", say("app.new-tls-key"), true, say("check.tls-key"), ""},
+	"host-helper":     {"host", "Allow in Login Items", true, say("check.host-helper"), "waiting-for-setup"},
+	"host-account":    {"host", "", true, say("check.host-account"), "error"},
 }
 
-func blocksItem(b string, kind string, github bool) bool {
-	return b == "all" || (b == "vm" && kind != "host") || (b == "github" && github)
+func blocksItem(b string, w Work) bool {
+	return b == "all" || (b == "vm" && w.Kind != "host") || (b == "host" && w.Kind == "host" && !w.WholeMac) || (b == "github" && w.Github)
 }
 
 // blockedBy is the first failing check that stops this work, or "".
 func blockedBy(m *Model, w Work) string {
 	for _, c := range m.Facts.Failing {
-		if blocksItem(CHECK_INFO[c].Blocks, w.Kind, w.Github) {
+		if blocksItem(CHECK_INFO[c].Blocks, w) {
 			return c
 		}
 	}
@@ -408,7 +410,7 @@ func offerRow(m *Model, t string) OfferRow {
 	}
 	check := ""
 	for _, c := range m.Facts.Failing {
-		if i := CHECK_INFO[c]; i.NeedsYou && blocksItem(i.Blocks, work.Kind, work.Github) {
+		if i := CHECK_INFO[c]; i.NeedsYou && blocksItem(i.Blocks, work) {
 			check = c
 			break
 		}
