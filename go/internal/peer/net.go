@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -387,8 +388,12 @@ type Server struct {
 	Port int
 }
 
-// Stop closes the listener and every connection on it at once.
-func (s *Server) Stop() { s.srv.Close() }
+// Stop closes the listener and every connection on it at once. The listener is closed here too: Serve may not
+// have taken it yet.
+func (s *Server) Stop() {
+	s.ln.Close()
+	s.srv.Close()
+}
 
 func text(w http.ResponseWriter, status int, body string) {
 	w.Header().Set("content-type", "text/plain;charset=utf-8")
@@ -471,7 +476,7 @@ func Serve(recv Receiver, hostname string, port int, allow Allow, id *Identity) 
 		}
 		writeJSON(w, recv.Receive(body, from))
 	})
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: nil}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)} // a peer's failed handshake isn't news
 	served := ln
 	if id != nil {
 		served = tls.NewListener(ln, ServerConfig(id))
