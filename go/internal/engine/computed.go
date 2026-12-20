@@ -336,6 +336,7 @@ var CHECK_INFO = map[string]CheckInfo{
 	"job-stuck":       {"none", "", true, say("check.job-stuck"), ""},
 	"tls-key":         {"none", say("app.new-tls-key"), true, say("check.tls-key"), ""},
 	"host-helper":     {"host", "Allow in Login Items", true, say("check.host-helper"), "waiting-for-setup"},
+	"host-start":      {"host", "Reinstall Taskbox", true, say("check.host-start"), "error"},
 	"host-account":    {"host", "", true, say("check.host-account"), "error"},
 }
 

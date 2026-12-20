@@ -11,6 +11,7 @@ import type { Procs, RunOut } from "./proc.ts";
 export const UNREACHABLE = 210;
 export const REFUSED = 211;
 export const BROKEN = 212;
+export const NOT_STARTED = 213;
 // The first stderr line a run's client writes: the job's process group, for the memory watch.
 export const PID_LINE = /^\u0001taskbox-host pid (\d+)$/;
 
@@ -19,7 +20,7 @@ export interface HostAccount {
   uid: number;
   home: string;
 }
-export type HostCheck = "host-helper" | "host-account";
+export type HostCheck = "host-helper" | "host-start" | "host-account";
 export type HostState = { ok: true; account: HostAccount } | { ok: false; check: HostCheck; why: string };
 
 const SYS_ENV = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" };
@@ -49,10 +50,11 @@ export function refusalText(code: string, detail: string): { check: HostCheck; w
   }
 }
 
-// `taskbox-host status`: "NAME UID HOME VERSION", "unreachable", or "error CODE DETAIL".
+// `taskbox-host status`: "NAME UID HOME VERSION", "unreachable", "not-started", or "error CODE DETAIL".
 export function statusOf(r: RunOut): HostState {
   const exit = "code" in r.exit ? r.exit.code : -1;
   if (exit === UNREACHABLE) return { ok: false, check: "host-helper", why: say("hostwork.unreachable") };
+  if (exit === NOT_STARTED) return { ok: false, check: "host-start", why: say("hostwork.not-started") };
   const out = r.stdout.trim();
   if (exit === REFUSED) {
     const [, code = "", ...rest] = out.split(" ");
@@ -140,6 +142,7 @@ export class HostWatch {
     const failing: HostCheck[] = [];
     if (this.last.s.ok) return failing;
     if (this.last.s.check === "host-helper") failing.push("host-helper");
+    else if (this.last.s.check === "host-start") failing.push("host-start");
     else failing.push("host-account");
     return failing;
   }

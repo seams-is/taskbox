@@ -32,7 +32,7 @@ var (
 	WORK_KINDS      = []string{"macos", "linux", "host"}
 	JOB_STEP_STATES = []string{"doing", "done", "failed", "skipped", "stopped"}
 	SERVICE_EXITS   = []string{"cloudflare-quick", "cloudflare-named"}
-	CHECKS          = []string{"tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck", "tls-key", "host-helper", "host-account"}
+	CHECKS          = []string{"tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck", "tls-key", "host-helper", "host-start", "host-account"}
 	// The steps each setup step comes after (row SU, invariant 21).
 	SETUP_AFTER = map[string][]string{"installer": {}, "offers": {"installer"}, "account": {"offers"}, "whole-mac": {"account"}, "checks": {"whole-mac"}, "tailscale": {"checks"}, "agent": {"tailscale"}, "pair": {"agent"}}
 	EFFECTS     = []string{"open-setup", "announce", "unregister-agent", "delete-own-files", "run-removal", "notify", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm", "start-warm", "delete-stale-runners", "show-code", "remove-folder", "connect-github", "log", "log-bug"}

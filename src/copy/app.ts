@@ -205,6 +205,8 @@ export const APP = {
   "app.fix.report-here": { kind: "fix", text: "Describe what happened at the page that opened, and attach the log shown in Finder ({log}).", app: true },
   "app.fix.report-there": { kind: "fix", text: "Describe what happened at the page that opened, and attach {mac}'s log, {log} on {mac}.", app: true },
   "app.fix.installer-here": { kind: "fix", text: "Download the Taskbox pkg from the page that opened and open it. Installer asks an admin to approve it, once: it adds the VM network filter, which macOS protects.", app: true },
+  "app.fix.reinstall-here": { kind: "fix", text: "Download the Taskbox pkg from the page that opened and open it. Installer asks an admin to approve it, and Taskbox's helper runs again.", app: true },
+  "app.fix.reinstall-there": { kind: "fix", text: "On {mac}, download the Taskbox pkg from the page that opened and open it, and an admin approves it: Taskbox's helper runs again.", app: true },
   "app.fix.installer-there": { kind: "fix", text: "On {mac}, download the Taskbox pkg from the page that opened and open it, and an admin approves it, once. Reach {mac} only over ssh? Run taskbox check there for the command.", app: true },
   "app.fix.install-as-admin": { kind: "fix", text: "The command is copied. Run it on {mac}, as an admin, at that Mac or over ssh. It's needed once.", app: true },
   "app.copy-command": { kind: "label", text: "Copy command", app: true },

@@ -1,6 +1,7 @@
 // The services a Mac offers never hold its setup or each other: setup ends with GitHub and Tart still waiting,
 // pairing follows, each service shows its own state, and an rc.2 Mac stuck on them comes out set up.
 import { describe, expect, test } from "bun:test";
+import { say } from "../src/copy/copy.ts";
 import { create, migrate, type Model, NEEDS, offerRows, SETUP_STEPS, stored, view } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, Box, MAC_B, NAME_B, WHOLE_MAC, installed, BOX_NAME, BOX } from "./engine-kit.ts";
 
@@ -59,6 +60,9 @@ describe("services never hold the Mac's setup", () => {
     expect(rows(b.m)).toEqual({ vm: "active", host: "active", github: "error" });
     b.ok({ type: "facts", facts: { failing: ["softnet"] } });
     expect(rows(b.m)).toEqual({ vm: "waiting-for-setup", host: "active", github: "waiting-for-setup" });
+    b.ok({ type: "facts", facts: { failing: ["host-start"] } });
+    expect(rows(b.m)).toEqual({ vm: "active", host: "error", github: "active" });
+    expect(offerRows(b.m).find((r) => r.type === "host")).toMatchObject({ detail: say("check.host-start"), action: "Reinstall Taskbox", needsYou: true });
     b.ok({ type: "facts", facts: { failing: [] } });
     b.ok({ type: "pause", by: b.me() });
     expect(rows(b.m)).toEqual({ vm: "paused", host: "paused", github: "paused" });

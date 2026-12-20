@@ -12,9 +12,10 @@ import { tmp } from "./tmpclean.ts";
 const out = (code: number, stdout = "", stderr = ""): RunOut => ({ exit: { code }, ok: code === 0, stdout, stderr }) as RunOut;
 
 describe("the helper's status", () => {
-  test("an account, unreachable, a refusal with what to do, and anything else as a bug", () => {
+  test("an account, unreachable, not started, a refusal with what to do, and anything else as a bug", () => {
     expect(statusOf(out(0, "mac-host 401 /Users/mac-host 4.0.0.9\n"))).toEqual({ ok: true, account: { name: "mac-host", uid: 401, home: "/Users/mac-host" } });
     expect(statusOf(out(210, "unreachable\n"))).toEqual({ ok: false, check: "host-helper", why: say("hostwork.unreachable") });
+    expect(statusOf(out(213, "not-started\n"))).toEqual({ ok: false, check: "host-start", why: say("hostwork.not-started") });
     expect(statusOf(out(211, "error name-taken mac-host\n"))).toEqual({ ok: false, check: "host-account", why: say("hostwork.name-taken", { name: "mac-host" }) });
     expect(statusOf(out(211, "error home /Users/mac-host\n"))).toEqual({ ok: false, check: "host-account", why: say("hostwork.home", { path: "/Users/mac-host" }) });
     expect(statusOf(out(211, "error dscl create\n"))).toEqual({ ok: false, check: "host-account", why: say("hostwork.bug", { code: "dscl create" }) });
@@ -50,6 +51,11 @@ describe("the checks host work adds to the facts", () => {
   const ok: HostState = { ok: true, account: { name: "mac-host", uid: 401, home: "/Users/mac-host" } };
   const off: HostState = { ok: false, check: "host-helper", why: "off" };
   const taken: HostState = { ok: false, check: "host-account", why: "taken" };
+
+  test("a helper macOS refused to start: its own check, which a reinstall fixes", async () => {
+    const r = rig([{ ok: false, check: "host-start", why: "refused" }]);
+    expect(await r.w.failing(true)).toEqual(["host-start"]);
+  });
 
   test("nothing when host jobs aren't offered, and the helper isn't asked", async () => {
     const r = rig([off]);

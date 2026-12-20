@@ -487,6 +487,10 @@ func sendFDs(_ sock: Int32, _ fds: [Int32]) -> Bool {
 let unreachable: Int32 = 210 // nothing at the socket: the helper isn't allowed in Login Items, or isn't registered
 let refused: Int32 = 211 // the helper said no: one line on stderr, "taskbox-host: error CODE DETAIL"
 let broken: Int32 = 212 // the helper went without an answer
+// launchd holds the socket but started nothing within 15 seconds: macOS refused to start the helper (its file was
+// changed, so it fails the spawn constraint app/build.sh sets), or the app moved since it registered the helper.
+let notStarted: Int32 = 213
+let startSeconds: Int32 = 15
 
 // The signal frames, made before any signal can come: a handler only writes one.
 nonisolated(unsafe) var signalSock: Int32 = -1
@@ -511,6 +515,12 @@ func client(_ args: [String]) -> Never {
     exit(unreachable)
   }
   writeFrame(sock, op == "status" ? ["status"] : ["run"] + args.dropFirst())
+  // A started helper answers status at once; with none started, launchd keeps the connection open with no reply.
+  var ready = pollfd(fd: sock, events: Int16(POLLIN), revents: 0)
+  if op == "status" && poll(&ready, 1, startSeconds * 1000) == 0 {
+    print("not-started")
+    exit(notStarted)
+  }
   if op == "run" {
     guard sendFDs(sock, [0, 1, 2]) else { exit(broken) }
     signalSock = sock

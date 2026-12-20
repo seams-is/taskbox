@@ -8,7 +8,7 @@
 #            over it, the agent restarting on the new app by itself, 4 commands
 #   helper:  in a VM with SIP on (selftest-sip.sh), 8 the host helper: the candidate's pkg offering host jobs,
 #            the helper allowed in Login Items and answering, then another binary in its place refused by
-#            macOS (its spawn constraint), and the helper back
+#            macOS (its spawn constraint), taskbox saying so, and the helper back once the pkg is installed again
 # The pkgs are the release run's own, Developer ID signed and notarized; the guest checks that too.
 # Every step prints done or failed; a failed step prints what to do and the end of its log. The last line
 # is "selftest MODE: passed" or "selftest MODE: failed".
@@ -204,7 +204,7 @@ set_up_host() {
   wait $s
 }
 # helper_answers SECONDS: the helper's own client (a copy, so it works while the app's binary is swapped).
-# The client, given at most 20 seconds: with the helper refused, its socket is still there but nothing answers.
+# The client, given at most 20 seconds (it gives up by itself after 15, exit 213, when macOS starts nothing).
 helper_status() {
   "$KIT/helper.good" status & c=$!
   ( /bin/sleep 20; kill $c 2>/dev/null ) & w=$!
@@ -254,7 +254,9 @@ swapped_refused() {
   since=$(/bin/date '+%Y-%m-%d %H:%M:%S')
   /usr/bin/sudo -n /usr/bin/pkill -9 -f "Contents/Helpers/taskbox-host\$" 2>/dev/null
   /bin/sleep 1
-  helper_status && { echo "launchd started the helper with another binary in its place"; return 1; }
+  helper_status; r=$?
+  [ $r -ne 0 ] || { echo "launchd started the helper with another binary in its place"; return 1; }
+  [ $r -eq 213 ] || { echo "the client said $r, not 213 (macOS started nothing)"; return 1; }
   [ ! -e "$SWAPPED" ] || { echo "launchd ran the other binary: $(/bin/cat "$SWAPPED")"; return 1; }
   /bin/sleep 2
   seen=$(/usr/bin/sudo -n /usr/bin/log show --style compact --start "$since" --predicate 'eventMessage CONTAINS "Launch Constraint Violation (enforcing)"' | /usr/bin/grep "taskbox-host")
@@ -262,15 +264,18 @@ swapped_refused() {
   printf '%s\n' "$seen" | /usr/bin/tail -n 2
   echo "once stopped, macOS refused to start the other binary"
 }
-# The helper back: once refused, launchd keeps the service failed until root boots it out, and the app registers
-# it again (once, a minute after the helper stops answering). Booted out each minute for 4 minutes.
+# Taskbox says so on the host row, and the fix is the one it names: install the pkg again (its postinstall boots
+# the refused service out, and the app registers it again). Then the helper runs.
 helper_back() {
-  /bin/rm -f "$HELPER" && /bin/cp "$KIT/helper.good" "$HELPER" || return 1
-  for _ in 1 2 3 4; do
-    /usr/bin/sudo -n /bin/launchctl bootout "system/$HELPER_LABEL" 2>/dev/null
-    helper_answers 60 && return 0
+  end=$(($(/bin/date +%s) + 90))
+  until "$TB" check 2>&1 | /usr/bin/grep -q "refused to start Taskbox's helper"; do
+    [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox check didn't say macOS refused the helper within 90 seconds:"; "$TB" check 2>&1 | /usr/bin/tail -n 20; return 1; }
+    /bin/sleep 5
   done
-  echo "the helper didn't answer within 4 minutes of being put back"; return 1
+  echo "taskbox check says macOS refused the helper"
+  pkg_install "$CAND_PKG" || return 1
+  helper_answers 240 || { echo "the helper didn't answer within 4 minutes of installing the pkg again"; return 1; }
+  echo "installed again, the helper runs"
 }
 MODE=${1:-}
 case "$MODE" in fresh|upgrade|helper) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade|helper"; exit 2 ;; esac
