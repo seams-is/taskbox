@@ -83,6 +83,9 @@ export const ROOT = {
   "uninstall.binding": { kind: "label", text: "the record of this Mac's taskbox account ({path})" },
   "uninstall.v3-note": { kind: "label", text: "the note about taskbox v3 ({path})" },
   "uninstall.dir-holds": { kind: "label", text: "{dir} (it holds files taskbox didn't put there: {files})" },
+  "uninstall.host-account": { kind: "label", text: "the hidden account host jobs ran in ({name}), its group and its home folder ({home})" },
+  "uninstall.host-account-stuck": { kind: "fix", text: "the hidden account host jobs ran in ({name}) couldn't be deleted: delete it in System Settings, Users & Groups" },
+  "uninstall.host-record": { kind: "label", text: "the helper's record of that account ({path})" },
   "uninstall.pkg": { kind: "label", text: "the installer's record of taskbox (is.seams.taskbox)" },
   "uninstall.pkg-stuck": { kind: "fix", text: "the installer's record of taskbox (pkgutil --forget failed)" },
 } as const satisfies Record<string, Entry>;

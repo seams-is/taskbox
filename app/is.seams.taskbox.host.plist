@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- taskbox-host (app/Host/main.swift): the helper host jobs reach their account through. Taskbox.app registers
+       it with SMAppService.daemon once host jobs are offered; the person allows it once in Login Items. launchd
+       starts it, as root, on the first connection to the socket, and it takes no arguments. -->
+  <key>Label</key><string>is.seams.taskbox.host</string>
+  <key>BundleProgram</key><string>Contents/Helpers/taskbox-host</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>is.seams.taskbox</string></array>
+  <key>Sockets</key>
+  <dict>
+    <key>Listener</key>
+    <dict>
+      <key>SockPathName</key><string>/var/run/is.seams.taskbox.host.sock</string>
+      <!-- 0666: any account may connect; the helper answers only the account in binding.json. -->
+      <key>SockPathMode</key><integer>438</integer>
+    </dict>
+  </dict>
+</dict>
+</plist>

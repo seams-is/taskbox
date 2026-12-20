@@ -61,6 +61,17 @@ enum Remove {
         r.left.append(Copy.appRemoveBackgroundLeft(why: error.localizedDescription))
       }
     }
+    // Host jobs' helper, if host jobs were ever offered: macOS takes it out of Login Items. Its account goes in the
+    // root step (Uninstall.swift).
+    let helper = SMAppService.daemon(plistName: HostHelper.plist)
+    if helper.status == .enabled || helper.status == .requiresApproval {
+      do {
+        try helper.unregister()
+        r.removed.append(Copy.appRemoveHostHelper)
+      } catch {
+        r.left.append(Copy.appRemoveHostHelperLeft(why: error.localizedDescription))
+      }
+    }
     // macOS stops it; its files go only once it no longer writes them.
     for _ in 0..<40 {
       guard let fd = try? Agent.connect(timeout: 1) else { break }

@@ -161,6 +161,7 @@ const COMMANDS: Record<string, (w: Where) => string> = {
   "Reconnect GitHub": () => say("diagnose.connect-github"), // not copy: an action name
   // not copy: an action name
   "Open installer": (w) => (w.ssh ? say("diagnose.open-installer-ssh", { repo: RELEASES_REPO, version: w.ssh.version }) : say("diagnose.open-installer", { repo: RELEASES_REPO })),
+  "Allow in Login Items": () => say("diagnose.login-items"), // not copy: an action name
   [say("app.accept-key")]: () => say("cli.accept-key"),
   [say("app.hand-over-key")]: () => say("cli.hand-over-key"),
   [say("app.new-tls-key")]: () => say("cli.new-tls-key"),

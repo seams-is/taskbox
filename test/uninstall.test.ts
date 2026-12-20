@@ -46,7 +46,53 @@ function run(root: string) {
   return { code: r.status, out: r.stdout + r.stderr, calls };
 }
 
+// The host-work account the helper made, as the directory service and its record have it.
+const GUID = "A8BE58A8-A906-43DD-9297-BE97226AA9EB";
+function withHostAccount(r: string, o: { uid?: number; recordUid?: number } = {}) {
+  const own = join(r, "Library/Application Support/Taskbox/is.seams.taskbox.host");
+  mkdirSync(own, { recursive: true });
+  chmodSync(own, 0o755);
+  writeFileSync(join(own, "account.json"), JSON.stringify({ uid: o.recordUid ?? 401, guid: GUID.toLowerCase(), version: "4.0.0.9" }));
+  mkdirSync(join(r, "Users/mac-host/jobs"), { recursive: true });
+  writeFileSync(join(r, "dscl"), `#!/bin/sh
+echo "dscl $*" >> "${r}/calls.log"
+case "$2 $3" in
+  "-search /Users") [ "$5" = "${GUID}" ] && printf 'mac-host\t\tGeneratedUID = (\n    ${GUID}\n)\n' ;;
+  "-search /Groups") [ "$5" = 402 ] && printf 'mac-host\t\tPrimaryGroupID = (\n    402\n)\n' ;;
+  "-read /Users/mac-host") case "$4" in UniqueID) echo "UniqueID: ${o.uid ?? 401}" ;; NFSHomeDirectory) echo "NFSHomeDirectory: /Users/mac-host" ;; PrimaryGroupID) echo "PrimaryGroupID: 402" ;; esac ;;
+esac
+exit 0
+`);
+  writeFileSync(join(r, "pkill"), `#!/bin/sh\necho "pkill $*" >> "${r}/calls.log"\n`);
+  chmodSync(join(r, "dscl"), 0o755);
+  chmodSync(join(r, "pkill"), 0o755);
+}
+
 describe("Remove's root step", () => {
+  test("deletes the host-work account by its recorded UID and GeneratedUID: its processes, record, group, home and the helper's record", () => {
+    const r = mac();
+    withHostAccount(r);
+    const x = run(r);
+    expect(x.calls).toContain("pkill -9 -U 401");
+    expect(x.calls).toContain("dscl . -delete /Users/mac-host");
+    expect(x.calls).toContain("dscl . -delete /Groups/mac-host");
+    expect(there(join(r, "Users/mac-host"))).toBe(false);
+    expect(x.out).toContain("removed: the hidden account host jobs ran in (mac-host), its group and its home folder (/Users/mac-host)");
+    expect(x.out).toContain("removed: the helper's record of that account");
+    expect(there(join(r, "Library/Application Support/Taskbox"))).toBe(false);
+  });
+
+  test("an account whose UID no longer matches the record is someone else's: it and its home stay", () => {
+    const r = mac();
+    withHostAccount(r, { uid: 405 });
+    const x = run(r);
+    expect(x.calls).not.toContain("-delete");
+    expect(x.calls).not.toContain("pkill");
+    expect(there(join(r, "Users/mac-host/jobs"))).toBe(true);
+    expect(x.out).toContain("removed: the helper's record of that account");
+  });
+
+
   test("removes the link, Softnet, the account record, the folder and the receipt, and says each", () => {
     const r = mac();
     const dir = join(r, "Library/Application Support/Taskbox");

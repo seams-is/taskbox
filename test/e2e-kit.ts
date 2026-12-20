@@ -13,7 +13,7 @@ import { ask, request } from "../src/shell/socket.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { workExecutors } from "../src/shell/work/index.ts";
 import { FakeHost, fakeApp, id, keyFor, personKey, proof } from "./shell-kit.ts";
-import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
+import { FakeMac, HOST_CLIENT, SOFTNET, TART, UID } from "./work-fake.ts";
 
 const loopback = (ip: string) => ip === "127.0.0.1";
 // What each test's Macs leave to undo, by the test's own FakeMac: tests run concurrently, so one test's end
@@ -55,7 +55,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
     tools: async () => ({ state: "done" as const, detail: "Tart" }),
     github: async () => ({ state: "done" as const, detail: "GitHub" }),
   });
-  const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
+  const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, hostClient: HOST_CLIENT, state: join(paths.dir, "work"), noSecrets: () => false });
   const person = personKey();
   const restarts: number[] = []; // each time taskbox restart ended the process, by the fake clock
   const shell = await startShell({

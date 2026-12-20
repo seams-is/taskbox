@@ -4,6 +4,7 @@ import type { Item } from "../../engine/index.ts";
 import { RUN_LEASE_MS } from "../../engine/index.ts";
 import type { ExecutorCtx } from "../effects.ts";
 import type { Guard } from "./guard.ts";
+import type { HostWork } from "./hostwork.ts";
 import type { WorkOrder } from "./order.ts";
 import type { Procs } from "./proc.ts";
 import type { Tart } from "./tart.ts";
@@ -13,7 +14,8 @@ export interface WorkDeps {
   procs: Procs;
   guard: Guard; // one guard for VM and host work
   tart: Tart;
-  // The executors' own records: runners registered with GitHub, host commands to end after a crash.
+  host: HostWork; // the host-work account, through the helper
+  // The executors' own records: runners registered with GitHub.
   state: string;
   noSecrets(): boolean; // the box's own "no secrets" setting
   onLine?(id: string, line: string): void; // an item's output, live, besides its log file

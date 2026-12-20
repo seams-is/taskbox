@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds Taskbox.app in BUILD (default app/build.noindex, which Spotlight doesn't index): the Swift menu-bar app, the bun-compiled engine (the CLI and the background
-# process) in Contents/Helpers, Sparkle (pinned in versions.json) in Contents/Frameworks, and the LaunchAgent that SMAppService
-# registers. With IDENTITY (a Developer ID Application identity in the keychain) it signs with the hardened runtime and a
+# process) and taskbox-host (the helper host jobs run through, app/Host) in Contents/Helpers, Sparkle (pinned in
+# versions.json) in Contents/Frameworks, and the LaunchAgent and the helper's LaunchDaemon that SMAppService registers. With IDENTITY (a Developer ID Application identity in the keychain) it signs with the hardened runtime and a
 # secure timestamp, else ad hoc. A dev build without IDENTITY is signed with an Apple Development certificate if the
 # keychain has one, else ad hoc (see below). Notarizing is release/build.sh's.
 # KIND=release builds the app as it ships (is.seams.taskbox, updated by Sparkle); KIND=dev, the default without IDENTITY,
@@ -39,7 +39,7 @@ if [ -n "${IDENTITY:-}" ] && [ "$kind" = release ] && [ ! -f "${PROFILE:-}" ]; t
 fi
 
 rm -rf "$out"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents" "$app/Contents/Frameworks"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents" "$app/Contents/Library/LaunchDaemons" "$app/Contents/Frameworks"
 # ENGINE: one already compiled from this tree for a release (release/build.sh's), used as it is.
 if [ -n "${ENGINE:-}" ] && [ "$kind" = release ]; then cp "$ENGINE" "$app/Contents/Helpers/taskbox"
 else (cd "$repo" && "$bun" build --compile ${define[@]+"${define[@]}"} src/shell/bin.ts --outfile "$app/Contents/Helpers/taskbox" >/dev/null); fi
@@ -72,6 +72,17 @@ else
   find "$builds" -maxdepth 1 -name 'app-*' -mtime +7 -exec rm -rf {} +
   cp "$kept/Taskbox" "$app/Contents/MacOS/Taskbox"
 fi
+# The helper, always compiled: small, and root's, so never taken from a cache. It knows its own version, so an older
+# signed copy can't be swapped in (app/Host/main.swift), and a dev build's its own label and socket.
+host_flags=(-O -swift-version 6 -target arm64-apple-macos26.0)
+[ "$kind" = dev ] && host_flags+=(-D TASKBOX_DEV)
+mkdir -p "$out/host"
+printf 'let helperVersion = "%s"\n' "$bundle_version" > "$out/host/Version.swift"
+cp "$here/Host/main.swift" "$out/host/main.swift"
+/usr/bin/xcrun swiftc "${host_flags[@]}" -o "$app/Contents/Helpers/taskbox-host" "$out/host/main.swift" "$out/host/Version.swift"
+rm -rf "$out/host"
+sed -e "s/is\.seams\.taskbox\.host/$id.host/g" -e "s/<string>is\.seams\.taskbox</<string>$id</" \
+  "$here/is.seams.taskbox.host.plist" > "$app/Contents/Library/LaunchDaemons/$id.host.plist"
 sed -e "s/<string>VERSION</<string>$version</" -e "/CFBundleVersion/s/<string>$version</<string>$bundle_version</" -e "s/<string>is\.seams\.taskbox</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Taskbox</<string>$name</" \
   "$here/Info.plist" > "$app/Contents/Info.plist"
 # A dev build has no feed: Updates.swift starts Sparkle only in an app that names one.
@@ -115,6 +126,9 @@ for f in "$fw/Autoupdate" "$fw/Updater.app" "$app/Contents/Frameworks/Sparkle.fr
   /usr/bin/codesign --force --options runtime "${sign[@]}" "$f"
 done
 /usr/bin/codesign --force --options runtime "${sign[@]}" --entitlements "$here/engine.entitlements" "$app/Contents/Helpers/taskbox"
+# The helper's identifier stays the same in every release: macOS lets only code with the registered helper's
+# designated requirement (this identifier and the team) start as it.
+/usr/bin/codesign --force --options runtime "${sign[@]}" --identifier "$id.host" "$app/Contents/Helpers/taskbox-host"
 if [ "${sign[*]}" = "--sign -" ]; then /usr/bin/codesign --force "${sign[@]}" "$app"
 else /usr/bin/codesign --force --options runtime "${sign[@]}" ${app_ents[@]+"${app_ents[@]}"} "$app"; fi
 /usr/bin/codesign --verify --deep --strict "$app"

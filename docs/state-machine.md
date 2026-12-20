@@ -329,6 +329,6 @@ stateDiagram-v2
 - 19: Nothing times out for time the Mac slept
 - 20: Finished work is kept for its time, and no longer
 - 21: Setup goes in order
-- 22: Whole-Mac work is never in taskbox's own account
+- 22: No work runs in taskbox's own account
 - 23: GitHub is connected only when a person here asks
 - 24: A paired Mac's approval key moves only by its own signed handover

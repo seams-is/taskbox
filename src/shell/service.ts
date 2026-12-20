@@ -1,7 +1,7 @@
 // The background process put together: the agent, the local socket for the CLI, and the port for other
 // Macs. runAgent is what the LaunchAgent starts (taskbox agent run).
 import { say } from "../copy/copy.ts";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock, Ticker } from "./clock.ts";
@@ -32,8 +32,8 @@ import { type Handler, listen } from "./socket.ts";
 import { type CallerCheck, callerCheck } from "./security.ts";
 import { type Binding, fileBinding, resumeNeeds, resumeSetup, setupPass, steps, wholeMacAccount } from "./setup.ts";
 import { type Paths, pathsFor } from "./store.ts";
-import { realProcs, workExecutors } from "./work/index.ts";
-import type { AppTrust } from "./update/app.ts";
+import { HostWatch, HostWork, hostClient, realProcs, workExecutors } from "./work/index.ts";
+import { APP, type AppTrust } from "./update/app.ts";
 import { DEV } from "./dev.ts";
 import { bundleOf, vanished } from "./placement.ts";
 import { checkNow, dropOldUpdater, Restarter } from "./update/restart.ts";
@@ -611,6 +611,9 @@ export async function runAgent(exe: string): Promise<never> {
   const store = join(paths.dir, "app");
   // What taskbox's own updater kept, up to v4.0.0-rc.5: Sparkle updates the app now.
   if (!DEV) dropOldUpdater(store, paths.marker);
+  // Host jobs' process records, up to v4.0.0-rc.7, when they ran in this account: they run in the host-work account
+  // now, and an update restarts only once no work runs, so the records name nothing.
+  rmSync(join(paths.dir, "work", "host-pids"), { recursive: true, force: true });
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
   const paired = () => Object.values(agent?.model.machines ?? {}).flatMap((x) => (x.state === "ready" && agent!.shell.addresses[x.id] ? [{ address: agent!.shell.addresses[x.id]!, direct: agent!.shell.certs?.[x.id] !== undefined }] : []));
@@ -658,6 +661,9 @@ export async function runAgent(exe: string): Promise<never> {
   // release checks it is Taskbox signed by taskbox's team before it runs it; a dev build's app holds a stand-in key.
   const app = bundleOf(exe) ?? "";
   const trust: AppTrust = DEV ? "stand-in" : "release";
+  // Host work: the helper's client in this app, and its checks each turn while host jobs are offered.
+  const hostWork = { client: hostClient(exe, app || APP) };
+  const hostWatch = new HostWatch(new HostWork(realProcs(realClock), hostWork.client), realClock.now, log);
   // Check tls-key's one-step fix: the unreadable file is set aside (kept, never deleted), and taskbox restarts
   // once no work runs, making a new one. Macs paired directly pinned the old certificate: they are named.
   const newTlsKey = () => {
@@ -691,7 +697,7 @@ export async function runAgent(exe: string): Promise<never> {
   facts: async () => {
     const f = await base.facts();
     const signing = handover()?.state === "due" && Object.values(agent?.model.machines ?? {}).some((p) => p.state === "ready");
-    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing), ...(tlsWhy ? ["tls-key" as const] : [])] };
+    return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing), ...(tlsWhy ? ["tls-key" as const] : []), ...(await hostWatch.failing(offers().host))] };
   }, recheckPerson: () => {
     const k = reader.now;
     if (!k || k.changed || k.handover?.state === "due") void reader.again(true);
@@ -718,6 +724,7 @@ export async function runAgent(exe: string): Promise<never> {
     procs: realProcs(realClock),
     tart: { bin: tartPath(paths.dir), home, softnet: SOFTNET },
     uid,
+    hostClient: hostWork.client,
     state: join(paths.dir, "work"),
     noSecrets: () => offers().noSecrets,
     hub,

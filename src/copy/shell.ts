@@ -112,6 +112,16 @@ export const SHELL = {
   "host.tart-downloaded": { kind: "progress", text: "Tart downloaded at {path}; Softnet in place" },
   "host.tart-ready": { kind: "progress", text: "Tart ready at {path}; Softnet in place" },
   "host.github-unwired": { kind: "bug", text: "Connect GitHub isn't wired here. This is {BUG}." },
+  // Host work, in its own account through Taskbox's helper (work/hostwork.ts).
+  "hostwork.unreachable": { kind: "fix", text: "Taskbox's helper isn't allowed to run, so host jobs wait: open System Settings, General, Login Items & Extensions, and turn on Taskbox under App Background Activity" },
+  "hostwork.name-taken": { kind: "fix", text: "an account named {name} is already on this Mac, and taskbox didn't make it, so host jobs wait: rename or delete it in System Settings, Users & Groups, or change this Mac's local hostname in System Settings, General, Sharing" },
+  "hostwork.no-id": { kind: "fix", text: "every user ID from 400 to 499 is taken, so taskbox can't make the hidden account host jobs run in: delete an account you don't use in System Settings, Users & Groups" },
+  "hostwork.home": { kind: "fix", text: "{path} isn't a folder only the host-work account can open, so host jobs wait: delete it in Finder (an admin's name and password), and taskbox makes it again" },
+  "hostwork.old": { kind: "fix", text: "a newer Taskbox already ran its helper on this Mac, so this older one is refused and host jobs wait: update Taskbox with taskbox update" },
+  "hostwork.not-bound": { kind: "fix", text: "Taskbox's helper answers only this Mac's taskbox account, and this isn't it, so host jobs wait: run Taskbox in the account that installed it" },
+  "hostwork.bug": { kind: "bug", text: "Taskbox's helper failed ({code}), so host jobs wait. This is {BUG}." },
+  "hostwork.home-open": { kind: "fix", text: "other accounts can open {path}, so host jobs wait: host work could read in it. its owner closes it with chmod o-rwx '{path}'" },
+  "hostwork.ready": { kind: "progress", text: "host jobs run in the hidden account {name}" },
   // Room for a VM on this Mac (work/guard.ts).
   "guard.vms-uncounted": { kind: "label", text: "the running VMs couldn't be counted" },
   "guard.macos-full": { kind: "label", text: "macOS full: {n} macOS VMs run, Apple's limit" },
@@ -285,6 +295,7 @@ export const SHELL = {
   "time.d-ago": { kind: "label", text: "{n} d ago" },
   // Diagnosing a Mac (diagnose.ts): taskbox check, vm list and report.
   "diagnose.connect-github": { kind: "label", text: "taskbox connect github" },
+  "diagnose.login-items": { kind: "fix", text: "at that Mac, open System Settings, General, Login Items & Extensions, and turn on Taskbox under App Background Activity" },
   "diagnose.open-installer": { kind: "label", text: "at the Mac, open https://github.com/{repo}/releases/latest, download the Taskbox pkg and open it, and an admin approves it" },
   // The same over ssh (or with another account at the screen), where Installer can't open: the one command to paste.
   "diagnose.open-installer-ssh": { kind: "label", text: "Installer can't open over ssh. As an admin on the Mac, run: cd \"$(mktemp -d)\" && curl -fLO https://github.com/{repo}/releases/download/v{version}/Taskbox-v{version}.pkg && sudo installer -pkg \"Taskbox-v{version}.pkg\" -target / Then, if taskbox's account isn't logged in at the Mac's screen, log in once (Screen Sharing works) so Taskbox opens again" },

@@ -8,6 +8,8 @@ enum Uninstall {
 # Remove's one admin step: the parts the pkg placed as root. It removes
 #   /usr/local/bin/taskbox                         only while it is taskbox's link into Taskbox.app
 #   /Library/Application Support/Taskbox/network   Softnet, root's and setuid, and its licence
+#   the host-work account                          the one taskbox's helper made, its group and home, matched by the
+#                                                  UID and GeneratedUID in the helper's record, and that record
 #   /Library/Application Support/Taskbox/          the account record, the note about v3, then the folder
 # and the installer's record of the pkg. Root acts only in folders that are root's alone and follows no symlink:
 # a path that isn't as the pkg left it is named and left. Each line it prints is "removed: WHAT" or "left: WHAT (why)".
@@ -33,6 +35,12 @@ c_dir_holds() { printf '%s' "${1} (it holds files taskbox didn't put there: ${2}
 c_dir_not_roots() { printf '%s' "${1} (it isn't root's alone, as the pkg left it)"; }
 # uninstall.dir-symlink (label: dir)
 c_dir_symlink() { printf '%s' "${1} (a symlink, not taskbox's folder)"; }
+# uninstall.host-account (label: name home)
+c_host_account() { printf '%s' "the hidden account host jobs ran in (${1}), its group and its home folder (${2})"; }
+# uninstall.host-account-stuck (fix: name)
+c_host_account_stuck() { printf '%s' "the hidden account host jobs ran in (${1}) couldn't be deleted: delete it in System Settings, Users & Groups"; }
+# uninstall.host-record (label: path)
+c_host_record() { printf '%s' "the helper's record of that account (${1})"; }
 # uninstall.not-root (fix)
 c_not_root() { printf '%s' "failed: only Taskbox's Remove runs this, with an admin's approval"; }
 # uninstall.pkg (label)
@@ -51,11 +59,11 @@ c_v3_note() { printf '%s' "the note about taskbox v3 (${1})"; }
 # Run as root, always. TASKBOX_UNINSTALL_TEST=ROOT, and only when not root: a made-up Mac in ROOT, owned by the
 # test's user, with pkgutil a stand-in there (test/uninstall.test.ts).
 if [ "$(/usr/bin/id -u)" = 0 ]; then
-  R="" OWNER=0 PKGUTIL=/usr/sbin/pkgutil
+  R="" OWNER=0 PKGUTIL=/usr/sbin/pkgutil DSCL=/usr/bin/dscl PKILL=/usr/bin/pkill
 else
   R=${TASKBOX_UNINSTALL_TEST:-}
   [ -n "$R" ] || { echo "$(c_not_root)"; exit 1; }
-  OWNER=$(/usr/bin/id -u) PKGUTIL=$R/pkgutil
+  OWNER=$(/usr/bin/id -u) PKGUTIL=$R/pkgutil DSCL=$R/dscl PKILL=$R/pkill
 fi
 # --- root's own (the same in the preinstall and the postinstall: test/root-files.test.ts checks)
 # enter DIR: DIR is a real folder (no symlink) that OWNER owns and no one else may write, and the shell is now in
@@ -96,6 +104,38 @@ elif [ -d "$DIR" ]; then
   else
     (
       enter "$DIR" || exit 1
+      # The host-work account the helper made (app/Host/main.swift), only while the account with the recorded
+      # GeneratedUID still has the recorded UID: an account taskbox didn't make is never touched.
+      for d in is.seams.taskbox.host is.seams.taskbox.dev.host; do
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        rec="$d/account.json"
+        uid=$(/usr/bin/plutil -extract uid raw -o - "$rec" 2> /dev/null)
+        guid=$(/usr/bin/plutil -extract guid raw -o - "$rec" 2> /dev/null | /usr/bin/tr 'a-f' 'A-F')
+        name=""
+        if [ ! -L "$rec" ] && printf '%s' "$uid" | /usr/bin/grep -q -E '^4[0-9][0-9]$' && printf '%s' "$guid" | /usr/bin/grep -q -E '^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'; then
+          name=$("$DSCL" . -search /Users GeneratedUID "$guid" 2> /dev/null | /usr/bin/awk 'NR == 1 { print $1 }')
+          [ -n "$name" ] && [ "$("$DSCL" . -read "/Users/$name" UniqueID 2> /dev/null | /usr/bin/awk '{ print $2 }')" = "$uid" ] || name=""
+        fi
+        if [ -n "$name" ]; then
+          home=$("$DSCL" . -read "/Users/$name" NFSHomeDirectory 2> /dev/null | /usr/bin/sed -n 's/^NFSHomeDirectory: //p')
+          gid=$("$DSCL" . -read "/Users/$name" PrimaryGroupID 2> /dev/null | /usr/bin/awk '{ print $2 }')
+          "$PKILL" -9 -U "$uid" 2> /dev/null
+          if "$DSCL" . -delete "/Users/$name" > /dev/null 2>&1; then
+            group=$("$DSCL" . -search /Groups PrimaryGroupID "$gid" 2> /dev/null | /usr/bin/awk 'NR == 1 { print $1 }')
+            [ "$group" = "$name" ] && "$DSCL" . -delete "/Groups/$name" > /dev/null 2>&1
+            # Its home goes only where the helper made it: a real folder in /Users, the account's own.
+            case "$home" in
+              /Users/[!/.]*) owner=$uid; [ -n "$R" ] && owner=$OWNER
+                [ -d "$R$home" ] && [ ! -L "$R$home" ] && [ "$(/usr/bin/stat -f %u "$R$home")" = "$owner" ] && /bin/rm -rf "$R$home" ;;
+            esac
+            echo "removed: $(c_host_account "$name" "$home")"
+          else
+            echo "left: $(c_host_account_stuck "$name")"
+          fi
+        fi
+        /bin/rm -rf "$d"
+        if gone "$d"; then echo "removed: $(c_host_record "$DIR/$d")"; else echo "left: $(c_stuck "$DIR/$d")"; fi
+      done
       for d in network softnet; do
         if [ -L "$d" ]; then
           /bin/rm -f "$d" && echo "removed: $(c_symlink "$DIR/$d")"

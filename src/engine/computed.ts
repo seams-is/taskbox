@@ -155,7 +155,7 @@ export function capacity(m: Model): { state: CapacityState; full: WorkKind[] } {
 // service's own check (row) leaves the headline alone: the first service it stops shows it, in that state,
 // with its action; a service that depends on that one (GitHub jobs on VM work) waits for it. Memory
 // pressure is a reason, never Needs you.
-export type Blocks = "all" | "vm" | "github" | "reach" | "signed" | "none";
+export type Blocks = "all" | "vm" | "host" | "github" | "reach" | "signed" | "none";
 export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou: boolean; text: string; row?: OfferState }> = {
   tailscale: { blocks: "reach", fix: "Open Tailscale", needsYou: true, text: say("check.tailscale") },
   github: { blocks: "github", fix: "Reconnect GitHub", needsYou: true, text: say("check.github"), row: "error" },
@@ -176,14 +176,19 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   "job-stuck": { blocks: "none", fix: "", needsYou: true, text: say("check.job-stuck") },
   // Blocks no work: the direct path is off (its TLS key file couldn't be read); Tailscale runs as ever.
   "tls-key": { blocks: "none", fix: say("app.new-tls-key"), needsYou: true, text: say("check.tls-key") },
+  // Host jobs run only in the host-work account, through the helper the person allows once in Login Items.
+  "host-helper": { blocks: "host", fix: "Allow in Login Items", needsYou: true, text: say("check.host-helper"), row: "waiting-for-setup" },
+  // The helper answered but host work can't run (its account, or a home folder others may open): the log says which.
+  "host-account": { blocks: "host", fix: "", needsYou: true, text: say("check.host-account"), row: "error" },
 
 };
 
-const blocksItem = (b: Blocks, s: Pick<ItemSpec, "kind" | "github">) =>
-  b === "all" || (b === "vm" && s.kind !== "host") || (b === "github" && !!s.github);
+// Whole-Mac work runs nothing here, so host work's checks don't hold it.
+const blocksItem = (b: Blocks, s: Pick<ItemSpec, "kind" | "github" | "wholeMac">) =>
+  b === "all" || (b === "vm" && s.kind !== "host") || (b === "host" && s.kind === "host" && !s.wholeMac) || (b === "github" && !!s.github);
 
 // The first failing check that stops this work, if any.
-export function blockedBy(m: Model, s: Pick<ItemSpec, "kind" | "github">): CheckId | undefined {
+export function blockedBy(m: Model, s: Pick<ItemSpec, "kind" | "github" | "wholeMac">): CheckId | undefined {
   return m.facts.failing.find((c) => blocksItem(CHECK_INFO[c].blocks, s));
 }
 

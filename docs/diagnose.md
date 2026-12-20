@@ -28,6 +28,6 @@ Then by what the Mac shows:
 | A VM that won't go | `vm list MAC --json`, then `vm stop VM MAC` |
 | Anything else on the Mac itself | `exec MAC --json -- COMMAND`, such as `exec MAC --json -- ls ~/Library/Logs` |
 
-`exec` runs as a host job: that Mac must offer host jobs. It runs as that Mac's taskbox account, sends no code, and is cancelled after `--timeout` (10 min by default, exit 124). Its stdout comes here on stdout; its stderr, and taskbox's words, on stderr.
+`exec` runs as a host job: that Mac must offer host jobs. It runs in that Mac's hidden host-work account, sends no code, and is cancelled after `--timeout` (10 min by default, exit 124). Its stdout comes here on stdout; its stderr, and taskbox's words, on stderr.
 
 A Mac whose taskbox is too old for a command says which version it runs: `taskbox update MAC` updates it from here. None of these answers holds a key or token.

@@ -16,7 +16,7 @@ import { workExecutors } from "../src/shell/work/index.ts";
 import { PERSON_ARG } from "../src/shell/keys.ts";
 import { skKeyProblem } from "../src/shell/sshsig.ts";
 import { FakeHost, personKey, proof, testKey } from "../test/shell-kit.ts";
-import { FakeMac, SOFTNET, TART, UID } from "../test/work-fake.ts";
+import { FakeMac, HOST_CLIENT, SOFTNET, TART, UID } from "../test/work-fake.ts";
 
 const loopback = (ip: string) => ip === "127.0.0.1";
 const dirs: string[] = [];
@@ -52,7 +52,7 @@ async function macAt(name: string, offers: string, app: boolean) {
     tools: async () => ({ state: "done" as const, detail: "Tart" }),
     github: async () => ({ state: "done" as const, detail: "GitHub" }),
   });
-  const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, state: join(paths.dir, "work"), noSecrets: () => false });
+  const x = workExecutors({ procs: fm, tart: { bin: TART, home: dir, softnet: SOFTNET }, uid: UID, hostClient: HOST_CLIENT, state: join(paths.dir, "work"), noSecrets: () => false });
   const person = personKey();
   const shell = await startShell({
     // The app here is a dev build's or a checkout's: every caller counts as it (the release checks: security.ts).

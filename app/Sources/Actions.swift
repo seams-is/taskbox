@@ -216,6 +216,9 @@ enum Open {
     switch action {
     case _ where panes[action] != nil:
       return Copy.appFixOpenPane(mac: mac, pane: panes[action]!.path)
+    case "Allow in Login Items":
+      if here { loginItems(); return nil }
+      return Copy.appFixLoginItems(mac: mac)
     case "Open Tailscale":
       if here { tailscale(); return nil }
       return Copy.appFixTailscale(mac: mac)

@@ -18,7 +18,7 @@ export const CLI = {
   "cli.help.about": { kind: "label", text: "which taskbox runs there, since when and why, and the Mac under it" },
   "cli.help.vm-list": { kind: "label", text: "taskbox's VMs there, clones in progress included, and what each is for" },
   "cli.help.vm-stop": { kind: "label", text: "stop and delete one (a job's VM: the job is cancelled)" },
-  "cli.help.exec": { kind: "label", text: "one command on that Mac as its taskbox account, no code sent: its stdout and stderr here, and its exit status. It runs as a host job: that Mac must offer host jobs. Diagnosing a Mac: docs/diagnose.md" },
+  "cli.help.exec": { kind: "label", text: "one command on that Mac in its host-work account, no code sent: its stdout and stderr here, and its exit status. It runs as a host job: that Mac must offer host jobs. Diagnosing a Mac: docs/diagnose.md" },
   "cli.help.setup": { kind: "label", text: "set this Mac up; LIST: vm, host, github, no-secrets, private, diagnostics or none. --whole-mac-account ACCOUNT: the separate account whole-Mac work runs in (never yours), or add to open System Settings and add one. --tailscale: set up Tailscale (recommended). --later: finish without Tailscale and pair directly" },
   "cli.help.offer": { kind: "label", text: "what this Mac offers, or change it; no-secrets: it never takes secrets; private: every job it takes is private (as run --private); diagnostics: paired Macs can read its own log and health; --host-jobs N: how many host jobs run here at once (1 by default). Turning something on, turning a safety setting off or raising --host-jobs asks you in Taskbox, with Touch ID or the Mac's password" },
   // OTLP export (telemetry.md §7)

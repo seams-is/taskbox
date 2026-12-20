@@ -7,7 +7,8 @@ import type { Executor, ExecutorCtx, WorkEffect, WorkFact } from "../src/shell/e
 import { Guard } from "../src/shell/work/guard.ts";
 import type { WorkDeps } from "../src/shell/work/deps.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
-import { HostExecutor } from "../src/shell/work/host.ts";
+import { HostExecutor, PACK } from "../src/shell/work/host.ts";
+import { HostWork } from "../src/shell/work/hostwork.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import type { WorkOrder } from "../src/shell/work/order.ts";
 import type { Child, Exit, Procs, RunOut, StartOpts } from "../src/shell/work/proc.ts";
@@ -18,6 +19,9 @@ import { tmp } from "./tmpclean.ts";
 export const TART = "/Users/builder/.tart/bin/tart.app/Contents/MacOS/tart";
 export const SOFTNET = "/Library/Application Support/Taskbox/network/softnet";
 export const UID = 501;
+// The helper's client in the fake Mac's app, and the host-work account it answers with.
+export const HOST_CLIENT = "/Applications/Taskbox.app/Contents/Helpers/taskbox-host";
+export const HOST_HOME = "/Users/the-box-host";
 
 export class FakeChild implements Child {
   pid: number;
@@ -74,6 +78,9 @@ export class FakeMac implements Procs {
   pressure = "1"; // kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
   unreadable = new Set<string>(); // sysctl names that fail to read
   hostRssKB = 1_000_000;
+  // What the helper answers: its account, or unreachable (not allowed in Login Items), or a refusal's code.
+  helper: "ok" | "unreachable" | { refused: string } = "ok";
+  hostOutputs = true; // whether a host job's outputs are there to pack
   // How a job's command behaves, by the command's first word. Default: starts, prints, exits 0.
   commands = new Map<string, Behave>();
   tartFails = new Map<string, string>(); // tart verb -> stderr, to make it fail
@@ -139,6 +146,37 @@ export class FakeMac implements Procs {
     const [cmd, ...a] = argv;
     const err = (s: string) => (c as { stderr?: string[] }).stderr?.push(s) ?? c.line(s);
     if (cmd === TART) return this.tart(a, c, err);
+    if (cmd === HOST_CLIENT) {
+      const h = this.helper;
+      if (h === "unreachable") {
+        if (a[0] === "status") c.line("unreachable");
+        return c.exit({ code: 210 });
+      }
+      if (typeof h === "object") {
+        if (a[0] === "status") c.line(`error ${h.refused}`);
+        err(`taskbox-host: error ${h.refused}`);
+        return c.exit({ code: 211 });
+      }
+      if (a[0] === "status") {
+        c.line(`the-box-host 401 ${HOST_HOME} 4.0.0.8`);
+        return c.exit();
+      }
+      if (c.o.group) c.err(`\u0001taskbox-host pid ${c.pid}`);
+      return this.behave(a.slice(1), c);
+    }
+    if (cmd === "/bin/sh" && a[0] === "-c") {
+      if (a[1] === PACK && !this.hostOutputs) return c.exit({ code: 3 });
+      if (a[1] === PACK && c.o.stdout) {
+        // Outputs past the copy's max: proc.ts kills the copy and says over.
+        if (this.outputsBytes !== undefined && c.o.stdout.max !== undefined && this.outputsBytes > c.o.stdout.max) {
+          writeFileSync(c.o.stdout.file, "part of it");
+          (c as { over?: true }).over = true;
+          return c.exit({ signal: "KILL" });
+        }
+        writeFileSync(c.o.stdout.file, "tar");
+      }
+      return c.exit();
+    }
     if (cmd === "/usr/sbin/sysctl" && a[0] === "-n") {
       const value = { "hw.memsize": String(this.ramGB * 1024 ** 3), "kern.memorystatus_vm_pressure_level": this.pressure }[a[1]!];
       if (value === undefined || this.unreadable.has(a[1]!)) return c.exit({ code: 1 });
@@ -303,7 +341,6 @@ export class Work {
     return existsSync(f) ? f : undefined;
   }
   logOf = (id: string) => folderIn(this.ctx.dir(id)).log;
-  recover = () => this.host.recover();
 }
 
 export interface Rig {
@@ -318,6 +355,7 @@ export interface Rig {
   orders: Map<string, WorkOrder>;
   root: string;
   noSecrets: { on: boolean };
+  openHomes: string[]; // home folders others may open (hostwork.ts openHomes)
   disk: { free?: number; cores?: number }; // free bytes where Tart keeps images, and the Mac's cores; unknown unless set
   hub: RunnerHub & { deleted: number[]; jits: string[] };
 }
@@ -337,6 +375,7 @@ export function rig(): Rig {
     orders: new Map(),
     root,
     noSecrets: { on: false },
+    openHomes: [],
     disk: {},
     hub: {
       deleted: [],
@@ -358,6 +397,7 @@ export function rig(): Rig {
     procs: mac,
     guard,
     tart,
+    host: new HostWork(mac, HOST_CLIENT, () => r.openHomes),
     state: join(root, "state"),
     noSecrets: () => r.noSecrets.on,
     onLine: (id, l) => r.lines.push([id, l]),
