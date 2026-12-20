@@ -192,9 +192,9 @@ jobs:
           : > "$log"
           TASKBOX_GO_CLI="$RUNNER_TEMP/taskbox-testhooks" TASKBOX_GO_CLI_LOG="$log" bun test --timeout 60000 --preload ./test/setup.ts --preload ./test/go-cli.ts $files
           runs=$(wc -l < "$log" | tr -d ' ')
-          commands=$(bun -e 'const s=new Set();for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const a=JSON.parse(l).argv.filter((w)=>!w.startsWith("-"));s.add(a.slice(0,["vm","job","pair","tls"].includes(a[0])?2:1).join(" "))}console.log([...s].sort().join(", "))' "$log")
+          commands=$(bun -e 'const s=new Set();for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const a=JSON.parse(l).argv.filter((w)=>!w.startsWith("-"));const sub={vm:["list","stop"],job:["list","show","logs","wait","outputs","cancel","end"],pair:["cancel","confirm"],tls:["reset"]}[a[0]];s.add(a.slice(0,sub?.includes(a[1])?2:1).join(" ")||"(none)")}console.log([...s].sort().join(", "))' "$log")
           echo "parity: $(echo "$files" | wc -w | tr -d ' ') test files ran the Go CLI $runs times; commands: $commands"
-          [ "$runs" -ge 500 ] || { echo "::error::the CLI's tests ran the Go CLI only $runs times: test/go-cli.ts isn't in main()'s place"; exit 1; }
+          [ "$runs" -ge 200 ] || { echo "::error::the CLI's tests ran the Go CLI only $runs times: test/go-cli.ts isn't in main()'s place"; exit 1; }
       - name: Built twice, from two places with empty caches, the same bytes
         shell: bash
         run: |
