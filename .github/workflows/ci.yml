@@ -1,6 +1,6 @@
 # taskbox's own CI, on GitHub-hosted runners: the test suite on macOS (every file in a process of its own,
 # every test of a file at once), the benchmarks beside it, the engine compiled to one binary, the app's
-# release build, and the typecheck on Linux.
+# release build, the Go port's build and tests, and the typecheck on Linux.
 # A box never runs this repo's jobs. Read-only token, every action pinned by commit SHA, and no secret
 # but the name search's word list (NAME_SEARCH), which only that step reads.
 # Bun comes from .github/actions/bun, by version and SHA-256.
@@ -135,6 +135,51 @@ jobs:
         run: |
           set -euo pipefail
           release/build.sh "$RUNNER_TEMP/build"
+
+  # Stage 0 of the Go port (go/): the caller check through cgo, tested against the Security framework for real here
+  # (never on a Mac of ours); the universal build made twice, from two places with empty caches, and compared byte
+  # for byte; then signed ad hoc with the hardened runtime and its caller check run on each architecture. The
+  # Developer ID and notarization half runs in the release run (release.yml, Go stage 0).
+  go:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: gofmt, vet, no dependencies, and the tests with the race detector
+        shell: bash
+        env:
+          TASKBOX_REAL_SECURITY: "1"
+        run: |
+          set -euo pipefail
+          bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
+          export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+          cd go
+          bad=$("$bin/gofmt" -l .)
+          [ -z "$bad" ] || { echo "::error::not gofmt'd: $bad"; exit 1; }
+          "$bin/go" vet ./...
+          modules=$("$bin/go" list -m all | wc -l | tr -d ' ')
+          third=$("$bin/go" list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^github.com/seams-is/taskbox/go' || true)
+          echo "dependencies: $((modules - 1)) modules beside taskbox's own, $("$bin/go" list -deps -f '{{if .Standard}}x{{end}}' ./... | grep -c x) std packages"
+          [ "$modules" = 1 ] && [ -z "$third" ] || { echo "::error::taskbox's Go takes the standard library only: $third"; exit 1; }
+          "$bin/go" test -race -count=1 -v ./...
+      - name: Built twice, from two places with empty caches, the same bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOCACHE="$RUNNER_TEMP/cache-one" XDG_CACHE_HOME="$RUNNER_TEMP" go/build.sh "$RUNNER_TEMP/one"
+          copy="$RUNNER_TEMP/elsewhere/a-copy-of-the-tree"
+          mkdir -p "$copy"
+          git archive HEAD | tar -x -C "$copy"
+          GOCACHE="$RUNNER_TEMP/cache-two" XDG_CACHE_HOME="$RUNNER_TEMP" "$copy/go/build.sh" "$RUNNER_TEMP/two"
+          cmp "$RUNNER_TEMP/one/taskbox" "$RUNNER_TEMP/two/taskbox" || { echo "::error::two builds of the same source differ: go/build.sh isn't reproducible"; exit 1; }
+          echo "reproducible: both builds $(shasum -a 256 "$RUNNER_TEMP/one/taskbox" | cut -c1-64)"
+      - name: Signed ad hoc with the hardened runtime, and its caller check on each architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          go/stage0-proof.sh "$RUNNER_TEMP/one/taskbox"
 
   typecheck:
     runs-on: ubuntu-24.04

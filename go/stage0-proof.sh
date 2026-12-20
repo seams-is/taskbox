@@ -1,0 +1,99 @@
+#!/bin/bash
+# go/stage0-proof.sh BIN [--notarize]: stage 0 of the Go port, proved on the binary go/build.sh makes. BIN is signed
+# as app/build.sh signs the engine (hardened runtime; with IDENTITY a Developer ID and a secure timestamp, else ad
+# hoc), but with no entitlement, as Go needs no JIT; codesign --verify --strict must take it. Then its caller check
+# (the Security framework through cgo) runs on each architecture this Mac can run: signed with IDENTITY, taskbox's
+# team requirement must pass; ad hoc, it must be refused with errSecCSReqFailed and an identifier requirement pass.
+# --notarize sends BIN to Apple with a minimal app around a copy of it (NOTARY_KEY_FILE, NOTARY_KEY_ID and
+# NOTARY_ISSUER, as release/build.sh), staples the app, and needs spctl to accept the app and codesign's online
+# check to find BIN's ticket. Signs BIN in place; prints what it proved, one line each.
+set -euo pipefail
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+. "$(dirname "$0")/../scripts/lib.sh"
+BIN=${1:-} NOTARIZE=${2:-}
+[ -f "$BIN" ] || { echo "usage: go/stage0-proof.sh BIN [--notarize]"; exit 2; }
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+TEAM=$(sed -n 's/^const Team = "\([A-Z0-9]\{10\}\)"$/\1/p' "$HERE/internal/security/security.go")
+[ -n "$TEAM" ] || fail "go/internal/security/security.go pins no team. Fix it by PR."
+proved() { echo "proved: $*"; }
+
+step "checking it is universal"
+[ "$(lipo -archs "$BIN")" = "x86_64 arm64" ] || fail "$BIN is $(lipo -archs "$BIN"), not x86_64 and arm64."
+proved "universal: $(lipo -archs "$BIN"), $(stat -f %z "$BIN") bytes"
+
+step "signing it"
+if [ -n "${IDENTITY:-}" ]; then sign=(--timestamp --sign "$IDENTITY"); else sign=(--sign -); fi
+codesign --force --options runtime "${sign[@]}" "$BIN"
+codesign --verify --strict --verbose=2 "$BIN"
+info=$(codesign --display --verbose=4 "$BIN" 2>&1)
+grep -q '^CodeDirectory .*flags=0x10000(runtime)' <<<"$info" || fail "the signature has no hardened runtime: $info"
+[ -z "$(codesign --display --entitlements - --xml "$BIN" 2>/dev/null)" ] || fail "the signature carries entitlements; Go needs none."
+if [ -n "${IDENTITY:-}" ]; then
+  grep -q "^Authority=Developer ID Application: .*($TEAM)\$" <<<"$info" || fail "it isn't signed with team $TEAM's Developer ID: $info"
+  grep -q '^Timestamp=' <<<"$info" || fail "the signature has no secure timestamp: $info"
+  proved "signed: Developer ID of team $TEAM, hardened runtime, secure timestamp, no entitlements; codesign --verify --strict takes it"
+else
+  proved "signed: ad hoc, hardened runtime, no entitlements; codesign --verify --strict takes it"
+fi
+
+# The requirement the notarized check uses, compiled by csreq first, so a typo fails here and not after Apple.
+csreq -r="=notarized" -t > /dev/null
+
+# Each architecture this Mac runs: arm64, and x86_64 under Rosetta where it is installed.
+archs=(arm64)
+if arch -x86_64 /usr/bin/true 2> /dev/null; then archs+=(x86_64); else echo "::warning::Rosetta isn't installed here, so the x86_64 slice wasn't run."; fi
+check_caller() { # BIN ARCH: the caller check run on itself, as the signature says it should go
+  if [ -n "${IDENTITY:-}" ]; then
+    arch "-$2" "$1" self-test caller team
+  else
+    local out
+    if out=$(arch "-$2" "$1" self-test caller team 2>&1); then fail "an ad hoc build met taskbox's team requirement: $out"; fi
+    grep -q 'OSStatus -67050' <<<"$out" || fail "the team requirement was refused, but not as errSecCSReqFailed: $out"
+    echo "refused as it should be: $out"
+    arch "-$2" "$1" self-test caller '=identifier "taskbox"'
+  fi
+}
+for a in "${archs[@]}"; do
+  step "running its caller check on $a"
+  check_caller "$BIN" "$a"
+done
+proved "caller check (Security framework through cgo) in the signed binary on ${archs[*]}"
+
+[ "$NOTARIZE" = --notarize ] || exit 0
+[ -n "${IDENTITY:-}" ] && [ -n "${NOTARY_KEY_FILE:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ] || fail "--notarize needs IDENTITY, NOTARY_KEY_FILE, NOTARY_KEY_ID and NOTARY_ISSUER."
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-go.XXXXXX")
+remove_at_exit "$WORK"
+step "making a minimal app around a copy, for Gatekeeper"
+app="$WORK/send/TaskboxGo.app"
+mkdir -p "$app/Contents/MacOS"
+cp "$BIN" "$app/Contents/MacOS/taskbox"
+plist="$app/Contents/Info.plist"
+plutil -create xml1 "$plist"
+for kv in CFBundleExecutable=taskbox CFBundleIdentifier=is.seams.taskbox.go-stage0 CFBundleName=TaskboxGo CFBundlePackageType=APPL CFBundleShortVersionString=0.0.0 CFBundleVersion=0 LSMinimumSystemVersion=26.0; do
+  plutil -insert "${kv%%=*}" -string "${kv#*=}" "$plist"
+done
+codesign --force --options runtime "${sign[@]}" "$app"
+codesign --verify --strict --verbose=2 "$app"
+cp "$BIN" "$WORK/send/taskbox"
+
+step "notarizing" "xcrun notarytool log ID says why Apple refused it."
+ditto -c -k --keepParent "$WORK/send" "$WORK/send.zip"
+xcrun notarytool submit "$WORK/send.zip" --key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait | tee "$WORK/notary.txt"
+id=$(sed -n 's/^ *id: \([0-9a-f-]\{36\}\)$/\1/p' "$WORK/notary.txt" | head -1)
+[ -z "$id" ] || xcrun notarytool log "$id" --key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" || true
+grep -q "status: Accepted" "$WORK/notary.txt" || fail "Apple didn't accept it for notarization (above)."
+proved "notarized: Apple accepted the binary and the app around it (submission $id)"
+
+step "stapling the app and asking Gatekeeper"
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+gk=$(spctl --assess --type execute -vv "$app" 2>&1) || fail "spctl refused the app: $gk"
+echo "$gk"
+grep -q "source=Notarized Developer ID" <<<"$gk" || fail "spctl took the app, but not as notarized Developer ID: $gk"
+proved "Gatekeeper: spctl accepts the stapled app ($(grep -o 'source=.*' <<<"$gk"))"
+codesign --verify --strict --check-notarization -R="=notarized" --verbose=2 "$BIN"
+proved "codesign --verify --strict --check-notarization -R=notarized takes the bare binary (ticket found online)"
+step "running the notarized app's binary"
+for a in "${archs[@]}"; do check_caller "$app/Contents/MacOS/taskbox" "$a"; done
+proved "caller check in the notarized, stapled app on ${archs[*]}"

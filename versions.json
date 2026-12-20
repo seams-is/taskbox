@@ -44,6 +44,11 @@
     "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-arm64",
     "sha256": "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373"
   },
+  "go": {
+    "version": "1.27.5",
+    "url": "https://go.dev/dl/go1.27.5.darwin-arm64.tar.gz",
+    "sha256": "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"
+  },
   "images": {
     "linux": {
       "tag": "ghcr.io/cirruslabs/ubuntu:latest",
