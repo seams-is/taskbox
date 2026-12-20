@@ -71,7 +71,9 @@ func makeTable() []*Command {
 				ask: func(on string, _ Reply) js.Obj {
 					return append(js.Obj{{K: "op", V: "report"}, {K: "by", V: say("cli.report.by", "version", versionText(c.io))}}, onKV(on)...)
 				},
-				json: func(r Reply) []byte { return js.Marshal(append(js.Obj{{K: "ok", V: true}}, raws(r, "path", "text")...)) },
+				json: func(r Reply) []byte {
+					return js.Marshal(append(js.Obj{{K: "ok", V: true}}, raws(r, "path", "text")...))
+				},
 				show: func(r Reply, on string, _ Reply) {
 					whose := say("cli.this-macs")
 					if on != "" {

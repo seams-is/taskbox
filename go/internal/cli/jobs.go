@@ -40,14 +40,14 @@ func jobRow(i jobRowT) string {
 
 // jobSide is what a job command reads: the Mac it names, and that Mac's jobs, with the older ones a page at a time.
 type jobSide struct {
-	v           Reply
-	on, mid     string
-	ws          []string
-	items       []jobRowT
-	here        string
-	onText      string
-	c           *ctx
-	names       map[string]string
+	v       Reply
+	on, mid string
+	ws      []string
+	items   []jobRowT
+	here    string
+	onText  string
+	c       *ctx
+	names   map[string]string
 }
 
 type olderPage struct {

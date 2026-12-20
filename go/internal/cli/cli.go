@@ -68,7 +68,11 @@ func (f flags) keys() []string {
 			rest = append(rest, k)
 		}
 	}
-	sort.SliceStable(idx, func(i, j int) bool { a, _ := strconv.ParseUint(idx[i], 10, 64); b, _ := strconv.ParseUint(idx[j], 10, 64); return a < b })
+	sort.SliceStable(idx, func(i, j int) bool {
+		a, _ := strconv.ParseUint(idx[i], 10, 64)
+		b, _ := strconv.ParseUint(idx[j], 10, 64)
+		return a < b
+	})
 	return append(idx, rest...)
 }
 
