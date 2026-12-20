@@ -11,7 +11,7 @@ import (
 
 // CheckSelf runs the caller check on this process, the way the agent runs it on a peer: it connects to itself
 // over a local socket, reads the audit token from the accepted end and checks the code behind it against
-// requirement. It returns that code's path, which must be this program's. A signed build proves with it that the
+// requirement. It returns that code's path, which must be this program's, or its app's. A signed build proves with it that the
 // check works in the binary as shipped (go/stage0-proof.sh).
 func CheckSelf(requirement string) (string, error) {
 	dir, err := os.MkdirTemp("", "taskbox-check.") // short: a socket's path is at most 104 bytes
@@ -53,7 +53,9 @@ func CheckSelf(requirement string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if a, b := resolved(path), resolved(self); a != b {
+	// For a bundle's main program the Security framework names the bundle (as CallerCheck takes the app).
+	a, b := resolved(path), resolved(self)
+	if a != b && filepath.Join(a, "Contents", "MacOS", filepath.Base(b)) != b {
 		return "", fmt.Errorf("the code that connected is %s, not this program (%s)", a, b)
 	}
 	return path, nil
