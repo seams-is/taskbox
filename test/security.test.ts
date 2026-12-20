@@ -16,6 +16,7 @@ async function two() {
   const a = mac("mac-a", { clock, net });
   const b = mac("the-box", { clock, net });
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, OFFERS);
+  b.agent.peers.openToPairing(); // its person has Add a Mac open: it takes asks
   return { clock, net, a, b };
 }
 
@@ -127,6 +128,7 @@ describe("approval gap: no Mac's socket stands for a person", () => {
     // A signature by some other key is no way round it.
     expect(a.agent.local({ type: "remove" }, await proof(personKey(), { machine: id("mac-a"), on: id("mac-a"), action: "remove", id: id("mac-a"), at: clock.now() })).ok).toBe(false);
     expect(await a.agent.pair("the-box")).toMatchObject({ ok: false, why: expect.stringMatching(/open Taskbox on mac-a once/) });
+    a.agent.peers.openToPairing();
     const ask = await seal(b.key, { kind: "pair-ask", from: id("the-box"), to: id("mac-a"), at: clock.now(), key: b.key.key, body: { commit: commit(b.key.key, "00".repeat(16)), person: b.person!.key } });
     expect(replyOf(await a.agent.receive(ask, "100.64.0.3")).body.refused).toMatch(/mac-a has no approval key yet: open Taskbox on mac-a once/);
     // Once the app has made it, it is read and used.

@@ -298,10 +298,11 @@ export function reasonText(reason: string, mac: string, on = ""): string {
 }
 
 // Where work with no machine named goes: here when it could start here now, else the ready machine with the most
-// room by its last read (idle before busy, then by id), else here, where it waits. It reads only what every machine
-// reports, never how a machine came to be one.
-export function place(m: Model, spec: Pick<ItemSpec, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): string {
-  if (!canStart(m, spec, now)) return m.self.id;
+// room by its last read (idle before busy, then by id), else here, where it waits. why: what keeps it from starting
+// here, to say. It reads only what every machine reports, never how a machine came to be one.
+export function place(m: Model, spec: Pick<ItemSpec, "kind" | "memoryGB" | "github" | "wholeMac">, now: number): { id: string; why?: string } {
+  const why = canStart(m, spec, now);
+  if (!why) return { id: m.self.id };
   const type: OfferType = spec.kind === "host" ? "host" : spec.github ? "github" : "vm";
   const open = Object.values(m.machines).filter((p) => {
     const s = p.read?.status;
@@ -309,5 +310,5 @@ export function place(m: Model, spec: Pick<ItemSpec, "kind" | "memoryGB" | "gith
   });
   const rank = (s: CapacityState) => (s === "idle" ? 0 : 1);
   open.sort((a, b) => rank(a.read!.status.capacity) - rank(b.read!.status.capacity) || (a.id < b.id ? -1 : 1));
-  return open[0]?.id ?? m.self.id;
+  return { id: open[0]?.id ?? m.self.id, why };
 }

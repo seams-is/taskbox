@@ -81,6 +81,7 @@ async function pairable(read: () => NetworkRead) {
   const a = mac("mac-a", { clock, net });
   const b = mac("mac-b", { clock, net });
   for (const m of [a, b]) await m.agent.start(), installed(m.agent);
+  b.agent.peers.openToPairing(); // its person has Add a Mac open
   net.agents.set("100.64.0.2", b.agent);
   return { a, b, clock, net, read };
 }

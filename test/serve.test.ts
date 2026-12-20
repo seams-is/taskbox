@@ -262,6 +262,7 @@ describe("the CLI", () => {
     for (const m of [box, b]) await m.agent.start({ loop: false });
     installed(box.agent);
     installed(b.agent);
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const p = await box.agent.pair("mac-b");
     if (!p.ok) throw new Error(p.why);
     expect((await confirm(box, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);

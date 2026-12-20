@@ -109,6 +109,7 @@ describe("a paired Mac and a box with many finished items", () => {
     const here = mac("mac-a", { clock, net });
     const there = mac("the-box", { clock, net });
     for (const m of [here, there]) await m.agent.start({ loop: false }), installed(m.agent);
+    there.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await here.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
     expect((await confirm(here, "the-box", there.agent.pairing()[0]!.code)).ok).toBe(true);

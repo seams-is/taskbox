@@ -49,9 +49,10 @@ export const hostReserveGB = (ramGB: number): number => Math.max(4, Math.ceil(ra
 export const vmBudgetGB = (ramGB: number): number => Math.max(0, ramGB - hostReserveGB(ramGB));
 export const MACOS_VM_LIMIT = 2; // Apple's limit per Mac
 
-// The protocol this engine speaks. A Mac speaks its own and the one before. 2: machines are named by their ids.
+// The protocol this engine speaks. A Mac speaks its own and the one before, back to 2: there machines are named by
+// their ids, which a Mac on 1 (named by names) can't read, nor this one its messages.
 export const PROTOCOL = 2;
-export const compatible = (a: number, b: number) => Math.abs(a - b) <= 1;
+export const compatible = (a: number, b: number) => a >= 2 && b >= 2 && Math.abs(a - b) <= 1;
 
 // "4.10.0" > "4.9.2"; a pre-release sorts before its release.
 export function cmpVersion(a: string, b: string): number {

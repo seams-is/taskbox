@@ -20,6 +20,7 @@ async function two(o: { boxKey?: DeviceKey } = {}) {
   const a = mac("mac-a", { clock, net });
   const b = mac("the-box", { clock, net, ...(o.boxKey ? { key: o.boxKey } : {}) });
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  b.agent.peers.openToPairing(); // its person has Add a Mac open: it takes asks
   return { clock, net, a, b };
 }
 
@@ -293,5 +294,49 @@ describe("a pairing whose nonce is gone", () => {
     const back = replyOf(await b.agent.receive(await seal(evil, { kind: "pair-reveal", from: machineId(evil.key), to: id("the-box"), at: clock.now(), body: { nonce } }), "100.64.0.5"));
     expect(back.unsigned).toBe(true);
     expect(back.body.refused).toMatch(/^the pairing with the-box ran out/);
+  });
+});
+
+describe("pairing asks and the step from protocol 1", () => {
+  test("over Tailscale too, an ask nobody opened Add a Mac for is refused, unsigned, and no prompt shows", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net });
+    const b = mac("the-box", { clock, net });
+    for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+    const back = replyOf(await b.agent.receive((await ask(clock, "mac-x")).env, "100.64.0.66"));
+    expect(back.unsigned).toBe(true);
+    expect(back.body.refused).toMatch(/^the-box isn't open to pairing: open Add a Mac/);
+    expect((await a.agent.pair("the-box")).ok).toBe(false);
+    expect(b.agent.pairing()).toHaveLength(0);
+    b.agent.peers.openToPairing();
+    expect((await a.agent.pair("the-box")).ok).toBe(true);
+  });
+
+  test("a paired Mac that can't read this one's messages (protocol 1) shows as an older taskbox, not lost", async () => {
+    const { clock, net, a, b } = await two();
+    await pair(a, b);
+    // As a Mac on protocol 1 would: it reads the message as not for it, and says so unsigned.
+    net.tamper = (e) => {
+      const m = JSON.parse(e.m);
+      return m.kind === "status" && m.from === id("mac-a") ? { ...e, m: JSON.stringify({ ...m, to: "the-box" }) } : e;
+    };
+    await a.agent.readPeers();
+    expect(a.agent.view().peers[0]).toMatchObject({ reach: "version-mismatch", headline: { word: "Needs you", detail: expect.stringMatching(/^the-box runs an older taskbox: it updates itself/) } });
+    await clock.advance(4 * 60_000);
+    await a.agent.readPeers();
+    expect(a.agent.view().peers[0]!.reach).toBe("version-mismatch"); // never Waiting for login or Offline
+    delete net.tamper;
+    await a.agent.readPeers();
+    expect(a.agent.view().peers[0]!.reach).toBe("fresh");
+  });
+
+  test("a message from a Mac on protocol 1, named by its name, is told to update there", async () => {
+    const { clock, b } = await two();
+    const k = testKey();
+    const env = await seal(k, { kind: "status", from: "mac-a", to: "the-box", at: clock.now(), body: {} });
+    const back = replyOf(await b.agent.receive(env, "100.64.0.9"));
+    expect(back.unsigned).toBe(true);
+    expect(back.body.refused).toBe("the-box runs a newer taskbox: update this Mac");
   });
 });

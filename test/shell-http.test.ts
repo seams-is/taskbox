@@ -24,6 +24,7 @@ test("pair, read and pause over HTTP, every body signed", async () => {
   try {
     const at = `127.0.0.1:${sb.port}`;
     expect(await httpTransport(realClock, loopback).hello(at, 5_000)).toMatchObject({ taskbox: 1, name: "mac-b", install: "installed" });
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair(at);
     if (!r.ok) throw new Error(r.why);
     expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
@@ -143,6 +144,7 @@ test.serial("a job's code streams to the box over HTTP, and its log and outputs 
   const sb = serve(b.agent, { port: 0, hostname: "127.0.0.1", allow: loopback });
   try {
     const at = `127.0.0.1:${sb.port}`;
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair(at);
     if (!r.ok) throw new Error(r.why);
     (await confirm(a, "mac-b", b.agent.pairing()[0]!.code));

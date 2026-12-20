@@ -21,6 +21,7 @@ test("notices show in watch, a line each time; only the latest are kept", async 
   expect(lines).toHaveLength(1);
 
   // Pairing's code is a notice: it shows in the next line, and is still logged.
+  b.agent.peers.openToPairing(); // its person has Add a Mac open
   const r = await a.agent.pair("the-box");
   if (!r.ok) throw new Error(r.why);
   await settle();

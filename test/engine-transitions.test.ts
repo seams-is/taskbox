@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, step, capacity, health,
-  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, peerOffers, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
+  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, peerOffers, PRIVATE_FILES_KEPT_MS, stored, waitingFor, place, compatible, PROTOCOL,
 } from "../src/engine/index.ts";
 import { ACCOUNT, ALL_OFFERS, BOX, BOX_NAME, Box, FIRED, H, KEY_B, KEY_BOX, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, S, T0, answer, installed, paired, relay } from "./engine-kit.ts";
 import { say } from "../src/copy/copy.ts";
@@ -640,6 +640,34 @@ describe("Pairing", () => {
     expect(r.fired).toEqual([`P.read(${MAC_B})`]);
     expect(r.effects).toEqual([]);
     expect(b.m.machines[MAC_B]?.read?.status.items).toEqual([{ id: "j9", state: "running", from: BOX, kind: "linux" }]);
+  });
+
+  test("P.read: the name a paired Mac gives itself is shown beside the one it was paired as, never in its place", () => {
+    const b = paired(installed());
+    answer(b, MAC_B, { name: NAME_C });
+    expect(b.m.machines[MAC_B]!.name).toBe(NAME_B);
+    expect(view(b.m, b.now).peers.find((p) => p.id === MAC_B)).toMatchObject({ name: NAME_B, calls: NAME_C });
+    answer(b, MAC_B, { name: NAME_B });
+    expect(view(b.m, b.now).peers.find((p) => p.id === MAC_B)).not.toHaveProperty("calls");
+  });
+
+  test("protocol 1 named Macs by name: never read as compatible, so a Mac on it shows as an older taskbox", () => {
+    expect([compatible(1, PROTOCOL), compatible(PROTOCOL, PROTOCOL), compatible(PROTOCOL, PROTOCOL + 1), compatible(PROTOCOL, PROTOCOL + 2)]).toEqual([false, true, true, false]);
+    const b = paired(installed());
+    answer(b, MAC_B, {}, 1);
+    expect(reach(b.m.machines[MAC_B]!, b.m.facts, b.now)).toBe("version-mismatch");
+    expect(view(b.m, b.now).peers[0]!.headline).toMatchObject({ word: "Needs you", detail: say("mac.older", { mac: NAME_B }) });
+  });
+
+  test("place: here when it can start here; else it says why, and goes to the paired Mac with room", () => {
+    const none = { vm: false, host: false, github: false, noSecrets: false };
+    const spec = { kind: "linux" as const, memoryGB: 4 };
+    const here = installed();
+    expect(place(here.m, spec, here.now)).toEqual({ id: BOX });
+    const b = paired(installed(none));
+    expect(place(b.m, spec, b.now)).toEqual({ id: BOX, why: say("item.wait-not-offered") }); // nowhere to go: it waits here
+    answer(b, MAC_B, { capacity: "idle", offered: [{ type: "vm", state: "active" }] });
+    expect(place(b.m, spec, b.now)).toEqual({ id: MAC_B, why: say("item.wait-not-offered") });
   });
 
   test("P.heard: a paired Mac's signed message is noted once it has been read; before that it changes nothing", () => {
@@ -1553,7 +1581,7 @@ describe("each offer holds its own work; setup and late facts", () => {
     b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
     for (const id of ["h", "v"]) expect(b.item(id)).toMatchObject({ state: "waiting" });
     expect(waitingFor(b.m, b.item("h"), b.now)).toBe(say("item.wait-not-offered"));
-    b.no({ type: "serve", by: b.me(), service: { id: "s", port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /no longer offered/);
+    b.no({ type: "serve", by: b.me(), service: { id: "s", port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /not offered here/);
     b.ok({ type: "set-offers", by: b.me(), offers: ALL_OFFERS });
     for (const id of ["h", "v"]) expect(b.item(id).state).toBe("starting");
   });

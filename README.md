@@ -15,7 +15,7 @@ Taskbox opens in the menu bar and asks, in order: what this Mac shares, which ac
 
 ## Add a Mac
 
-Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu on either Mac and pick the other from the tailnet's Macs, or type its address (`taskbox about` shows it, as Address). Without Tailscale, Macs pair directly: with Add a Mac open on both, each lists the other when they're on the same network (Bonjour), or type an address; only Macs that can reach each other, and unpairing is how to cut one off. Or from the CLI (no name: pick from the list):
+Install the pkg on the other Mac too, then choose **Add a Mac…** in the menu on both Macs (a Mac takes a pairing ask only while it is open there) and pick the other from the tailnet's Macs, or type its address (`taskbox about` shows it, as Address). Without Tailscale, Macs pair directly: each lists the other when they're on the same network (Bonjour), or type an address; only Macs that can reach each other, and unpairing is how to cut one off. Or from the CLI (no name: pick from the list):
 
 ```
 taskbox pair mac-b

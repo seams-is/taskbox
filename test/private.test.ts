@@ -128,6 +128,7 @@ describe("the agent", () => {
     const a = mac("macbook", { clock, net });
     const box = mac("box", { clock, net });
     for (const m of [a, box]) await m.agent.start({ loop: false }), ready(m.agent);
+    box.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair("box");
     if (!r.ok) throw new Error(r.why);
     await confirm(a, "box", box.agent.pairing()[0]!.code);

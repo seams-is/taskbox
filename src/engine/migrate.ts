@@ -3,8 +3,7 @@
 // stopped at the first of them that waited, so the Mac's last steps never ran: the agent reading this state is
 // running, and pairing is never required, so they are done here, and the next tick finishes setup (I2) with
 // nothing asked of the person. Through v4.0.0-rc.3 every Mac asked a person before host or whole-Mac work from
-// another Mac (hostPolicy): now pairing is the consent unless the Mac turns Ask first on, so an upgraded Mac
-// asks no more, and what was asking starts at the next tick (W3). Free space was a setup check
+// another Mac (hostPolicy): now pairing is the consent, so an upgraded Mac asks no more. Free space was a setup check
 // until v4.0.0-rc.4: a checks step that failed is judged again (its words named it), on the agent's next turn,
 // so a Mac it held finishes setup by itself. Until v4.0.0-rc.6 taskbox updated itself: a Mac saved mid-update by
 // rc.5 is running the version it swapped in, so it is installed, and what that updater kept is dropped. Until
@@ -67,10 +66,11 @@ export function migrate(m: Saved, fresh: Model): Model {
 
 // Each name a saved state used for a machine, to its id: this one's, GitHub's (its jobs are this machine's), and
 // each paired one's by the key it pinned. Both ends compute the same ids, so every pairing survives.
+// This one's and GitHub's go last: a paired Mac that had either name never takes this machine's work.
 export function idsOf(m: { self: { name: string }; peers?: Record<string, OldPeer> }, self: string): Record<string, string> {
-  const ids: Record<string, string> = { [m.self.name]: self, github: self };
+  const ids: Record<string, string> = {};
   for (const [name, p] of Object.entries(m.peers ?? {})) if (p.key && (p.pairing === "paired" || p.pairing === "key-changed")) ids[name] = machineId(p.key);
-  return ids;
+  return { ...ids, [m.self.name]: self, github: self };
 }
 
 // Paired ones stay ready on the key they pinned (one whose key had changed too); one under way ends, as a restart ends
@@ -89,11 +89,15 @@ function machinesOf(peers: Record<string, OldPeer>): Model["machines"] {
   return out;
 }
 
-// What asked a person here waits as any work does; what was denied was cancelled.
+// What was denied was cancelled. What was still asking had no yes, so it never runs unasked: it is cancelled
+// too, saying so, and its sender sends it again.
 function itemOf(i: Saved["items"][string], to: (name: string) => string): Item {
   const { holder: _h, approvedBy: _a, ...it } = i;
-  const state = it.state === "asking" ? "waiting" : it.state === "denied" ? "cancelled" : it.state;
+  const state = it.state === "asking" || it.state === "denied" ? "cancelled" : it.state;
   const out = { ...it, state, from: to(it.from) } as Item;
-  if (i.state === "asking") delete out.lease;
+  if (i.state === "asking") {
+    delete out.lease;
+    out.reason = say("item.asking-dropped");
+  }
   return out;
 }

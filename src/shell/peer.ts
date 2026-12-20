@@ -41,6 +41,8 @@ export interface Unsigned {
 }
 export type Reply = Envelope | Unsigned;
 const unsigned = (why: string, code?: Code): Unsigned => ({ refused: why, ...(code ? { code } : {}) });
+// What stands for a Mac on protocol 1's status, which this Mac can't read: nothing in it is offered or running.
+const olderStatus = (name: string): StatusAnswer => ({ name, account: "", version: "", protocol: 1, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "full", fullKinds: [], outsideVms: 0, items: [] });
 
 // An unsigned refusal from the other Mac, if that's what came back: its words made safe to print.
 function unsignedOf(raw: unknown): { why: string; code?: Code } | undefined {
@@ -146,8 +148,8 @@ export class Peers {
   tls?: Statement;
   private openUntil = 0;
 
-  // The person has Add a Mac open here, or taskbox pair waiting: for PAIR_WINDOW_MS this Mac takes pairing asks on
-  // the direct path, and its direct listener runs. An ask there at any other time is refused.
+  // The person has Add a Mac open here, or taskbox pair waiting: for PAIR_WINDOW_MS this Mac takes pairing asks, and
+  // its direct listener runs. An ask at any other time is refused.
   openToPairing(): void {
     const was = this.openForPairing;
     this.openUntil = this.a.now + PAIR_WINDOW_MS;
@@ -314,6 +316,10 @@ export class Peers {
       // to send codes, its words. An unsigned word is anyone's, so it changes nothing.
       const removed = a.code ? a.code === "not-paired" : /isn't paired with/.test(a.why);
       if (removed && !a.unreached && !a.unsigned && !a.unsent) this.a.apply({ type: "peer-removed", peer });
+      // A Mac on protocol 1 can't read a message from a machine id, and says so unsigned: it is shown as an older
+      // taskbox (its update brings it back) rather than left to look lost. Only how it is shown changes.
+      const unread = a.code ? a.code === "not-for-here" : /not a taskbox message for this Mac/.test(a.why);
+      if (unread && a.unsigned && this.a.model.machines[peer]?.state === "ready") this.a.apply({ type: "peer-answered", peer, protocol: 1, status: olderStatus(this.nameOf(peer)) });
       return a.why;
     }
     const s = a.body.status as ReturnType<typeof status> | undefined;
@@ -457,6 +463,8 @@ export class Peers {
     const o = open(raw, me, this.a.now, keyOf, (x) => this.nameOf(x));
     const msg = (body: Record<string, unknown>, extra: Partial<Message> = {}) => ({ ...replyTo(me, peek!, this.a.now, body), ...extra });
     if (!o.ok) {
+      // From a Mac on protocol 1, which names itself by its name: what to do there, in words it shows.
+      if (o.code === "not-for-here" && peek?.v === 1 && typeof peek.from === "string" && !isMachineId(peek.from)) return { reply: unsigned(say("wire.newer-here", { me: this.myName }), "not-for-here") };
       // A reveal for a pairing whose nonce is gone here: it expired (5 min, or taskbox restarted).
       if (o.code === "not-paired" && peek?.kind === "pair-reveal") return { reply: unsigned(say("pair.expired", { peer: this.myName }), "not-paired") };
       // open() checked its form, its time and that it's for this Mac before it looked for a key.
@@ -621,6 +629,10 @@ export class Peers {
     const a = this.a;
     if (typeof m.body.commit !== "string" || !/^[0-9a-f]{64}$/.test(m.body.commit)) return unsigned(say("pair.not-request"), "bad-request");
     const name = typeof m.body.name === "string" && m.body.name.trim() ? plain(m.body.name.trim().slice(0, 64)) : m.from;
+    // An ask is taken only while the person here has Add a Mac open (or taskbox pair waiting), on either path: a name
+    // is anyone's to give, so no prompt shows here unasked. (The listener never answers this machine's own addresses.)
+    const direct = this.direct(from);
+    if (!this.openForPairing) return unsigned(say("pair.not-open", { me }), "not-for-here");
     // The same machine asking again: its last pairing broke off half-way, say a network blip lost the reveal or its
     // answer. That one is dropped, code and all, so the retry goes ahead at once instead of waiting out its 5 min.
     // Only its own key can sign as it, so no one else's ask can drop it.
@@ -629,10 +641,6 @@ export class Peers {
       if (a.model.machines[m.from]?.state === "requested") a.local({ type: "cancel-pairing", peer: m.from });
       a.d.log(say("pair.asked-again", { peer: name }));
     }
-    // On the direct path anyone on the network could ask: only while the person here has Add a Mac open (or taskbox
-    // pair waiting) is an ask taken. (The listener never answers this machine's own addresses.)
-    const direct = this.direct(from);
-    if (direct && !this.openForPairing) return unsigned(say("pair.not-open", { me }), "not-for-here");
     if ([...this.pending.values()].some((p) => p.theirCommit && p.address === from)) return unsigned(say("pair.busy", { me }), "pairing-busy");
     if (this.pending.has(m.from) || (a.model.machines[m.from]?.state ?? "released") !== "released") return unsigned(say("pair.busy", { me }), "pairing-busy");
     const theirPerson = m.body.person;

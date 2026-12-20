@@ -181,8 +181,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       // Where work with no machine named goes (place): here if it can start here now, else the ready machine with
       // the most room. run asks before it sends the code.
       case "place": {
-        const id = place(a.model, req.spec as ItemSpec, a.now);
-        write({ ok: true, id, name: nameOf(a.model, id) });
+        const { id, why } = place(a.model, req.spec as ItemSpec, a.now);
+        write({ ok: true, id, name: nameOf(a.model, id), ...(why ? { why } : {}) });
         return end();
       }
       case "read": {

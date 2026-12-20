@@ -43,6 +43,7 @@ const box = mac("box", { clock, net, exec });
 const peers = ["mac-b", "mac-c", "mac-d"].map((n) => mac(n, { clock, net }));
 for (const m of [box, ...peers]) await m.agent.start(), installed(m.agent);
 const pair = async (a: Mac, b: Mac) => {
+  b.agent.peers.openToPairing();
   const r = await a.agent.pair(b.agent.model.self.name);
   if (!r.ok) throw new Error(r.why);
   await confirm(a, b.agent.model.self.name, r.code);

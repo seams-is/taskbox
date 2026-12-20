@@ -19,7 +19,7 @@ import { ERR, NOTE } from "./work/folder.ts";
 import { plain } from "./plain.ts";
 import { type About, exportText, type UpdateSaid, updateSaidText } from "./about.ts";
 import { checkLines, commandFor, hhmm, vmLines, type Where } from "./diagnose.ts";
-import { EMPTY_HINT, isAddress, type MacList, type MacRow, pick, rowLine } from "./machines.ts";
+import { EMPTY_HINT, isAddress, type MacList, type MacRow, named, pick, rowLine, sameName } from "./machines.ts";
 import { isDirectAddress } from "./direct.ts";
 import { BONJOUR_SETTLE_MS } from "./bonjour.ts";
 
@@ -203,7 +203,7 @@ export function show(v: Record<string, unknown>, now: number, only?: string, w: 
   if (!only || only === name) out.push(line(name, view.self, now, width), ...(view.self.more ? [`  ${view.self.more}`] : []), ...(view.offered ?? []).map((r) => offeredLine(r, w)));
   const failed = v.updateFailed as UpdateSaid | undefined;
   if (failed && (!only || only === name)) out.push(`  ${say("cli.status.update-failed", { said: updateSaidText(failed, hhmm(failed.at)) })}`);
-  for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.headline?.more ? [`  ${p.headline.more}`] : []), ...(p.offers ? [`  ${p.offers}`] : []), ...(p.skew ? [`  ${p.skew}`] : []));
+  for (const p of view.peers) if (!only || only === p.name) out.push(line(p.name, p.headline, now, width), ...(p.headline?.more ? [`  ${p.headline.more}`] : []), ...(p.calls ? [`  ${say("cli.mac-calls", { name: p.calls })}`] : []), ...(p.offers ? [`  ${p.offers}`] : []), ...(p.skew ? [`  ${p.skew}`] : []));
   for (const s of (v.steps as { step: string; state: string; detail?: string }[] | undefined) ?? []) out.push(`  ${s.state === "done" ? "done" : s.state.padEnd(14)} ${s.step}${s.detail ? `: ${s.detail}` : ""}`);
   for (const p of (v.pairing as { peer: string; name?: string; code: string; grants?: string }[]) ?? []) out.push(pairingLine(p.name ?? p.peer, p.code, p.grants));
   for (const n of view.needsYou)
@@ -331,14 +331,18 @@ async function run(argv: string[], io: Io, now: () => number): Promise<number> {
     if (!v.ok) throw new Stop(whyOf(v));
     return v;
   };
-  // The machine a command acts on: its last word, when that is this one or a paired one, by name or id.
+  // The machine a command acts on: its last word, when that is this one or a ready paired one, by id or by a name
+  // only one has (resolve). A name two share is refused with their ids, so a command never lands on the wrong one.
   const macOf = async (ws: string[]) => {
     const v = await view();
     const last = ws[ws.length - 1];
     if (!last) return { v, on: undefined, mid: undefined, ws };
-    if (last === v.name || last === v.id) return { v, on: undefined, mid: undefined, ws: ws.slice(0, -1) };
-    const hit = (v.view as View).peers.find((p) => p.name === last || p.id === last);
-    return hit ? { v, on: last, mid: hit.id, ws: ws.slice(0, -1) } : { v, on: undefined, mid: undefined, ws };
+    const peers = (v.view as View).peers.filter((p) => p.reach !== undefined || p.id === last);
+    const hits = named({ id: String(v.id), name: String(v.name) }, peers, last);
+    if (hits.length > 1) throw new Stop(sameName(last, hits));
+    const hit = hits[0];
+    if (!hit) return { v, on: undefined, mid: undefined, ws };
+    return hit.id === v.id ? { v, on: undefined, mid: undefined, ws: ws.slice(0, -1) } : { v, on: hit.name, mid: hit.id, ws: ws.slice(0, -1) };
   };
   const send: Send = async (event, on, extra = {}) => io.call({ op: "command", event, ...(on ? { on } : {}), ...extra });
   const noMac = (name: string) => fail(say("cli.no-mac", { mac: name }));
@@ -1009,7 +1013,7 @@ async function runJob(c: Ctx): Promise<number> {
     if (p.ok && typeof p.id === "string" && p.id !== (await c.view()).id) {
       on = p.id;
       where = String(p.name);
-      io.out(say("cli.run.placed-on", { where }));
+      io.out(say("cli.run.placed-on", { where, why: String(p.why) }));
     }
   }
 

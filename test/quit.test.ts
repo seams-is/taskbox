@@ -46,6 +46,7 @@ async function twoMacs() {
   const box = mac("box", { clock, net });
   const b = mac("mac-b", { clock, net });
   for (const m of [box, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  box.agent.peers.openToPairing(); // its person has Add a Mac open
   const r = await b.agent.pair("box");
   if (!r.ok) throw new Error(r.why);
   const { confirm } = await import("./shell-kit.ts");

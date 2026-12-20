@@ -157,6 +157,7 @@ describe("codes, not words", () => {
     const a = mac("mac-a", { clock, net });
     const b = mac("mac-b", { clock, net });
     for (const x of [a, b]) await x.agent.start(), installed(x.agent);
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     await confirm(a, "mac-b", a.agent.pairing()[0]!.code);

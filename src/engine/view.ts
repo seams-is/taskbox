@@ -289,7 +289,8 @@ export interface NeedsYou {
 export interface View {
   self: Headline;
   offered: (OfferRow & { name: string; word: string })[]; // this Mac's services, each in its state
-  peers: { id: string; name: string; reach?: ReachState; headline?: Headline; lostContact: string[]; offers?: string; skew?: string }[];
+  // calls: the name it gives itself now, when that isn't the one it was paired as. For display only.
+  peers: { id: string; name: string; calls?: string; reach?: ReachState; headline?: Headline; lostContact: string[]; offers?: string; skew?: string }[];
   needsYou: NeedsYou[];
   alarms: Alarm[];
   banner?: string;
@@ -309,7 +310,8 @@ export function view(m: Model, now: number): View {
   const peers = Object.values(m.machines).map((p) => {
     const offers = p.state === "ready" ? peerOffers(p.read?.status) : undefined;
     const skew = versionSkew(p, m.install.version);
-    return { id: p.id, name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.id), ...(offers ? { offers } : {}), ...(skew ? { skew } : {}) };
+    const calls = p.state === "ready" ? p.read?.status.name : undefined;
+    return { id: p.id, name: p.name, ...(calls && calls !== p.name ? { calls: calls.slice(0, 64) } : {}), reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.id), ...(offers ? { offers } : {}), ...(skew ? { skew } : {}) };
   });
   const needsYou: NeedsYou[] = [];
   const alarms: Alarm[] = [];

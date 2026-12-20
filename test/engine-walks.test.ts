@@ -324,8 +324,9 @@ describe("headlines of the combined states (section 6)", () => {
     expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update", here: true });
     // That Update is this Mac's: it is asked here, not as steps to take on the-box.
     expect(view(b.m, b.now).needsYou).toEqual([{ mac: NAME_B, text: "the-box runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)", action: "Update" }]);
-    b.ok({ type: "peer-answered", peer: BOX, protocol: -1, status: b.m.machines[BOX]!.read!.status });
-    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs an older version of taskbox than this Mac: check for updates on it (taskbox update the-box)", action: "Update" });
+    // Protocol 1 named Macs by name: one step back, yet it can't be read, so it is an older taskbox.
+    b.ok({ type: "peer-answered", peer: BOX, protocol: 1, status: b.m.machines[BOX]!.read!.status });
+    expect(word(b.m, b.now, BOX)).toEqual({ word: "Needs you", detail: "the-box runs an older taskbox: it updates itself within the hour, or choose Check for Updates in Taskbox there", action: "Update" });
     b.ok({ type: "facts", facts: { network: { selfOnline: false, peers: {} } } });
     b.at(10 * M);
     const v = view(b.m, b.now);

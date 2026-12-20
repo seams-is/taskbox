@@ -1055,9 +1055,9 @@ const machineRows: Row[] = [
     run: (c) => {
       const e = E<"peer-answered">(c);
       const p = c.m.machines[c.key]!;
+      // Its name stays the one pinned at pairing, which --on and every list go by: what it calls itself now is
+      // only shown beside it (view.ts), so no paired Mac can take another one's name.
       p.read = { at: c.now, protocol: e.protocol, status: e.status };
-      // Its name is what it calls itself now: for display only, so a rename there shows here.
-      if (typeof e.status.name === "string" && e.status.name) p.name = e.status.name.slice(0, 64);
       told(c, p);
       judgeCut(c);
     },

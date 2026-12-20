@@ -12,6 +12,7 @@ export async function quietJob() {
   const a = mac("mac-a", { clock, net, exec: new JobExecutor() });
   const b = mac("the-box", { clock, net, exec: new JobExecutor() });
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  b.agent.peers.openToPairing(); // its person has Add a Mac open
   const r = await a.agent.pair("the-box");
   if (!r.ok) throw new Error(r.why);
   await confirm(a, "the-box", b.agent.pairing()[0]!.code);

@@ -30,6 +30,7 @@ export const COPY = {
   "wire.not-taskbox": { kind: "fix", text: "not a taskbox message" },
   "wire.too-big": { kind: "fix", text: "too big" },
   "wire.not-for-here": { kind: "fix", text: "not a taskbox message for this Mac" },
+  "wire.newer-here": { kind: "fix", text: "{me} runs a newer taskbox: update this Mac" },
   "wire.bad-signature": { kind: "fix", text: "{peer}'s signature doesn't check" },
   "peer.busy": { kind: "fix", text: "{me} is answering too many requests from this address just now: wait a minute, then try again" },
   "peer.offline": { kind: "fix", text: "{peer} is offline, Tailscale says, so nothing was sent: wake {peer}, or open Tailscale on it, then try again" },

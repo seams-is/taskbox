@@ -15,6 +15,7 @@ async function pairedPair(o: { setup?: boolean } = {}) {
     installed(a.agent);
     installed(b.agent);
   }
+  b.agent.peers.openToPairing(); // its person has Add a Mac open
   return { clock, net, a, b };
 }
 
@@ -65,6 +66,7 @@ describe("pairing", () => {
     const m2 = mac("mac-a", { clock, net: right, key: testKey() });
     const b = mac("mac-b", { clock, net: right });
     for (const x of [a, m1, m2, b]) await x.agent.start(), installed(x.agent);
+    for (const x of [m1, b]) x.agent.peers.openToPairing();
     const ra = await a.agent.pair("mac-b");
     const rb = await m2.agent.pair("mac-b");
     if (!ra.ok || !rb.ok) throw new Error("pairing didn't start");
@@ -93,6 +95,7 @@ describe("pairing", () => {
     const a = mac("mac-a", { clock, net });
     const b = mac("mac-b", { clock, net });
     for (const m of [a, b]) await m.agent.start(), installed(m.agent);
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     const code = b.agent.pairing()[0]!.code;

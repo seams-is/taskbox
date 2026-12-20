@@ -12,6 +12,7 @@ import { type Handover, HANDOVER_FILES, handoverText } from "../src/shell/handov
 import { say } from "../src/copy/copy.ts";
 
 async function pair(x: Mac, y: Mac) {
+  y.agent.peers.openToPairing(); // its person has Add a Mac open
   const r = await x.agent.pair(y.agent.model.self.name);
   if (!r.ok) throw new Error(r.why);
   const code = y.agent.pairing().find((p) => p.name === x.agent.model.self.name)!.code;

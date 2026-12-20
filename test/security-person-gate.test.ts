@@ -130,6 +130,7 @@ describe("lowering a safety setting needs the person here", () => {
     const a = mac("mac-a", { clock, net });
     const b = mac("the-box", { clock, net });
     for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent, SAFE);
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
     await confirm(a, "the-box", b.agent.pairing()[0]!.code);

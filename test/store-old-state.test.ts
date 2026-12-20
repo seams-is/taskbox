@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkLoaded, type Model, step } from "../src/engine/index.ts";
+import { checkLoaded, machineId, type Model, step } from "../src/engine/index.ts";
+import { say } from "../src/copy/copy.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { tmp } from "./tmpclean.ts";
 import { ACCOUNT, ALL_OFFERS, BOX, BOX_NAME, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, paired } from "./engine-kit.ts";
@@ -90,9 +91,9 @@ describe("an old state loads, and the first step catches it up", () => {
 });
 
 // Until v4.0.0-rc.8 a Mac knew each other Mac by its name. Its pairings carry on by the id each pinned key gives,
-// with nothing for the person to do; Ask first is gone, so what was asking waits like any other work.
+// with nothing for the person to do; Ask first is gone, so what was asking, with no yes, is cancelled, saying so.
 describe("an rc.7 state, which knew each Mac by its name", () => {
-  test("loads by id: paired Macs, their work and addresses carry over; GitHub's jobs are this Mac's; asking work waits", () => {
+  test("loads by id: paired Macs, their work and addresses carry over; GitHub's jobs are this Mac's; asking work is cancelled", () => {
     const b = paired(installed(ALL_OFFERS, MANY));
     b.ok({ type: "pause", by: b.me() });
     b.submit({ id: "ask", kind: "host" }, b.from(MAC_B));
@@ -106,11 +107,15 @@ describe("an rc.7 state, which knew each Mac by its name", () => {
       [NAME_B]: { name: NAME_B, pairing: "paired", key: KEY_B, personKey: "person-b", watchingSince: 0 },
       [NAME_C]: { name: NAME_C, pairing: "key-changed", key: KEY_C, newKey: "key-c-2", watchingSince: 0 },
       "mac-gone": { name: "mac-gone", pairing: "not-paired", watchingSince: 0 },
+      // Paired Macs whose names were this Mac's and GitHub's: neither takes this Mac's work.
+      [BOX_NAME]: { name: BOX_NAME, pairing: "paired", key: "key-same-name", watchingSince: 0 },
+      github: { name: "github", pairing: "paired", key: "key-github", watchingSince: 0 },
     };
     s.model.settings.offers.ask = true;
     s.model.items = {
       ask: { ...item, from: NAME_B, holder: BOX_NAME, state: "asking", lease: b.now + H },
       gh: { ...item, id: "gh", from: "github", holder: BOX_NAME, github: true },
+      mine: { ...item, id: "mine", from: BOX_NAME, holder: BOX_NAME },
     };
     s.model.admission.by = NAME_B;
     s.shell.addresses = { [NAME_B]: "100.64.0.2", [NAME_C]: "100.64.0.3", "mac-gone": "100.64.0.4" };
@@ -118,14 +123,16 @@ describe("an rc.7 state, which knew each Mac by its name", () => {
     const got = load(path, { id: BOX, name: "renamed", uid: ACCOUNT.uid }, "4.0.0", b.now)!;
     expect(got.damaged).toBeUndefined();
     expect(got.model.self).toEqual({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid });
-    expect(Object.keys(got.model.machines).sort()).toEqual([MAC_B, MAC_C].sort());
+    expect(Object.keys(got.model.machines).sort()).toEqual([MAC_B, MAC_C, machineId("key-same-name"), machineId("key-github")].sort());
     expect(got.model.machines[MAC_B]).toMatchObject({ id: MAC_B, name: NAME_B, via: "paired", state: "ready", key: KEY_B, personKey: "person-b" });
     // A key that changed under rc.7 stays on the key it pinned: the new one is another machine.
     expect(got.model.machines[MAC_C]).toMatchObject({ state: "ready", key: KEY_C });
-    expect(got.model.items.ask).toMatchObject({ from: MAC_B, state: "waiting" });
+    expect(got.model.items.ask).toMatchObject({ from: MAC_B, state: "cancelled", reason: say("item.asking-dropped") });
+    expect(got.model.items.ask!.reason).toMatch(/Send it again/);
     expect(got.model.items.ask).not.toHaveProperty("holder");
     expect(got.model.items.ask!.lease).toBeUndefined();
     expect(got.model.items.gh!.from).toBe(BOX);
+    expect(got.model.items.mine!.from).toBe(BOX);
     expect(got.model.admission.by).toBe(MAC_B);
     expect(got.model.settings.offers).not.toHaveProperty("ask");
     expect(got.shell.addresses).toEqual({ [MAC_B]: "100.64.0.2", [MAC_C]: "100.64.0.3" });

@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Account, type Offers, pairingGrant, peerOffers, status, type WorkKind } from "../src/engine/index.ts";
+import { type Account, machineId, type Offers, pairingGrant, peerOffers, status, type WorkKind } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
@@ -11,7 +11,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { say } from "../src/copy/copy.ts";
 import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
-import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, personYes, settle, WHOLE_MAC, id } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, personYes, settle, testKey, WHOLE_MAC, id } from "./shell-kit.ts";
 import { BOTH, bothId } from "../src/shell/person.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -376,6 +376,7 @@ describe("commands", () => {
     installed(a.agent);
     installed(b.agent);
     const ca = cli(a.agent, { answers: [] });
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     // Both Macs say what pairing lets the other do there, from their own offers.
@@ -397,6 +398,33 @@ describe("commands", () => {
     expect(ca.out.some((l) => /^mac-b +Paused: by mac-a/.test(l))).toBe(true);
     expect(await ca.go("resume", "mac-b")).toBe(0);
     expect(b.agent.model.admission.state).toBe("open");
+  });
+
+  test("a name two paired Macs share is refused with their ids; a name only one has works in any case", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net });
+    const b = mac("mac-b", { clock, net });
+    for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+    b.agent.peers.openToPairing();
+    const r = await a.agent.pair("mac-b");
+    if (!r.ok) throw new Error(r.why);
+    expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
+    await settle();
+    // mac-b's key changed: the new key is another machine of the same name, beside the old one.
+    const old = a.agent.model.machines[id("mac-b")]!;
+    const other = machineId(testKey().key);
+    a.agent.model.machines[other] = { ...old, id: other };
+    const ca = cli(a.agent);
+    for (const args of [["unpair", "mac-b"], ["job", "list", "MAC-B"], ["pause", "mac-b"]]) {
+      expect(await ca.go(...args)).toBe(1);
+      expect(ca.out.at(-1)).toBe(say("machines.same-name", { name: args.at(-1)!, ids: [id("mac-b"), other].join(", ") }));
+    }
+    expect([a.agent.model.machines[id("mac-b")]!.state, a.agent.model.machines[other]!.state]).toEqual(["ready", "ready"]);
+    delete a.agent.model.machines[other];
+    expect(await ca.go("pause", "MAC-B")).toBe(0);
+    expect(b.agent.model.admission.state).toBe("paused");
   });
 
   test("every change of what this Mac offers reaches the watch, No secrets too, though it changes no row", async () => {
