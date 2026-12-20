@@ -290,7 +290,9 @@ func replay(r record, model func(json.RawMessage) (*Model, json.RawMessage)) (ou
 	case "unpairEnds":
 		v = UnpairEnds(arg[string](a[0]))
 	case "exportProblem":
-		v = exportProblem(arg[string](a[0]))
+		v = ExportProblem(arg[string](a[0]))
+	case "stuckText":
+		v = StuckText(arg[[]string](a[0]))
 	case "reasonText":
 		v = ReasonText(arg[string](a[0]), arg[string](a[1]), argOr(a, 2, ""))
 	case "checkTables":

@@ -25,10 +25,14 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 export CC SDKROOT=$SDK
 export CGO_CFLAGS="-O2 -isysroot $SDK -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" CGO_LDFLAGS="-isysroot $SDK -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 
+# The version it says is SHELL_VERSION, read as app/build.sh and release.yml read it.
+version=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' "$REPO/src/shell/service.ts")
+[ -n "$version" ] || fail "no SHELL_VERSION in src/shell/service.ts. Report it."
+
 step "building arm64 and x86_64"
 for arch in arm64 amd64; do
   rm -f "$OUT/taskbox-$arch"
-  GOARCH=$arch "$GO" build -C "$HERE" -trimpath -buildvcs=false -ldflags="-s -w" -o "$OUT/taskbox-$arch" ./cmd/taskbox
+  GOARCH=$arch "$GO" build -C "$HERE" -trimpath -buildvcs=false -ldflags="-s -w -X main.version=$version" -o "$OUT/taskbox-$arch" ./cmd/taskbox
 done
 step "joining them with lipo"
 rm -f "$OUT/taskbox"

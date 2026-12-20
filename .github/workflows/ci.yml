@@ -142,7 +142,7 @@ jobs:
   # Developer ID and notarization half runs in the release run (release.yml, Go stage 0).
   go:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -158,7 +158,7 @@ jobs:
         env:
           TASKBOX_REAL_SECURITY: "1"
         run: |
-          export TASKBOX_ENGINE_TRACE="$RUNNER_TEMP/engine-trace.jsonl"
+          export TASKBOX_ENGINE_TRACE="$RUNNER_TEMP/engine-trace.jsonl" TASKBOX_STATE_BOTH_WAYS="$RUNNER_TEMP/state-both-ways.jsonl"
           set -euo pipefail
           bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
           export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
@@ -175,6 +175,26 @@ jobs:
           # The engine runs one step at a time, so its equality and hot paths run without the race detector: the
           # bench beside Bun's, on the same models and runner.
           "$bin/go" test -count=1 -v -run 'TestEqualToTypeScript|TestBench' ./internal/engine
+      # Saved state crosses both ways: Go read and wrote TypeScript's above (state_test.go); here TypeScript loads Go's.
+      - name: TypeScript loads the state Go saved
+        run: TASKBOX_STATE_BOTH_WAYS="$RUNNER_TEMP/state-both-ways.jsonl" bun test test/state-both-ways.test.ts
+      # The CLI's own tests, every one that runs the CLI, run again against the Go CLI (test/go-cli.ts): the same
+      # expectations, the Go binary in main()'s place, its Io served from each test's own. A build with the
+      # testhooks tag, which the shipped one never has (checked below).
+      - name: The CLI's tests against the Go CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
+          GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly "$bin/go" build -C go -tags testhooks -o "$RUNNER_TEMP/taskbox-testhooks" ./cmd/taskbox
+          files=$(grep -l 'src/shell/main.ts\|./cli-kit.ts' test/*.test.ts | grep -v bench)
+          log="$RUNNER_TEMP/go-cli.jsonl"
+          : > "$log"
+          TASKBOX_GO_CLI="$RUNNER_TEMP/taskbox-testhooks" TASKBOX_GO_CLI_LOG="$log" bun test --preload ./test/go-cli.ts $files
+          runs=$(wc -l < "$log" | tr -d ' ')
+          commands=$(bun -e 'const s=new Set();for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const a=JSON.parse(l).argv.filter((w)=>!w.startsWith("-"));s.add(a.slice(0,["vm","job","pair","tls"].includes(a[0])?2:1).join(" "))}console.log([...s].sort().join(", "))' "$log")
+          echo "parity: $(echo "$files" | wc -w | tr -d ' ') test files ran the Go CLI $runs times; commands: $commands"
+          [ "$runs" -ge 500 ] || { echo "::error::the CLI's tests ran the Go CLI only $runs times: test/go-cli.ts isn't in main()'s place"; exit 1; }
       - name: Built twice, from two places with empty caches, the same bytes
         shell: bash
         run: |
@@ -191,6 +211,49 @@ jobs:
         run: |
           set -euo pipefail
           go/stage0-proof.sh "$RUNNER_TEMP/one/taskbox"
+          if grep -q TASKBOX_TEST_IO "$RUNNER_TEMP/one/taskbox"; then echo "::error::the shipped build has the tests' Io in it (testio.go): build it without -tags testhooks"; exit 1; fi
+      # The Go CLI beside Bun's, on the same runner: size, the best of 9 cold starts of taskbox help, and the
+      # memory of taskbox status waiting on a background process that never answers.
+      - name: Bench, the Go CLI beside the Bun one
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun build --compile src/shell/bin.ts --outfile "$RUNNER_TEMP/bun/taskbox" > /dev/null
+          lipo -thin "$(uname -m)" -output "$RUNNER_TEMP/taskbox-go-thin" "$RUNNER_TEMP/one/taskbox"
+          export HOME="$RUNNER_TEMP/bench-home"
+          sock="$HOME/Library/Application Support/taskbox/agent.sock"
+          mkdir -p "$(dirname "$sock")"
+          # Takes each request and never answers, as a background process that is stuck.
+          bun -e 'require("net").createServer(()=>{}).listen(process.argv.at(-1))' "$sock" &
+          silent=$!
+          trap 'kill $silent 2>/dev/null || true' EXIT
+          while [ ! -S "$sock" ]; do sleep 0.1; done
+          measure() { # NAME BIN
+            local best=999999 s e ms
+            for _ in 1 2 3 4 5 6 7 8 9; do
+              s=$(perl -MTime::HiRes=time -e 'print time')
+              (cd / && "$2" help < /dev/null > /dev/null)
+              e=$(perl -MTime::HiRes=time -e 'print time')
+              ms=$(perl -e 'printf "%.1f", ($ARGV[1]-$ARGV[0])*1000' "$s" "$e")
+              best=$(perl -e 'print $ARGV[0] < $ARGV[1] ? $ARGV[0] : $ARGV[1]' "$ms" "$best")
+            done
+            (cd / && exec "$2" status < /dev/null > /dev/null 2>&1) &
+            local pid=$!
+            sleep 2
+            local kb
+            kb=$(ps -o rss= -p "$pid" | tr -d ' ')
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            echo "| $1 | $(( $(stat -f %z "$2") / 100000 ))e-1 MB | ${best} ms | $(( kb / 100 ))e-1 MB |" | perl -pe 's/(\d+)e-1/sprintf("%.1f",$1\/10)/ge'
+          }
+          {
+            echo "### The Go CLI beside Bun's ($(uname -m), $(sw_vers -productVersion))"
+            echo "| | binary | help, cold start (best of 9) | memory, waiting (RSS) |"
+            echo "|---|---|---|---|"
+            measure "Bun ($(bun --version), $(uname -m) only)" "$RUNNER_TEMP/bun/taskbox"
+            measure "Go ($(uname -m) only)" "$RUNNER_TEMP/taskbox-go-thin"
+            measure "Go (universal, as shipped)" "$RUNNER_TEMP/one/taskbox"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   typecheck:
     runs-on: ubuntu-24.04

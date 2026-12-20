@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { COPY, type Entry, OWN_BUG, say, slotsOf } from "../src/copy/copy.ts";
 import { BUG, CODES } from "../src/engine/index.ts";
 import { spawnSync } from "node:child_process";
-import { COPY_END, COPY_START, GO_PATH, goSource, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock, writeSwift } from "../scripts/copy.ts";
+import { COPY_END, COPY_START, GO_PATH, GO_PINS_PATH, goPins, goSource, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock, writeSwift } from "../scripts/copy.ts";
 import { open, seal } from "../src/shell/wire.ts";
 import { FakeClock, installed, mac, Net, confirm, settle, id } from "./shell-kit.ts";
 
@@ -50,10 +50,10 @@ describe("the copy table", () => {
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
   });
 
-  // An id is used when TS names it in quotes (say("id"), or an id chosen first and said after), the app says it, or
-  // (root's) its script calls its function outside the generated lines.
-  test("every entry is used: named in TS, by Copy in the app, or by its root script", () => {
-    const ts = files(join(REPO, "src"), ".ts").filter((f) => !f.includes("/src/copy/")).map((f) => readFileSync(f, "utf8")).join("\n");
+  // An id is used when TS or Go names it in quotes (say("id"), or an id chosen first and said after), the app says
+  // it, or (root's) its script calls its function outside the generated lines.
+  test("every entry is used: named in TS or Go, by Copy in the app, or by its root script", () => {
+    const ts = [...files(join(REPO, "src"), ".ts").filter((f) => !f.includes("/src/copy/")), ...files(join(REPO, "go"), ".go").filter((f) => !f.endsWith("_gen.go"))].map((f) => readFileSync(f, "utf8")).join("\n");
     const sw = files(join(REPO, "app", "Sources"), ".swift").filter((f) => !f.endsWith("Copy.swift")).map((f) => readFileSync(f, "utf8")).join("\n");
     const root = (id: string) => {
       const script = id.slice(0, id.indexOf(".")) as RootScript;
@@ -104,6 +104,9 @@ describe("where to report a bug, said once", () => {
 describe("the Go port's words", () => {
   test("go/internal/copy/copy_gen.go is what scripts/copy.ts makes now: run bun run copy", () => {
     expect(readFileSync(GO_PATH, "utf8") === goSource()).toBe(true);
+  });
+  test("go/internal/cli/pins_gen.go holds versions.json's images now: run bun run copy", () => {
+    expect(readFileSync(GO_PINS_PATH, "utf8")).toBe(goPins());
   });
 });
 
