@@ -76,6 +76,9 @@ export interface Transport {
   download(address: string, e: Envelope, file: string, timeoutMs: number, cert?: string): Promise<unknown>;
   // Whether an address is on the direct path, so pairing there binds and pins its certificate. None: never.
   tls?(address: string): boolean;
+  // A bare TCP connect to the address's port: "open" (connected), "refused" (the Mac answered, or the connect failed some other way: taskbox
+  // isn't running there, say), or "timeout" (nothing came back, as when a firewall or network rule drops it). None: not told apart.
+  probe?(address: string, timeoutMs: number): Promise<"open" | "refused" | "timeout">;
 }
 
 // How long bytes may take between Macs: a minute, and a second per 4 MB.
@@ -724,7 +727,10 @@ export class Agent {
     const { addresses, names, ...facts } = f;
     if (addresses) this.peers.saw(addresses, names);
     // The network is read by address; the engine wants each paired Mac's name.
-    if (facts.network && addresses) facts.network = { ...facts.network, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])) };
+    if (facts.network && addresses) {
+      const blocked = Object.fromEntries(Object.keys(this.shell.addresses).flatMap((n) => { const p = this.peers.blocked(n); return p === undefined ? [] : [[n, p]]; }));
+      facts.network = { ...facts.network, peers: Object.fromEntries(Object.entries(this.shell.addresses).map(([n, a]) => [n, addresses[host(a)] === true])), ...(Object.keys(blocked).length ? { blocked } : {}) };
+    }
     // taskbox's own warnings (telemetry.ts): its memory or the app's past their lines, and a running job gone quiet.
     // Without the host's facts this turn, the checks it raised stand.
     const failing = facts.failing ? [...facts.failing] : this.model.facts.failing.filter((c) => !["taskbox-memory", "app-memory", "job-stuck"].includes(c));

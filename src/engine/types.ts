@@ -327,7 +327,7 @@ export interface Facts {
   // its paired Macs use (the direct path always is). linked: false while it is up with no working network under it
   // (Wi-Fi down, a network that wants a browser sign-in, no address); unknown is taken as linked. peers: each
   // paired Mac's name to whether the network says it is online (the direct path can't say: false).
-  network: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean> }; // peers: by machine id
+  network: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean>; blocked?: Record<string, number> }; // by machine id; blocked: the port its connects time out at, though the network lists it online (peer.ts)
   // This Mac is cut off from the tailnet, since when and why: Tailscale is down here, or it has no working network
   // and no paired Mac has answered for 40 s (observed.ts cutOff). Set and cleared by B.facts and P.read.
   cut?: { since: number; why: Cut };

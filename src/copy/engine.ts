@@ -189,6 +189,7 @@ export const ENGINE = {
   "mac.version-other": { kind: "label", text: "{mac} runs taskbox {theirs}; this Mac runs {mine}" },
   "mac.older": { kind: "fix", text: "{mac} runs an older taskbox: it updates itself within the hour, or choose Check for Updates in Taskbox there" },
   "mac.newer": { kind: "fix", text: "{mac} runs a newer version of taskbox than this Mac: check for updates on this Mac (taskbox update)" },
+  "mac.port-blocked": { kind: "fix", text: "{mac} is on the network but taskbox's port {port} doesn't answer: a firewall or network access rule (for example a tailnet policy) blocks it. Allow TCP {port} between your Macs" },
   "mac.no-answer": { kind: "progress", text: "no answer yet" },
   // This Mac's settings and facts (B rows).
   "box.quitting": { kind: "progress", text: "taskbox is quitting on this Mac" },

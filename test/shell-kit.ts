@@ -171,6 +171,7 @@ export const replyOf = (r: Reply): Message & { unsigned?: true } => ("m" in r ? 
 export class Net {
   agents = new Map<string, Agent>();
   down = new Set<string>();
+  silent = new Set<string>(); // an address whose connects time out (a firewall drops them); down ones are refused
   deaf = new Set<string>(); // a Mac that sends but takes nothing: its address answers no one
   tamper?: (e: Envelope) => Envelope;
   loseReplies = 0; // the next n replies are lost after the receiver acted
@@ -179,10 +180,12 @@ export class Net {
     const reach = (address: string) => {
       const a = this.agents.get(address);
       // A Mac that is down sends nothing either.
+      if (this.silent.has(address)) throw Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
       if (!a || this.down.has(address) || this.deaf.has(address) || this.down.has(me)) throw new Error("connection refused");
       return a;
     };
     return {
+      probe: async (address) => (this.silent.has(address) ? "timeout" : "refused"),
       post: async (address, e) => {
         const a = reach(address);
         const sent = structuredClone(this.tamper ? this.tamper(e) : e);
