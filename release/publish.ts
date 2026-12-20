@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundleVersion, feedProblem, feedSignedBy, fill, itemsOf, parseSignature, pinnedKey, REPO, signedBy } from "./appcast.ts";
+import { bundleVersion, feedProblem, feedSignedBy, fill, itemsOf, parseSignature, pinnedKey, REPO, SIGNED_ENCLOSURE, signedBy } from "./appcast.ts";
 import { byHand, CHANNEL, channelFeed, channelKeyProblem, feedPRs, offers, putFeed } from "./channel.ts";
 import { RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
 import { guardClone } from "./clone.ts";
@@ -181,7 +181,7 @@ function signedBefore(draft: Draft): boolean {
   if (!feedSignedBy(feed, draft.key)) return false;
   const xml = feed.toString("utf8");
   const item = itemsOf(xml).get(bundleVersion(draft.version)) ?? "";
-  const m = / length="([0-9]+)" type="application\/octet-stream" sparkle:edSignature="([A-Za-z0-9+/]{86}==)"\/>/.exec(item);
+  const m = SIGNED_ENCLOSURE.exec(item);
   const zip = readFileSync(draft.zip);
   return !!m && Number(m[1]) === zip.length && signedBy(zip, m[2]!, draft.key) && !feedProblem(xml, draft.version);
 }

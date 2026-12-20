@@ -33,7 +33,8 @@ describe("publish", () => {
     const feed = w.uploaded["appcast.xml"]!;
     expect(feedSignedBy(Buffer.from(feed), w.pinned.pub)).toBe(true);
     expect(feed).not.toContain('sparkle:edSignature=""');
-    expect([...itemsOf(feed).keys()]).toEqual(["4.0.0.7"]);
+    expect([...itemsOf(feed).keys()]).toEqual(["4.0.0.7", "4.0.0.6"]);
+    expect(feed).toContain(`sparkle:edSignature="${"B".repeat(86)}=="></enclosure>`);
     expect(w.calls.some((c) => c[0] === "sign_update" && c[1] === "--verify")).toBe(true);
     expect(w.calls[edit(w.calls)]).toEqual(["gh", "release", "edit", w.tag, "--draft=false", "--prerelease=true"]);
     // The channel gets the very feed uploaded, from a fresh clone, only once the release (and so its zip) is public.

@@ -41,13 +41,15 @@ export function publishWorld(o: World = {}) {
   const pinned = testKey();
   const signer = o.keychainKey === "other" ? testKey() : pinned;
   const zip = new TextEncoder().encode(`the zip of ${version}`);
-  // The feed as publish.ts leaves it: the zip's item signed, then the whole feed, with Sparkle's block.
-  const content = Buffer.from(appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: sign(null, zip, pinned.privateKey).toString("base64"), length: zip.length, date: new Date("2026-12-10T10:00:00Z") }));
+  // The feed published before: its item as sign_update re-serialized it, with a close tag (see the fake below).
+  const before = appcast({ version: "4.0.0-rc.6", zip: "Taskbox-v4.0.0-rc.6.zip", edSignature: "B".repeat(86) + "==", length: 41991032, date: new Date("2026-12-09T10:00:00Z") }).replaceAll('"/>', '"></enclosure>');
+  // The feed as publish.ts leaves it: the zip's item signed, then the whole feed, re-serialized, with Sparkle's block.
+  const content = Buffer.from(appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: sign(null, zip, pinned.privateKey).toString("base64"), length: zip.length, date: new Date("2026-12-10T10:00:00Z") }, before).replaceAll('"/>', '"></enclosure>'));
   const signedFeed = Buffer.concat([content, Buffer.from(`<!-- sparkle-signatures:\nedSignature: ${sign(null, content, pinned.privateKey).toString("base64")}\nlength: ${content.length}\n-->\n`)]).toString("utf8");
   const files: Record<string, Uint8Array | string> = {
     [`Taskbox-${tag}.zip`]: zip,
     [`Taskbox-${tag}.pkg`]: "the pkg",
-    "appcast.xml": o.feed ?? (o.feedSigned ? signedFeed : undefined) ?? appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: "", length: zip.length, date: new Date("2026-12-10T10:00:00Z") }),
+    "appcast.xml": o.feed ?? (o.feedSigned ? signedFeed : undefined) ?? appcast({ version, zip: `Taskbox-${tag}.zip`, edSignature: "", length: zip.length, date: new Date("2026-12-10T10:00:00Z") }, before),
   };
   const calls: string[][] = [];
   const said: string[] = [];
@@ -114,7 +116,7 @@ export function publishWorld(o: World = {}) {
     return ok();
   };
 
-  // sign_update: an archive's line, or the feed signed in place with Sparkle's block; --verify checks the feed.
+  // sign_update: an archive's line, or the feed re-serialized and signed in place with Sparkle's block; --verify checks the feed.
   const signUpdate = async (a: string[]): Promise<Run> => {
     calls.push(["sign_update", ...a]);
     const file = a.at(-1)!;
@@ -122,7 +124,8 @@ export function publishWorld(o: World = {}) {
     if (a[0] === "--verify") return feedSignedBy(bytes, signer.pub) ? ok("") : no("Error: the signature is invalid");
     if (file.endsWith(".xml")) {
       const at = bytes.lastIndexOf("<!-- sparkle-signatures:");
-      const content = at < 0 ? bytes : bytes.subarray(0, at);
+      // sign_update re-serializes the feed with XMLDocument (addSignWarningToAppcast): an empty enclosure gets a close tag.
+      const content = at < 0 ? Buffer.from(bytes.toString("utf8").replaceAll('"/>', '"></enclosure>')) : bytes.subarray(0, at);
       const s = sign(null, content, signer.privateKey).toString("base64");
       writeFileSync(file, Buffer.concat([content, Buffer.from(`<!-- sparkle-signatures:\nedSignature: ${s}\nlength: ${content.length}\n-->\n`)]));
       return ok(`<!-- Updated signature inside ${file} -->\n`);
