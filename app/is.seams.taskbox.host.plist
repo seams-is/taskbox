@@ -4,7 +4,9 @@
 <dict>
   <!-- taskbox-host (app/Host/main.swift): the helper host jobs reach their account through. Taskbox.app registers
        it with SMAppService.daemon once host jobs are offered; the person allows it once in Login Items. launchd
-       starts it, as root, on the first connection to the socket, and it takes no arguments. -->
+       starts it, as root, on the first connection to the socket, and it takes no arguments. app/build.sh adds
+       SpawnConstraint once the helper is signed: launchd starts only code with the helper's signing identifier
+       and the signing team. -->
   <key>Label</key><string>is.seams.taskbox.host</string>
   <key>BundleProgram</key><string>Contents/Helpers/taskbox-host</string>
   <key>AssociatedBundleIdentifiers</key><array><string>is.seams.taskbox</string></array>

@@ -81,8 +81,6 @@ printf 'let helperVersion = "%s"\n' "$bundle_version" > "$out/host/Version.swift
 cp "$here/Host/main.swift" "$out/host/main.swift"
 /usr/bin/xcrun swiftc "${host_flags[@]}" -o "$app/Contents/Helpers/taskbox-host" "$out/host/main.swift" "$out/host/Version.swift"
 rm -rf "$out/host"
-sed -e "s/is\.seams\.taskbox\.host/$id.host/g" -e "s/<string>is\.seams\.taskbox</<string>$id</" \
-  "$here/is.seams.taskbox.host.plist" > "$app/Contents/Library/LaunchDaemons/$id.host.plist"
 sed -e "s/<string>VERSION</<string>$version</" -e "/CFBundleVersion/s/<string>$version</<string>$bundle_version</" -e "s/<string>is\.seams\.taskbox</<string>$id</" -e "/CFBundle\(Display\)\{0,1\}Name/s/<string>Taskbox</<string>$name</" \
   "$here/Info.plist" > "$app/Contents/Info.plist"
 # A dev build has no feed: Updates.swift starts Sparkle only in an app that names one.
@@ -129,6 +127,22 @@ done
 # The helper's identifier stays the same in every release: macOS lets only code with the registered helper's
 # designated requirement (this identifier and the team) start as it.
 /usr/bin/codesign --force --options runtime "${sign[@]}" --identifier "$id.host" "$app/Contents/Helpers/taskbox-host"
+# Its plist, with the spawn constraint launchd checks before it starts the helper as root: this identifier and the
+# signing team, so no other code put at the helper's path runs as root. An ad hoc build has no team, so its
+# constraint names the helper's own code directory hash instead.
+host_plist="$app/Contents/Library/LaunchDaemons/$id.host.plist"
+sed -e "s/is\.seams\.taskbox\.host/$id.host/g" -e "s/<string>is\.seams\.taskbox</<string>$id</" "$here/is.seams.taskbox.host.plist" > "$host_plist"
+host_sig=$(/usr/bin/codesign -dvvv "$app/Contents/Helpers/taskbox-host" 2>&1)
+host_team=$(printf '%s\n' "$host_sig" | sed -n 's/^TeamIdentifier=\([A-Z0-9]\{10\}\)$/\1/p')
+/usr/bin/plutil -insert SpawnConstraint -dictionary "$host_plist"
+/usr/bin/plutil -insert SpawnConstraint.signing-identifier -string "$id.host" "$host_plist"
+if [ -n "$host_team" ]; then
+  /usr/bin/plutil -insert SpawnConstraint.team-identifier -string "$host_team" "$host_plist"
+else
+  host_cdhash=$(printf '%s\n' "$host_sig" | sed -n 's/^CDHash=\([0-9a-f]\{40\}\)$/\1/p')
+  [ -n "$host_cdhash" ] || { echo "failed: codesign gave no CDHash for taskbox-host" >&2; exit 1; }
+  /usr/bin/plutil -insert SpawnConstraint.cdhash -data "$(printf '%s' "$host_cdhash" | /usr/bin/xxd -r -p | /usr/bin/base64)" "$host_plist"
+fi
 if [ "${sign[*]}" = "--sign -" ]; then /usr/bin/codesign --force "${sign[@]}" "$app"
 else /usr/bin/codesign --force --options runtime "${sign[@]}" ${app_ents[@]+"${app_ents[@]}"} "$app"; fi
 /usr/bin/codesign --verify --deep --strict "$app"
