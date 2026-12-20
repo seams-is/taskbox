@@ -34,9 +34,10 @@ const RSS_RISE = LONG ? 10e6 : Infinity;
 // 40 ms of its own CPU time (median): the engine's steps over the 5,000-item model and the saves. The long soak
 // bounds that CPU time, not the wall-clock wait: on CI's shared runners the wait's median ran 51-292 ms (61-154
 // over the last nine runs) from machine noise alone, while on taskbox's test VM wall-clock and CPU both came to
-// 39-42 ms in six runs. A blocked loop or a start that got slower costs CPU and is caught; a busy neighbour
+// 39-42 ms in six runs; on CI's first run of this check 61 ms of CPU for 62 of wall-clock, and 76 for 98 in the loaded short soak (CPU runs at or under the wait). The limit, 150 ms, is
+// above every CI median seen and 3.5 times the VM's. A blocked loop or a start that got slower costs CPU and is caught; a busy neighbour
 // is not. The wall-clock wait is still printed. Checked only with TASKBOX_SOAK=1.
-const START_MS = 100;
+const START_MS = 150;
 
 interface Sample {
   turn: number;
