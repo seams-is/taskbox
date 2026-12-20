@@ -3,7 +3,7 @@
 # as app/build.sh signs the engine (hardened runtime; with IDENTITY a Developer ID and a secure timestamp, else ad
 # hoc), but with no entitlement, as Go needs no JIT; codesign --verify --strict must take it. Then its caller check
 # (the Security framework through cgo) runs on each architecture this Mac can run: signed with IDENTITY, taskbox's
-# team requirement must pass; ad hoc, it must be refused with errSecCSReqFailed and an identifier requirement pass.
+# team requirement must pass; ad hoc, it must be refused with errSecCSReqFailed and its own identifier pass.
 # --notarize sends BIN to Apple with a minimal app around a copy of it (NOTARY_KEY_FILE, NOTARY_KEY_ID and
 # NOTARY_ISSUER, as release/build.sh), staples the app, and needs spctl to accept the app and codesign's online
 # check to find BIN's ticket. Signs BIN in place; prints what it proved, one line each.
@@ -27,7 +27,7 @@ if [ -n "${IDENTITY:-}" ]; then sign=(--timestamp --sign "$IDENTITY"); else sign
 codesign --force --options runtime "${sign[@]}" "$BIN"
 codesign --verify --strict --verbose=2 "$BIN"
 info=$(codesign --display --verbose=4 "$BIN" 2>&1)
-grep -q '^CodeDirectory .*flags=0x10000(runtime)' <<<"$info" || fail "the signature has no hardened runtime: $info"
+grep -q '^CodeDirectory .*flags=0x[0-9a-f]*([a-z,]*runtime' <<<"$info" || fail "the signature has no hardened runtime: $info"
 [ -z "$(codesign --display --entitlements - --xml "$BIN" 2>/dev/null)" ] || fail "the signature carries entitlements; Go needs none."
 if [ -n "${IDENTITY:-}" ]; then
   grep -q "^Authority=Developer ID Application: .*($TEAM)\$" <<<"$info" || fail "it isn't signed with team $TEAM's Developer ID: $info"
@@ -51,7 +51,7 @@ check_caller() { # BIN ARCH: the caller check run on itself, as the signature sa
     if out=$(arch "-$2" "$1" self-test caller team 2>&1); then fail "an ad hoc build met taskbox's team requirement: $out"; fi
     grep -q 'OSStatus -67050' <<<"$out" || fail "the team requirement was refused, but not as errSecCSReqFailed: $out"
     echo "refused as it should be: $out"
-    arch "-$2" "$1" self-test caller '=identifier "taskbox"'
+    arch "-$2" "$1" self-test caller "=identifier \"$(codesign --display "$1" 2>&1 | sed -n 's/^Identifier=//p')\""
   fi
 }
 for a in "${archs[@]}"; do
