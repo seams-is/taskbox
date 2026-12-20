@@ -82,8 +82,9 @@ function run(o: { args?: string[]; env?: Record<string, string>; answers?: (f: {
 // either required or named here as not, so the ruleset never lags CI. A required check is a job's name, which is its id
 // while the job sets no name of its own.
 describe("main's required checks and ci.yml", () => {
-  // Jobs that run on a PR and deliberately don't gate it: timing budgets and the long soak.
-  const NOT_REQUIRED = ["bench", "soak"];
+  // Jobs that run on a PR and deliberately don't gate it: timing budgets, the long soak, and the Go port until its
+  // engine ships (required then, by setup-github.sh's REQUIRED_CHECKS).
+  const NOT_REQUIRED = ["bench", "soak", "go"];
   const root = join(import.meta.dir, "..");
   const required = (/^REQUIRED_CHECKS="([^"]*)"$/m.exec(readFileSync(join(root, "release", "setup-github.sh"), "utf8"))?.[1] ?? "").split(" ").filter(Boolean).sort();
   const ci = Bun.YAML.parse(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8")) as { jobs: Record<string, { name?: string; if?: string }> };

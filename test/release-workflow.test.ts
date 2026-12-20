@@ -79,6 +79,7 @@ describe("the release workflow", () => {
   test("each secret is read by the one step that needs it, and none is a Sparkle key", () => {
     expect(Object.keys(named("signing keychain").env!)).toEqual(["DEVELOPER_ID_P12", "DEVELOPER_ID_P12_PASSWORD"]);
     expect(Object.keys(named("notarized").env!)).toEqual(["NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER", "DEVELOPER_ID_PROFILE"]);
+    expect(Object.keys(named("Go stage 0").env!)).toEqual(["GH_TOKEN", "NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER"]);
     for (const s of steps) if (s.run?.includes("set -x")) throw new Error("a step traces its commands, secrets and all");
     for (const { f, text } of flows) expect({ f, sparkleKey: /SPARKLE_ED_KEY|ed-key-file|sign_update/.test(text) }).toEqual({ f, sparkleKey: false });
     expect(read("release/setup-github.sh")).not.toContain("SPARKLE_ED_KEY");
@@ -92,6 +93,20 @@ describe("the release workflow", () => {
     expect(named("The release").run).toContain('flags=(--draft --verify-tag');
     expect(named("The release").run).toContain('[[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)');
     expect(steps.some((s) => s.uses?.includes("pages"))).toBe(false);
+  });
+
+  // Go stage 0 proves the release path for a Go binary without touching the release: last, after the draft, with no
+  // token, never failing the run, and off the release's own output folder.
+  test("Go stage 0 runs last, after the draft, with no token, and can't fail the run or touch what ships", () => {
+    const go = named("Go stage 0") as Step & { "continue-on-error"?: boolean; "timeout-minutes"?: number };
+    expect(steps.at(-1)).toBe(go);
+    expect(steps.indexOf(go)).toBeGreaterThan(steps.indexOf(named("The release")));
+    expect(go["continue-on-error"]).toBe(true);
+    expect(go["timeout-minutes"]).toBeLessThanOrEqual(15);
+    expect(go.env!.GH_TOKEN).toBe("");
+    expect(go.run).toContain('go/stage0-proof.sh "$dir/taskbox" --notarize');
+    expect(go.run).not.toContain("RUNNER_TEMP/out");
+    expect(go.run).not.toMatch(/\bgh\b/);
   });
 });
 

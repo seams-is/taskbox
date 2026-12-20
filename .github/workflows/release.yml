@@ -22,7 +22,7 @@ jobs:
   release:
     if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 105 # 90 for the release, 15 more for Go stage 0 after it
     environment: release
     permissions:
       contents: write
@@ -106,3 +106,31 @@ jobs:
             echo '```'
             printf '\nA draft: run `bun release/publish.ts %s` in Terminal, from an up-to-date clone, to check it, sign it and publish it.\n' "$VERSION"
           } >> "$GITHUB_STEP_SUMMARY"
+      # Stage 0 of the Go port, never shipped: taskbox in Go (go/) built universal, signed with the Developer ID,
+      # notarized, and checked by codesign and Gatekeeper (go/stage0-proof.sh). It runs only after the draft is made,
+      # with no GitHub token, reads only the notary key, and can't fail the run (continue-on-error), so the draft and
+      # tag.ts see the run as they would without it. A failure is an error annotation on the run and a line in its
+      # summary. It goes once the Go engine ships through release/build.sh.
+      - name: Go stage 0, not shipped (Developer ID, notarized, Gatekeeper)
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        env:
+          GH_TOKEN: ''
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          export NOTARY_KEY_FILE="$RUNNER_TEMP/go-notary.p8"
+          (umask 077 && printf '%s\n' "$NOTARY_KEY" > "$NOTARY_KEY_FILE")
+          trap 'rm -f "$NOTARY_KEY_FILE"' EXIT
+          dir="$RUNNER_TEMP/go-stage0"
+          mkdir -p "$dir"
+          if XDG_CACHE_HOME="$RUNNER_TEMP" go/build.sh "$dir" && go/stage0-proof.sh "$dir/taskbox" --notarize 2>&1 | tee "$dir/proof.txt"; then
+            { echo "### Go stage 0: proved (not shipped)"; echo; echo '```'; grep '^proved: ' "$dir/proof.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Go stage 0 (not shipped) failed: the log of this step says where. The draft release is unaffected."
+            { echo "### Go stage 0: FAILED (not shipped; the draft is unaffected)"; echo; echo '```'; grep '^proved: \|failed' "$dir/proof.txt" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
