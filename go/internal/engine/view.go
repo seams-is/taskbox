@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -546,7 +547,7 @@ func newer(a, b string) (later, ok bool) {
 		for i := 1; i <= 3; i++ {
 			out[i-1], _ = strconv.ParseFloat(m[i], 64)
 		}
-		out[3] = 1e308 * 10 // Infinity: a release after its rcs
+		out[3] = math.Inf(1) // a release after its rcs
 		if m[4] != "" {
 			out[3], _ = strconv.ParseFloat(m[4], 64)
 		}

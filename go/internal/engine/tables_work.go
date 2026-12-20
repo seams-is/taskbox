@@ -232,7 +232,7 @@ func itemRows() []Row {
 				}
 				wait := int64(NO_ROOM_MAX_MS)
 				if tries-1 < 4 {
-					wait = min(NO_ROOM_MS<<(tries-1), NO_ROOM_MAX_MS)
+					wait = min(int64(NO_ROOM_MS)<<(tries-1), NO_ROOM_MAX_MS)
 				}
 				it.NoRoom = &NoRoom{Why: why, Tries: tries, Until: c.now + wait}
 				it.Reason = why
