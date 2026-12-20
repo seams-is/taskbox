@@ -1,7 +1,8 @@
 #!/bin/sh
 # The VM self-test, on the Mac: sh selftest-mac.sh IMAGE TART, from the kit's folder, as the account that
 # runs the Mac's VMs (it holds Tart and the pulled image). release/selftest.sh sends the kit and runs this
-# over ssh; nothing is installed on the Mac, and the kit's folder is removed at the end.
+# over ssh; nothing is installed on the Mac but the image's SIP-on copy (selftest-sip.sh), and the kit's folder
+# is removed at the end.
 #
 # The slot: macOS runs two macOS VMs at once, and the Mac's jobs use them. The self-test pauses the Mac
 # (taskbox pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the Mac at
@@ -109,12 +110,17 @@ while :; do
 done
 echo "done: a macOS VM slot is free"
 
-# 3. One fresh VM per mode, from the pinned image; each deleted before the next.
+# 3. One fresh VM per mode, from the pinned image (the helper's from its SIP-on copy, selftest-sip.sh); each
+# deleted before the next.
 result=0
-for mode in fresh upgrade; do
+for mode in fresh upgrade helper; do
+  from=$IMAGE
+  if [ $mode = helper ]; then
+    from=$(/bin/bash "$KIT/selftest-sip.sh" "$IMAGE" "$TART") || { echo "failed: the SIP-on copy of $IMAGE couldn't be made (above)"; result=1; continue; }
+  fi
   VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
-  echo "$mode: cloning $IMAGE"
-  "$TART" clone "$IMAGE" "$VM" || { echo "failed: Tart couldn't clone $IMAGE. Check IMAGE in the self-test settings; the Mac must have pulled it."; exit 1; }
+  echo "$mode: cloning $from"
+  "$TART" clone "$from" "$VM" || { echo "failed: Tart couldn't clone $from. Check IMAGE in the self-test settings; the Mac must have pulled it."; exit 1; }
   "$TART" run "$VM" --no-graphics --no-audio --no-clipboard --net-softnet > "$KIT/$mode-run.log" 2>&1 &
   RUN_PID=$!
   t=0
@@ -125,7 +131,7 @@ for mode in fresh upgrade; do
     /bin/sleep 5
   done
   echo "done: $mode VM started"
-  /usr/bin/tar -C "$KIT" -cf - versions app selftest-guest.sh | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
+  /usr/bin/tar -C "$KIT" -cf - versions app selftest-guest.sh selftest-allow.swift | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
   # In the background and waited for, so a ^C, a dropped ssh or the time limit acts at once.
   "$TART" exec "$VM" /bin/sh /tmp/kit/selftest-guest.sh "$mode" &
   wait $! || result=1

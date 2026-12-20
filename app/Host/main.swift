@@ -2,8 +2,8 @@
 // which holds nothing. Two roles in one small binary, chosen by who runs it:
 //
 // - As root, it is the daemon Taskbox.app registers with SMAppService (Contents/Library/LaunchDaemons). launchd
-//   starts it on the first connection to its socket; it hands each connection to a fresh copy of itself, with
-//   the connection as stdin, and exits after a minute with none. It reads no environment, and no arguments but the
+//   starts it on the first connection to its socket; it hands each connection to a fresh copy of itself, run from
+//   root's own copy of this binary (ownCopy), with the connection as stdin, and exits after a minute with none. It reads no environment, and no arguments but the
 //   one its own root copies pass (--as, see spawn and drop). It answers only the account recorded in the root-owned
 //   binding.json the pkg writes, makes the host-work account if it is missing, and runs one command as that
 //   account, with the caller's own stdin, stdout and stderr handed over the socket: root never reads job data.
@@ -14,6 +14,7 @@
 // Keep this file small: it is the only code of taskbox's that runs as root.
 import Darwin
 import Foundation
+import Security
 import SystemConfiguration
 
 #if TASKBOX_DEV
@@ -207,7 +208,7 @@ func ensureAccount() throws -> Account {
 //   into the account's own launchd domain. Started from this daemon, host work would share the system's, where it
 //   can reach the apps of the person at the screen, and macOS asks that person about it (an AppleEvents prompt).
 //   In the account's own domain the person's apps aren't there to reach.
-// - drop, in the copy of this binary launchctl runs there, still root: setgroups, setgid, setuid, each checked so
+// - drop, in the copy of this binary launchctl runs there (root's own copy, as serve runs from it), still root: setgroups, setgid, setuid, each checked so
 //   root can't come back, then the command. The exec disclaims responsibility, so macOS never counts host work as
 //   Taskbox.app's own.
 func spawn(_ a: Account, _ argv: [String], _ fds: [Int32]) -> pid_t {
@@ -279,8 +280,42 @@ func receiveFDs(_ sock: Int32) -> [Int32]? {
   }
 }
 
-// The listener, as launchd starts it: each connection is served by a fresh copy of this binary with the
-// connection as its stdin and nothing else open, so nothing carries from one caller to the next.
+// Root's own copy of this binary, which every copy below runs from: the app is its person's, so anything running as
+// them could put another file where this one was, and launchd's spawn constraint (app/build.sh) checks only the
+// listener launchd starts. The copy is believed only if its code directory hash is the one the kernel holds for
+// this process, and its signature holds.
+let ownCopy = "\(ownFolder)/taskbox-host"
+@_silgen_name("csops") func csops(_ pid: pid_t, _ ops: UInt32, _ addr: UnsafeMutableRawPointer?, _ size: Int) -> Int32
+let csOpsCDHash: UInt32 = 5 // CS_OPS_CDHASH, xnu bsd/sys/codesign.h
+func cdhash(of path: String) -> Data? {
+  var code: SecStaticCode?
+  var info: CFDictionary?
+  guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code,
+    SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), nil) == errSecSuccess,
+    SecCodeCopySigningInformation(code, [], &info) == errSecSuccess
+  else { return nil }
+  return (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
+}
+func makeOwnCopy(from me: String) -> Bool {
+  var running = [UInt8](repeating: 0, count: 20)
+  var s = stat()
+  if lstat(ownFolder, &s) != 0 { mkdir(ownFolder, 0o755) }
+  guard csops(getpid(), csOpsCDHash, &running, running.count) == 0, rootsOnly(ownFolder), let data = FileManager.default.contents(atPath: me) else { return false }
+  let tmp = "\(ownCopy).new"
+  unlink(tmp)
+  let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o755)
+  guard fd >= 0 else { return false }
+  let wrote = data.withUnsafeBytes { write(fd, $0.baseAddress!, data.count) }
+  close(fd)
+  guard wrote == data.count, cdhash(of: tmp) == Data(running), rename(tmp, ownCopy) == 0 else {
+    unlink(tmp)
+    return false
+  }
+  return true
+}
+
+// The listener, as launchd starts it: each connection is served by a fresh copy of this binary (root's own copy)
+// with the connection as its stdin and nothing else open, so nothing carries from one caller to the next.
 @_silgen_name("launch_activate_socket")
 func activateSocket(_ name: UnsafePointer<CChar>, _ fds: UnsafeMutablePointer<UnsafeMutablePointer<Int32>?>, _ count: UnsafeMutablePointer<Int>) -> Int32
 func listen() -> Never {
@@ -288,8 +323,11 @@ func listen() -> Never {
   var count = 0
   guard activateSocket("Listener", &fds, &count) == 0, count >= 1, let fds else { exit(1) }
   let listener = fds[0]
-  var me = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-  guard proc_pidpath(getpid(), &me, UInt32(me.count)) > 0 else { exit(1) }
+  var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+  guard proc_pidpath(getpid(), &path, UInt32(path.count)) > 0,
+    makeOwnCopy(from: String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+  else { exit(1) }
+  let me = ownCopy
   let argv: [UnsafeMutablePointer<CChar>?] = [strdup(me), nil]
   let envp: [UnsafeMutablePointer<CChar>?] = [nil]
   let kq = kqueue()

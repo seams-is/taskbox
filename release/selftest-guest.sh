@@ -2,10 +2,13 @@
 # The VM self-test, inside a fresh macOS VM: sh selftest-guest.sh fresh|upgrade, from the kit's folder
 # (selftest-kit.ts collected the release run's pkgs into it; selftest-mac.sh copied it in). It runs as the image's user, the one logged in at
 # the VM's screen, which needs sudo without a password. sudo installer stands in for the person who opens the
-# pkg and approves it in Installer.app; nothing after that uses sudo.
+# pkg and approves it in Installer.app; after that only scenario 8's own checks use sudo.
 #   fresh:   1 the candidate's pkg on a fresh Mac, 4 commands, 6 the user's environment, 7 Remove
 #   upgrade: the last published release installed from its pkg and set up, then 2 the candidate's pkg
 #            over it, the agent restarting on the new app by itself, 4 commands
+#   helper:  in a VM with SIP on (selftest-sip.sh), 8 the host helper: the candidate's pkg offering host jobs,
+#            the helper allowed in Login Items and answering, then another binary in its place refused by
+#            macOS (its spawn constraint), and the helper back
 # The pkgs are the release run's own, Developer ID signed and notarized; the guest checks that too.
 # Every step prints done or failed; a failed step prints what to do and the end of its log. The last line
 # is "selftest MODE: passed" or "selftest MODE: failed".
@@ -118,8 +121,10 @@ placed_right() {
 # The agent answers once the app has registered it: the postinstall opens the app, and the CLI does if not.
 agent_answers() {
   end=$(($(/bin/date +%s) + 120))
-  until tb_view > /dev/null; do [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox didn't answer within 2 minutes of the install"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }; /bin/sleep 2; done
-  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1 || { echo "launchd has no is.seams.taskbox.agent"; return 1; }
+  until tb_view > /dev/null && /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1; do
+    [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox didn't answer from launchd's is.seams.taskbox.agent within 2 minutes of the install"; /bin/cat "$LOGS/agent.print"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }
+    /bin/sleep 2
+  done
   # SMAppService's record names the program inside the app's bundle, by bundle ID and relative path.
   { /usr/bin/grep -q "managed_by = com.apple.xpc.ServiceManagement" "$LOGS/agent.print" && /usr/bin/grep -q "program identifier = Contents/Helpers/taskbox" "$LOGS/agent.print" &&
     /usr/bin/grep -q "parent bundle identifier = is.seams.taskbox$" "$LOGS/agent.print"; } || { echo "the agent doesn't run from the app:"; /usr/bin/head -n 30 "$LOGS/agent.print"; return 1; }
@@ -178,8 +183,97 @@ removed_all() {
   [ $ok -eq 0 ] && echo "Remove took away the app, the agent, the CLI link, Softnet, the account record, the receipt and this account's files"
   return $ok
 }
+# Scenario 8: the host helper runs as root only as itself. app/build.sh writes a spawn constraint into its plist
+# (its signing identifier and team); macOS enforces launch constraints only with SIP on.
+HELPER_LABEL=is.seams.taskbox.host
+SWAPPED=/tmp/taskbox-selftest-swapped
+sip_on() {
+  /usr/bin/csrutil status
+  /usr/bin/csrutil status | /usr/bin/grep -q 'status: enabled' || { echo "SIP is off in this VM, so macOS doesn't enforce launch constraints and scenario 8 would prove nothing"; return 1; }
+}
+# Offering host jobs asks for Touch ID or the password in Taskbox's dialog: the image's known password, PASSWORD
+# (admin by default), typed as a person types it, as selftest-person.sh does.
+# What a person does at the screen, by accessibility (selftest-allow.swift).
+person_tool() { [ -x "$KIT/allow" ] || /usr/bin/xcrun swiftc -O -o "$KIT/allow" "$KIT/selftest-allow.swift"; }
+set_up_host() {
+  person_tool || return 1
+  "$TB" setup --offer host --yes --later & s=$!
+  for _ in $(/usr/bin/seq 60); do /usr/bin/pgrep -x coreautha > /dev/null && break; /bin/sleep 1; done
+  /bin/sleep 3
+  printf '%s\n' "${PASSWORD:-admin}" | "$KIT/allow" type
+  wait $s
+}
+# helper_answers SECONDS: the helper's own client (a copy, so it works while the app's binary is swapped).
+# The client, given at most 20 seconds: with the helper refused, its socket is still there but nothing answers.
+helper_status() {
+  "$KIT/helper.good" status & c=$!
+  ( /bin/sleep 20; kill $c 2>/dev/null ) & w=$!
+  wait $c; r=$?
+  kill $w 2>/dev/null
+  return $r
+}
+helper_answers() {
+  end=$(($(/bin/date +%s) + $1))
+  until helper_status; do [ "$(/bin/date +%s)" -gt $end ] && return 1; /bin/sleep 5; done
+}
+helper_constraint() {
+  p="$APP/Contents/Library/LaunchDaemons/$HELPER_LABEL.plist"
+  /usr/bin/plutil -p "$p" | /usr/bin/sed -n '/SpawnConstraint/,/}/p'
+  [ "$(/usr/bin/plutil -extract SpawnConstraint.signing-identifier raw -o - "$p" 2>&1)" = "$HELPER_LABEL" ] || { echo "the helper's plist doesn't require the signing identifier $HELPER_LABEL"; return 1; }
+  team=$(/usr/bin/codesign -dvv "$HELPER" 2>&1 | /usr/bin/sed -n 's/^TeamIdentifier=\([A-Z0-9]\{10\}\)$/\1/p')
+  if [ -n "$team" ]; then
+    [ "$(/usr/bin/plutil -extract SpawnConstraint.team-identifier raw -o - "$p" 2>&1)" = "$team" ] || { echo "the helper's plist doesn't require its team, $team"; return 1; }
+  elif [ "$CANDIDATE_SIGNED" = 1 ]; then echo "the candidate's helper has no Team ID"; return 1; fi
+  /bin/cp "$HELPER" "$KIT/helper.good"
+}
+# As a person allows it: Login Items, the switch for the app's row (its developer's name, or the app's when unsigned).
+# The admin approval Login Items asks for is set to allow in this throwaway VM, as sudo installer stands in for Installer.
+helper_allow() {
+  for r in $(/usr/bin/sudo -n /usr/bin/sqlite3 /var/db/auth.db "select name from rules where name like 'com.apple.ServiceManagement.%' or name like 'com.apple.backgroundtaskmanagement.%' or name = 'system.preferences'"); do
+    /usr/bin/sudo -n /usr/bin/security authorizationdb write "$r" allow > /dev/null 2>&1 || { echo "couldn't set $r"; return 1; }
+  done
+  row=$(/usr/bin/codesign -dvv "$APP" 2>&1 | /usr/bin/sed -n 's/^Authority=Developer ID Application: \(.*\) ([A-Z0-9]*)$/\1/p')
+  [ -n "$row" ] || row=$(/usr/bin/basename "$APP" .app)
+  person_tool || return 1
+  /usr/bin/open "x-apple.systempreferences:com.apple.LoginItems-Settings.extension" || return 1
+  "$KIT/allow" switch "$row" || return 1
+  helper_answers 120 || { echo "the helper didn't answer within 2 minutes of being allowed"; return 1; }
+}
+# Another binary, ad hoc signed with the helper's identifier, put where the helper was. While the helper runs, its
+# copies come from root's own copy (app/Host/main.swift), so it still answers; once it has stopped, launchd mustn't
+# start the other binary (the spawn constraint). Neither may ever run it.
+swapped_refused() {
+  printf '#include <stdio.h>\n#include <unistd.h>\nint main(void){FILE*f=fopen("%s","a");if(f)fprintf(f,"uid %%d\\n",getuid());return 0;}\n' "$SWAPPED" > "$KIT/swapped.c"
+  /usr/bin/clang -o "$KIT/swapped" "$KIT/swapped.c" || return 1
+  /usr/bin/codesign --force --sign - --identifier "$HELPER_LABEL" --options runtime "$KIT/swapped" || return 1
+  helper_answers 10 > /dev/null || { echo "the helper wasn't running before the swap"; return 1; }
+  /bin/rm -f "$HELPER" && /bin/cp "$KIT/swapped" "$HELPER" || return 1
+  helper_answers 10 || { echo "with another binary in its place, the running helper stopped answering"; return 1; }
+  [ ! -e "$SWAPPED" ] || { echo "the running helper ran the other binary: $(/bin/cat "$SWAPPED")"; return 1; }
+  echo "while it runs, the helper runs only its own copy"
+  since=$(/bin/date '+%Y-%m-%d %H:%M:%S')
+  /usr/bin/sudo -n /usr/bin/pkill -9 -f "Contents/Helpers/taskbox-host\$" 2>/dev/null
+  /bin/sleep 1
+  helper_status && { echo "launchd started the helper with another binary in its place"; return 1; }
+  [ ! -e "$SWAPPED" ] || { echo "launchd ran the other binary: $(/bin/cat "$SWAPPED")"; return 1; }
+  /bin/sleep 2
+  seen=$(/usr/bin/sudo -n /usr/bin/log show --style compact --start "$since" --predicate 'eventMessage CONTAINS "Launch Constraint Violation (enforcing)"' | /usr/bin/grep "taskbox-host")
+  [ -n "$seen" ] || { echo "macOS logged no launch constraint violation for the helper"; return 1; }
+  printf '%s\n' "$seen" | /usr/bin/tail -n 2
+  echo "once stopped, macOS refused to start the other binary"
+}
+# The helper back: once refused, launchd keeps the service failed until root boots it out, and the app registers
+# it again (once, a minute after the helper stops answering). Booted out each minute for 4 minutes.
+helper_back() {
+  /bin/rm -f "$HELPER" && /bin/cp "$KIT/helper.good" "$HELPER" || return 1
+  for _ in 1 2 3 4; do
+    /usr/bin/sudo -n /bin/launchctl bootout "system/$HELPER_LABEL" 2>/dev/null
+    helper_answers 60 && return 0
+  done
+  echo "the helper didn't answer within 4 minutes of being put back"; return 1
+}
 MODE=${1:-}
-case "$MODE" in fresh|upgrade) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade"; exit 2 ;; esac
+case "$MODE" in fresh|upgrade|helper) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade|helper"; exit 2 ;; esac
 KIT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 LOGS="$KIT/logs/$MODE"
 /bin/mkdir -p "$LOGS"
@@ -187,6 +281,10 @@ read -r CANDIDATE APPFROM < "$KIT/versions"
 FAILED=0
 FIX_BUG="This is a bug in the release: fix it and build a new candidate."
 CAND_PKG=$(/bin/ls "$KIT"/app/candidate/Taskbox-v*.pkg)
+HELPER="$APP/Contents/Helpers/taskbox-host"
+# A release candidate's pkg is signed; SELFTEST_UNSIGNED=1 tries the scenarios with a local unsigned build.
+CANDIDATE_SIGNED=1
+[ "${SELFTEST_UNSIGNED:-}" = 1 ] && CANDIDATE_SIGNED=0
 /usr/bin/sudo -n /usr/bin/true || { say "selftest $MODE: failed: the image's user needs sudo without a password"; exit 1; }
 
 case "$MODE" in
@@ -215,6 +313,15 @@ upgrade)
     else
       say "scenario 4: not run, since the update failed"
     fi
+  fi ;;
+helper)
+  say "selftest helper: v$CANDIDATE's host helper, with SIP on"
+  say "scenario 8: the host helper"
+  if step sip "The VM must have SIP on: check selftest-sip.sh's image." sip_on && step install "$FIX_BUG" pkg_install "$CAND_PKG" && HELPER="$APP/Contents/Helpers/taskbox-host" && step agent "$FIX_BUG" agent_answers && step setup-host "$FIX_BUG" set_up_host && step constraint "$FIX_BUG The helper's plist must carry the spawn constraint app/build.sh writes." helper_constraint && step allow "$FIX_BUG" helper_allow; then
+    step swapped "$FIX_BUG Another binary in the helper's place must never run as root." swapped_refused
+    step back "$FIX_BUG" helper_back
+  else
+    say "scenario 8: the swap not tried, since the helper isn't running"
   fi ;;
 esac
 if [ $FAILED -eq 0 ]; then say "selftest $MODE: passed"; exit 0; fi

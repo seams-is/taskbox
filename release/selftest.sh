@@ -4,7 +4,8 @@
 # It downloads the draft's pkg and the last published release's pkg (selftest-kit.ts, with gh as publish.ts uses it:
 # the pkgs the release run signed and notarized, nothing built or signed here), sends them over ssh to the Mac
 # with selftest-mac.sh, which runs them in fresh macOS VMs from the pinned image (selftest-guest.sh) and always
-# deletes the VMs. Nothing is installed on the Mac.
+# deletes the VMs. The host helper's scenario runs in a copy of that image with SIP on, which the Mac keeps as a
+# local VM (selftest-sip.sh). Nothing is installed on the Mac.
 # Settings, asked for once and kept in ~/.config/taskbox/selftest:
 #   MAC    the ssh address of the account that runs the Mac's VMs, as ACCOUNT@HOST
 #   IMAGE  the pinned macOS image, NAME@sha256:DIGEST, which that account has pulled
@@ -56,7 +57,7 @@ trap '/bin/rm -rf "$WORK"' EXIT
     echo "selftest v$VERSION: failed: the pkgs couldn't be collected (above)"
     exit 1
   fi
-  /bin/cp "$HERE/selftest-mac.sh" "$HERE/selftest-guest.sh" "$WORK/kit/"
+  /bin/cp "$HERE/selftest-mac.sh" "$HERE/selftest-guest.sh" "$HERE/selftest-sip.sh" "$HERE/selftest-keys.swift" "$HERE/selftest-allow.swift" "$WORK/kit/"
   echo "sending the kit to $MAC ..."
   RUN="taskbox-selftest-kit-$(/bin/date +%s)-$$"
   if ! /usr/bin/tar -C "$WORK/kit" -czf - . | /usr/bin/ssh -o BatchMode=yes "$MAC" "/bin/mkdir -m 700 \"\$HOME/$RUN\" && /usr/bin/tar -xzf - -C \"\$HOME/$RUN\""; then

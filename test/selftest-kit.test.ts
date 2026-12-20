@@ -66,7 +66,7 @@ describe("the kit", () => {
 });
 
 describe("the scripts", () => {
-  for (const f of ["selftest.sh", "selftest-mac.sh", "selftest-guest.sh", "selftest-net.sh", "selftest-net-guest.sh"]) {
+  for (const f of ["selftest.sh", "selftest-mac.sh", "selftest-guest.sh", "selftest-sip.sh", "selftest-net.sh", "selftest-net-guest.sh"]) {
     test(`${f} parses`, () => {
       expect(spawnSync("/bin/sh", ["-n", join(REPO, "release", f)]).status).toBe(0);
     });
