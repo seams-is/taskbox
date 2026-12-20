@@ -262,7 +262,7 @@ func commandFor(action string, w where) string {
 	switch action {
 	case "Connect GitHub", "Reconnect GitHub": // not copy: action names
 		return say("diagnose.connect-github")
-	case "Open installer": // not copy: an action name
+	case "Open installer", "Reinstall Taskbox": // not copy: action names
 		if w.sshVersion != "" {
 			return say("diagnose.open-installer-ssh", "repo", releasesRepo, "version", w.sshVersion)
 		}

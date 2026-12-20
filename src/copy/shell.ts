@@ -116,6 +116,7 @@ export const SHELL = {
   "host.github-unwired": { kind: "bug", text: "Connect GitHub isn't wired here. This is {BUG}." },
   // Host work, in its own account through Taskbox's helper (work/hostwork.ts).
   "hostwork.unreachable": { kind: "fix", text: "Taskbox's helper isn't allowed to run, so host jobs wait: open System Settings, General, Login Items & Extensions, and turn on Taskbox under App Background Activity" },
+  "hostwork.not-started": { kind: "fix", text: "macOS refused to start Taskbox's helper because its file was changed, so host jobs wait: reinstall Taskbox to restore it, from the Taskbox pkg" },
   "hostwork.name-taken": { kind: "fix", text: "an account named {name} is already on this Mac, and taskbox didn't make it, so host jobs wait: rename or delete it in System Settings, Users & Groups, or change this Mac's local hostname in System Settings, General, Sharing" },
   "hostwork.no-id": { kind: "fix", text: "every user ID from 400 to 499 is taken, so taskbox can't make the hidden account host jobs run in: delete an account you don't use in System Settings, Users & Groups" },
   "hostwork.home": { kind: "fix", text: "{path} isn't a folder only the host-work account can open, so host jobs wait: delete it in Finder (an admin's name and password), and taskbox makes it again" },

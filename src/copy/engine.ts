@@ -217,6 +217,7 @@ export const ENGINE = {
   "check.clock": { kind: "fix", text: "a clock is off by more than 5 min: on the Mac whose clock is wrong, open System Settings, General, Date & Time, and turn on Set time and date automatically" },
   "check.tls-key": { kind: "fix", text: "this Mac's TLS key couldn't be read, so pairing and talking directly by address are off; Tailscale is unaffected. Make a new TLS key to set it aside and start again" },
   "check.host-helper": { kind: "fix", text: "host jobs run in a hidden account taskbox makes, through Taskbox's helper, which macOS asks you to allow once: open System Settings, General, Login Items & Extensions, and turn on Taskbox under App Background Activity (an admin's name and password)" },
+  "check.host-start": { kind: "fix", text: "macOS refused to start Taskbox's helper because its file was changed, so host jobs wait: reinstall Taskbox to restore it" },
   "check.host-account": { kind: "fix", text: "Taskbox's helper couldn't get the hidden account host jobs run in ready, so host jobs wait: taskbox log says why and what to do" },
   "check.person-handover": { kind: "fix", text: "paired Macs still trust this Mac's old approval key: choose Hand over key in Taskbox's menu, then use Touch ID or the Mac's password (over Screen Sharing, the password)" },
   "check.person-key": { kind: "fix", text: "this Mac's approval key isn't the one paired Macs know. If you didn't reset Taskbox's keys, don't accept it: unpair, then pair again. If you did, choose Accept new key in Taskbox's menu, with Touch ID or the Mac's password" },

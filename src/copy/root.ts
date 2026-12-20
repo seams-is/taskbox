@@ -66,6 +66,7 @@ export const ROOT = {
   "postinstall.app-given": { kind: "progress", text: "gave Taskbox.app to {user}, so it updates without an admin" },
   "postinstall.link-failed": { kind: "bug", text: "can't link the taskbox command to {target}. This is {BUG}." },
   "postinstall.link-folder": { kind: "fix", text: "the taskbox command, /usr/local/bin/taskbox, still links to {app}, as its folder isn't root's alone: link it yourself with ln -sfh '{target}' /usr/local/bin/taskbox" },
+  "postinstall.helper-reset": { kind: "progress", text: "reset Taskbox's helper for host jobs, so it starts from this install" },
   "postinstall.quit-old": { kind: "progress", text: "quit the Taskbox that was running, so the new one opens; taskbox restarts on the new version once no work runs" },
   "postinstall.open-app": { kind: "fix", text: "open Taskbox from Applications to finish setting up" },
 

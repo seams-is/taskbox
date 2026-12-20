@@ -178,6 +178,8 @@ export const CHECK_INFO: Record<CheckId, { blocks: Blocks; fix: string; needsYou
   "tls-key": { blocks: "none", fix: say("app.new-tls-key"), needsYou: true, text: say("check.tls-key") },
   // Host jobs run only in the host-work account, through the helper the person allows once in Login Items.
   "host-helper": { blocks: "host", fix: "Allow in Login Items", needsYou: true, text: say("check.host-helper"), row: "waiting-for-setup" },
+  // macOS refused to start the helper: its file was changed since the app was signed. Only a reinstall restores it.
+  "host-start": { blocks: "host", fix: "Reinstall Taskbox", needsYou: true, text: say("check.host-start"), row: "error" },
   // The helper answered but host work can't run (its account, or a home folder others may open): the log says which.
   "host-account": { blocks: "host", fix: "", needsYou: true, text: say("check.host-account"), row: "error" },
 

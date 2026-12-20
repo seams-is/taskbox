@@ -53,6 +53,8 @@ c_cant_write_in() { printf '%s' "can't write in ${1}. This is a bug to report at
 c_folder_not_roots() { printf '%s' "${1} isn't a folder of root's that only root can change (it is a symlink, someone else's, or others may write it), so taskbox wasn't set up. Delete it, then open the installer again."; }
 # postinstall.guid-unread (bug: user)
 c_guid_unread() { printf '%s' "can't read ${1}'s GeneratedUID. This is a bug to report at https://github.com/seams-is/taskbox/issues (attach /var/log/install.log)."; }
+# postinstall.helper-reset (progress)
+c_helper_reset() { printf '%s' "reset Taskbox's helper for host jobs, so it starts from this install"; }
 # postinstall.link-failed (bug: target)
 c_link_failed() { printf '%s' "can't link the taskbox command to ${1}. This is a bug to report at https://github.com/seams-is/taskbox/issues (attach /var/log/install.log)."; }
 # postinstall.link-folder (fix: app target)
@@ -244,6 +246,13 @@ if [ "$VOLUME" = "" ] && /usr/bin/pkill -U "$uid" -x Taskbox; then
   n=0
   while /usr/bin/pgrep -U "$uid" -x Taskbox > /dev/null && [ "$n" -lt 50 ]; do /bin/sleep 0.1; n=$((n + 1)); done
   say "$(c_quit_old)"
+fi
+# Taskbox's helper for host jobs: macOS refuses to start it once its file was changed, and keeps it refused until
+# root boots it out; the app then registers it again (app/Sources/HostHelper.swift). Booted out unless it is
+# running, so a host job running now isn't cut; booted out idle, the app registers it again just the same.
+HELPER_LABEL=is.seams.taskbox.host
+if [ "$VOLUME" = "" ] && ! /bin/launchctl print "system/$HELPER_LABEL" 2> /dev/null | /usr/bin/grep -q -E '^[[:space:]]*state = running$'; then
+  /bin/launchctl bootout "system/$HELPER_LABEL" 2> /dev/null && say "$(c_helper_reset)"
 fi
 # Open the app for the person at the screen: it registers taskbox's background process and opens setup.
 if [ "$VOLUME" = "" ] && [ "$(/usr/bin/stat -f %Su /dev/console)" = "$user" ]; then
