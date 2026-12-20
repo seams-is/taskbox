@@ -7,10 +7,13 @@ import { decide, GitHubError, RERUN, type Get, type Trigger } from "../release/g
 import { tmp } from "./tmpclean.ts";
 
 const SHA = "a".repeat(40);
+const PARENT = "d".repeat(40);
 const REPO = "seams-is/taskbox";
 type Check = { name: string; status: string; conclusion: string | null; check_suite?: { id: number } };
 interface World {
   version?: string | null; // null: no SHELL_VERSION line
+  parentVersion?: string; // SHELL_VERSION at the commit's first parent
+  noParent?: boolean;
   tagAt?: string;
   releases?: { tag_name: string; draft: boolean }[];
   checks?: Check[];
@@ -28,6 +31,8 @@ function github(w: World = {}) {
   const get: Get = async (path) => {
     asked.push(path);
     if (w.down && path.includes(w.down)) return { status: 500, body: null };
+    if (path === `repos/${REPO}/commits/${SHA}`) return { status: 200, body: { sha: SHA, parents: w.noParent ? [] : [{ sha: PARENT }, { sha: "e".repeat(40) }] } };
+    if (path === `repos/${REPO}/contents/src/shell/service.ts?ref=${PARENT}`) return { status: 200, body: `export const SHELL_VERSION = "${w.parentVersion ?? "1.0.0-rc.2"}";\n` };
     if (path === `repos/${REPO}/contents/src/shell/service.ts?ref=${SHA}`) return { status: 200, body: w.version === null ? "// none\n" : `// the version\nexport const SHELL_VERSION = "${w.version ?? "1.0.0-rc.3"}";\n` };
     if (path.startsWith(`repos/${REPO}/git/ref/tags/`)) return w.tagAt ? { status: 200, body: { object: { sha: w.tagAt } } } : { status: 404, body: { message: "Not Found" } };
     if (path.startsWith(`repos/${REPO}/releases?`)) return { status: 200, body: path.endsWith("page=1") ? (w.releases ?? [{ tag_name: "v1.0.0-rc.2", draft: false }, { tag_name: "v1.0.0-rc.1", draft: false }]) : [] };
@@ -51,6 +56,26 @@ describe("a push to main that passed CI", () => {
     expect((await decide(github({ releases: [] }).get, pushed())).reason).toContain("above no release yet");
   });
 
+  test("a push that doesn't change SHELL_VERSION from its first parent: skip, version unchanged, even with no tag", async () => {
+    const g = github({ parentVersion: "1.0.0-rc.3" });
+    const d = await decide(g.get, pushed());
+    expect(d).toEqual({ action: "skip", sha: SHA, reason: `version unchanged: aaaaaaa keeps SHELL_VERSION 1.0.0-rc.3 from its parent ddddddd, so this push releases nothing. Only the commit that sets a new version is released; to release 1.0.0-rc.3 from main's head, run: ${RERUN}` });
+    expect(g.asked.some((p) => p.includes("/git/ref/") || p.includes("check-runs"))).toBe(false);
+  });
+
+  test("a push that sets a new version over its first parent's is released; a first commit, with no parent, too", async () => {
+    expect((await decide(github({ parentVersion: "1.0.0-rc.2" }).get, pushed())).action).toBe("tag");
+    expect((await decide(github({ noParent: true }).get, pushed())).action).toBe("tag");
+  });
+
+  test("by hand, after a cancel, the same version on a later commit is released, every check applied", async () => {
+    const g = github({ parentVersion: "1.0.0-rc.3" });
+    expect(await decide(g.get, byHand({ dryRun: false }))).toMatchObject({ action: "tag", tag: "v1.0.0-rc.3", sha: SHA });
+    expect(g.asked.some((p) => p.includes("check-runs"))).toBe(true);
+    expect(g.asked.some((p) => p === `repos/${REPO}/commits/${SHA}`)).toBe(false);
+    expect((await decide(github({ parentVersion: "1.0.0-rc.3", checks: [{ name: "test", status: "completed", conclusion: "failure" }] }).get, byHand({ dryRun: false }))).action).toBe("fail");
+  });
+
   test("its version tagged already: skip, and read no checks", async () => {
     const g = github({ tagAt: "c".repeat(40) });
     const d = await decide(g.get, pushed());
@@ -61,7 +86,7 @@ describe("a push to main that passed CI", () => {
 
   for (const [version, latest] of [["1.0.0-rc.2", "1.0.0-rc.2"], ["1.0.0-rc.1", "1.0.0-rc.2"], ["1.0.0-rc.9", "1.0.0"]] as const)
     test(`${version} with ${latest} released: fail, as it can't be released`, async () => {
-      const d = await decide(github({ version, releases: [{ tag_name: `v${latest}`, draft: false }] }).get, pushed());
+      const d = await decide(github({ version, parentVersion: "0.9.0", releases: [{ tag_name: `v${latest}`, draft: false }] }).get, pushed());
       expect(d.action).toBe("fail");
       expect(d.reason).toBe(`${version} at aaaaaaa isn't above the latest release, ${latest}, so it can't be released. Set SHELL_VERSION in src/shell/service.ts above ${latest} in a PR.`);
     });
@@ -72,7 +97,7 @@ describe("a push to main that passed CI", () => {
 
   test("a check that failed, or still runs, or none at all: no tag, and what to do", async () => {
     const failed = await decide(github({ checks: [...passed, { name: "typecheck", status: "completed", conclusion: "failure" }] }).get, pushed());
-    expect(failed).toMatchObject({ action: "fail", reason: "checks didn't pass on aaaaaaa: typecheck (failure). Nothing was tagged. Fix main by PR: its merge releases the version once its checks pass." });
+    expect(failed).toMatchObject({ action: "fail", reason: `checks didn't pass on aaaaaaa: typecheck (failure). Nothing was tagged. Fix main by PR, then once its checks pass run: ${RERUN}` });
     const running = await decide(github({ checks: [{ name: "bench", status: "in_progress", conclusion: null }] }).get, pushed());
     expect(running).toMatchObject({ action: "fail", reason: `checks are still running on aaaaaaa: bench. Once they finish, run this again: ${RERUN}` });
     expect((await decide(github({ checks: [] }).get, pushed())).reason).toStartWith("aaaaaaa has no checks yet.");
@@ -91,7 +116,7 @@ describe("a push to main that passed CI", () => {
   });
 
   test("GitHub not answering is an error that says what to do, never a tag", async () => {
-    for (const down of ["check-runs", "releases", "actions/runs", "contents"]) await expect(decide(github({ down }).get, pushed())).rejects.toBeInstanceOf(GitHubError);
+    for (const down of ["check-runs", "releases", "actions/runs", "contents", `commits/${SHA}`]) await expect(decide(github({ down }).get, pushed())).rejects.toBeInstanceOf(GitHubError);
     await expect(decide(github({ down: "check-runs" }).get, pushed())).rejects.toThrow("the commit's checks couldn't be read (GitHub answered 500). Run this workflow again");
   });
 });

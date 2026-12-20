@@ -1,9 +1,10 @@
 # Merging a release PR (SHELL_VERSION in src/shell/service.ts set to a new version) is the release: once CI passes
-# on the push to main, release/gate.ts decides, and if every check on that commit passed and vVERSION is new and
-# above the latest release, the commit is tagged vVERSION through the API and release.yml builds, signs and
-# notarizes its draft. Any other push to main is skipped (its version is tagged already). The owner publishes the
-# draft with bun release/publish.ts VERSION. Run by hand (Actions, release-on-merge, Run workflow), it decides for
-# main's head: dry_run (on by default) says what it would tag and why, and tags and builds nothing.
+# on the push to main, release/gate.ts decides, and if that commit set the version, every check on it passed, and
+# vVERSION is new and above the latest release, the commit is tagged vVERSION through the API and release.yml
+# builds, signs and notarizes its draft. A push whose commit doesn't change SHELL_VERSION from its parent is skipped. The owner
+# publishes the draft with bun release/publish.ts VERSION. Run by hand (Actions, release-on-merge, Run workflow), it
+# decides for main's head, every check applied: how a version not tagged (cancelled, or a check failed) is released.
+# dry_run (on by default) says what it would tag and why, and tags and builds nothing.
 # A tag the workflow token makes starts no workflow, so release.yml is called here, not run by the tag.
 
 name: release-on-merge

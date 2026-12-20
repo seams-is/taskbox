@@ -95,7 +95,7 @@ describe("cancel", () => {
     expect(w.changed().map((c) => c.slice(0, 2).join(" "))).toEqual(["run cancel", "release delete", "api -X", "git tag"]);
     expect(w.calls).toContainEqual(["api", "-X", "DELETE", `repos/seams-is/taskbox/git/refs/tags/${T}`]);
     expect(w.left()).toEqual(nothing);
-    expect(w.said.at(-1)).toBe(`cancelled ${T}: nothing of it is left. The next merge to main tags ${V} again, unless it sets another version. To release it now: ${RERUN}`);
+    expect(w.said.at(-1)).toBe(`cancelled ${T}: nothing of it is left. To release ${V} again, from main's head once its checks pass: ${RERUN}`);
   });
 
   test("a draft the run makes as it is cancelled is deleted too", async () => {

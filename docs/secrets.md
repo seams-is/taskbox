@@ -13,6 +13,7 @@ Every one a release needs, in one place. `bun release/setup.ts --check` checks t
 | **`NAME_SEARCH`** | repo secret | ci.yml `pr-check`: the private word list the name search uses | `gh secret set NAME_SEARCH --repo OWNER/REPO < FILE` (a word a line) | the file, offline | `gh secret delete NAME_SEARCH` | the PR check runs on its fixed rules only |
 | **`release` environment** | GitHub: main only, no reviewers | release.yml (called by release-on-merge.yml), the only reader of its secrets | `setup-github.sh` | n/a | n/a | n/a |
 | **main's ruleset** | GitHub: PRs only; `app`, `compiled`, `test`, `typecheck` must pass; no force-push or deletion | every merge | `setup-github.sh` | n/a | n/a | n/a |
+| **`release tags` ruleset** | GitHub: only admins and GitHub Actions (release-on-merge.yml) make, move or delete `v*` tags | the release's tag | `setup-github.sh` | n/a | n/a | n/a |
 | **Workflow token** | GitHub: read-only by default; each workflow asks for more per job (tested in `test/release-workflow.test.ts`) | every workflow | `setup-github.sh` | n/a | n/a | n/a |
 | **The owner's gh login** | gh's own store | `setup.ts`, `publish.ts`, `cancel.ts`, `rollback.ts` | `gh auth login`; pushing workflow files needs `gh auth refresh -s workflow` | n/a | `gh auth logout`, or GitHub, Settings, Applications | log in again |
 

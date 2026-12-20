@@ -1,13 +1,18 @@
 // Whether a commit on main is released: run by .github/workflows/release-on-merge.yml once CI passes on a push to
 // main, or by hand there (workflow_dispatch, dry_run on by default). It reads SHELL_VERSION in src/shell/service.ts
 // at the commit and decides: tag it vVERSION (the workflow then tags it and runs release.yml), skip (not a push to
-// main of this repo that passed CI, or the tag exists), or fail with what happened and what to do. Changes nothing.
+// main of this repo that passed CI, a push that doesn't change the version, or the tag exists), or fail with what
+// happened and what to do. Changes nothing.
+// A push is released only if its commit changes SHELL_VERSION from the commit's first parent: on main that is the
+// main it was merged onto, whichever way the PR was merged, and every commit has it, where a push's "before" can be
+// all zeros or, after a force-push, a commit main no longer has. So a merge that doesn't set a new version never
+// releases one: a version not tagged (cancelled, or a check that failed) is released by hand (RERUN), on main's head.
 import { appendFileSync } from "node:fs";
 import { bundleVersion, compare, REPO } from "./appcast.ts";
 
 // The workflows that release, whose own checks on a commit aren't the commit's.
 export const RELEASE_WORKFLOWS = [".github/workflows/release-on-merge.yml", ".github/workflows/release.yml"];
-// The manual path: the same decision on main's head, for a version not tagged yet (after bun release/cancel.ts).
+// The manual path: the same decision, every check included, on main's head, for a version not tagged yet.
 export const RERUN = `gh workflow run release-on-merge.yml --repo ${REPO} --ref main -f dry_run=false`;
 
 export const versionAt = (serviceTs: string) => /^export const SHELL_VERSION = "(.*)";$/m.exec(serviceTs)?.[1];
@@ -57,7 +62,7 @@ export function checksProblem(runs: CheckRun[], short: string): string | undefin
   const waiting = runs.filter((r) => r.status !== "completed").map((r) => r.name);
   if (waiting.length) return `checks are still running on ${short}: ${waiting.join(", ")}. Once they finish, run this again: ${RERUN}`;
   const failed = runs.filter((r) => !["success", "skipped", "neutral"].includes(r.conclusion ?? "")).map((r) => `${r.name} (${r.conclusion ?? "no result"})`);
-  if (failed.length) return `checks didn't pass on ${short}: ${failed.join(", ")}. Nothing was tagged. Fix main by PR: its merge releases the version once its checks pass.`;
+  if (failed.length) return `checks didn't pass on ${short}: ${failed.join(", ")}. Nothing was tagged. Fix main by PR, then once its checks pass run: ${RERUN}`;
 }
 
 export async function decide(get: Get, t: Trigger): Promise<Decision> {
@@ -79,6 +84,14 @@ export async function decide(get: Get, t: Trigger): Promise<Decision> {
   const file = await read(get, `repos/${REPO}/contents/src/shell/service.ts?ref=${sha}`, `src/shell/service.ts at ${short}`);
   const version = versionAt(String(file.body));
   if (!version) return { action: "fail", reason: `src/shell/service.ts at ${short} has no SHELL_VERSION line. Put it back by PR.`, sha };
+  if (t.event === "workflow_run") {
+    const commit = await read(get, `repos/${REPO}/commits/${sha}`, `the commit ${short}`);
+    const parent = (commit.body as { parents?: { sha: string }[] }).parents?.[0]?.sha;
+    if (parent) {
+      const before = versionAt(String((await read(get, `repos/${REPO}/contents/src/shell/service.ts?ref=${parent}`, `src/shell/service.ts at ${parent.slice(0, 7)}`)).body));
+      if (before === version) return { action: "skip", reason: `version unchanged: ${short} keeps SHELL_VERSION ${version} from its parent ${parent.slice(0, 7)}, so this push releases nothing. Only the commit that sets a new version is released; to release ${version} from main's head, run: ${RERUN}`, sha };
+    }
+  }
   try {
     bundleVersion(version);
   } catch {
