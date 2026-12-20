@@ -1,4 +1,4 @@
-// release/rollback.ts and release/tag.ts against a fake GitHub and a real git repo of their own (a bare origin and a
+// release/rollback.ts against a fake GitHub and a real git repo of their own (a bare origin and a
 // clone in temp folders). Never the real GitHub, the real repo, a Keychain or a key: the feed is signed with a test key.
 import { describe, expect, test } from "bun:test";
 import { sign } from "node:crypto";
@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appcast, FEED } from "../release/appcast.ts";
 import type { Run } from "../release/publish.ts";
-import { compare, nextVersion, rollback, type Deps } from "../release/rollback.ts";
-import { tag, type Deps as TagDeps } from "../release/tag.ts";
+import { compare } from "../release/appcast.ts";
+import { nextVersion, rollback, type Deps } from "../release/rollback.ts";
 import { testKey } from "./publish-fixture.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -130,7 +130,7 @@ describe("rollback", () => {
     expect(tree).toEqual(["a.txt", "c.txt", "src/shell/service.ts"]);
     expect(sh(w.origin, "show", "rollback/v1.0.0-rc.3:src/shell/service.ts")).toContain('SHELL_VERSION = "1.0.0-rc.3"');
     expect(sh(w.root, "worktree", "list").split("\n").length).toBe(1);
-    expect(w.said.join("\n")).toContain("bun release/tag.ts 1.0.0-rc.3, then bun release/publish.ts 1.0.0-rc.3");
+    expect(w.said.join("\n")).toContain("which tags 1.0.0-rc.3 and builds its draft, then in Terminal: bun release/publish.ts 1.0.0-rc.3");
     expect(w.said).toContain(`  ${FEED} is v1.0.0-rc.1's signed feed again`);
   });
 
@@ -200,92 +200,5 @@ describe("rollback", () => {
     expect(sh(w.origin, "branch", "--list")).not.toContain("rollback/");
     expect(sh(w.root, "worktree", "list").split("\n").length).toBe(1);
     expect(existsSync(join(w.d.work, "forward"))).toBe(false);
-  });
-});
-
-describe("tag", () => {
-  // tagged: a tag of that name at another commit, or at main's head (an earlier run's) with its release a draft or
-  // published; oldRun: a run of an earlier tag of the same name, cancelled.
-  function tagWorld(o: { version?: string; tagged?: boolean | "head" | "head-published"; oldRun?: boolean; checks?: string; runFails?: boolean; typed?: string; noTerminal?: boolean } = {}) {
-    const calls: string[][] = [];
-    let made = typeof o.tagged === "string";
-    const said: string[] = [];
-    const asked: string[] = [];
-    const gh = async (a: string[]): Promise<Run> => {
-      calls.push(a);
-      const p = a[1] ?? "";
-      if (a[0] === "api" && p.endsWith("/git/ref/heads/main")) return ok(`${"a".repeat(40)}\n`);
-      if (a[0] === "api" && p.includes("/contents/src/shell/service.ts")) return ok(Buffer.from(svc(o.version ?? "1.0.0-rc.2")).toString("base64"));
-      if (a[0] === "api" && p.includes("/git/ref/tags/")) return o.tagged === true ? ok(`${"b".repeat(40)}\n`) : o.tagged ? ok(`${"a".repeat(40)}\n`) : no("gh: Not Found (HTTP 404)");
-      if (a[0] === "release" && a[1] === "view") return ok(o.tagged === "head-published" ? "false\n" : "true\n");
-      if (a[0] === "api" && a.includes("--paginate")) return ok(o.checks ?? "test\tcompleted\tsuccess\napp\tcompleted\tsuccess\npr-check\tcompleted\tskipped\n");
-      if (a[0] === "api" && a.includes("POST")) return (made = true), ok();
-      if (a[0] === "run" && a[1] === "list") return ok([...(made ? ["55"] : []), ...(o.oldRun ? ["40"] : [])].join("\n"));
-      return no(`the fake gh doesn't know ${a.join(" ")}`);
-    };
-    const d: TagDeps = { gh, watch: async (a) => (calls.push(a), o.runFails ? 1 : 0), out: (l) => void said.push(l), ask: async (q) => (asked.push(q), o.noTerminal ? undefined : (o.typed ?? "")), sleep: async () => {} };
-    return { d, calls, said, asked, tagged: () => calls.filter((c) => c.includes("POST")) };
-  }
-
-  test("tags main's head once its checks pass, then follows the release run and says what's next", async () => {
-    const w = tagWorld();
-    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
-    expect(w.tagged()).toEqual([["api", "-X", "POST", expect.stringMatching(/\/git\/refs$/), "-f", "ref=refs/tags/v1.0.0-rc.2", "-f", `sha=${"a".repeat(40)}`]]);
-    expect(w.calls).toContainEqual(["run", "watch", "55", "--repo", expect.any(String), "--exit-status", "--interval", "10"]);
-    expect(w.said.at(-1)).toBe("the draft v1.0.0-rc.2 is ready. Next, in Terminal: bun release/publish.ts 1.0.0-rc.2");
-  });
-
-  test("names the commit, the tag and the run above a one-key prompt: Enter goes on", async () => {
-    const w = tagWorld();
-    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
-    expect(w.said).toContain("Tagging aaaaaaa (main's head) v1.0.0-rc.2 starts release.yml, which builds, signs and notarizes a draft v1.0.0-rc.2. Nothing is published until bun release/publish.ts 1.0.0-rc.2.");
-    expect(w.asked).toEqual(["Press Enter to tag aaaaaaa v1.0.0-rc.2 and start the release run, or Ctrl-C to stop: "]);
-  });
-
-  for (const [o, why] of [
-    [{ version: "1.0.0-rc.1" }, "is 1.0.0-rc.1, not 1.0.0-rc.2"],
-    [{ tagged: true }, "v1.0.0-rc.2 exists already"],
-    [{ checks: "test\tin_progress\t\n" }, "checks still running"],
-    [{ checks: "test\tcompleted\tfailure\n" }, "checks didn't pass"],
-    [{ typed: "no" }, "stopped: nothing was tagged: only Enter goes on"],
-    [{ noTerminal: true }, "stopped: nothing was tagged: there's no Terminal to confirm in"],
-  ] as const)
-    test(`tags nothing when ${why}`, async () => {
-      const w = tagWorld(o);
-      expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(1);
-      expect(w.tagged()).toEqual([]);
-      expect(w.said.at(-1)).toContain(why);
-    });
-
-  test("run again after a Ctrl-C once it tagged, it follows that tag's run and tags nothing", async () => {
-    const w = tagWorld({ tagged: "head" });
-    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
-    expect(w.tagged()).toEqual([]);
-    expect(w.asked).toEqual([]);
-    expect(w.said).toContain("  v1.0.0-rc.2 is tagged at main's head already (an earlier run), not published: following its release run");
-    expect(w.calls).toContainEqual(["run", "watch", "55", "--repo", expect.any(String), "--exit-status", "--interval", "10"]);
-
-    const out = tagWorld({ tagged: "head-published" });
-    expect(await tag(out.d, "1.0.0-rc.2", false)).toBe(1);
-    expect(out.said.at(-1)).toContain("v1.0.0-rc.2 is published already");
-  });
-
-  test("tagged again after a cancel, it follows the new run, not the cancelled one", async () => {
-    const w = tagWorld({ oldRun: true });
-    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
-    expect(w.calls).toContainEqual(["run", "watch", "55", "--repo", expect.any(String), "--exit-status", "--interval", "10"]);
-  });
-
-  test("--dry-run checks and tags nothing", async () => {
-    const w = tagWorld();
-    expect(await tag(w.d, "1.0.0-rc.2", true)).toBe(0);
-    expect(w.tagged()).toEqual([]);
-  });
-
-  test("a release run that fails says how to see why and what to do", async () => {
-    const w = tagWorld({ runFails: true });
-    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(1);
-    expect(w.said.at(-1)).toContain("--log-failed says why");
-    expect(w.said.at(-1)).toContain("bun release/cancel.ts 1.0.0-rc.2 removes its tag and any draft");
   });
 });

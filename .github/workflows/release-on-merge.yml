@@ -1,0 +1,106 @@
+# Merging a release PR (SHELL_VERSION in src/shell/service.ts set to a new version) is the release: once CI passes
+# on the push to main, release/gate.ts decides, and if every check on that commit passed and vVERSION is new and
+# above the latest release, the commit is tagged vVERSION through the API and release.yml builds, signs and
+# notarizes its draft. Any other push to main is skipped (its version is tagged already). The owner publishes the
+# draft with bun release/publish.ts VERSION. Run by hand (Actions, release-on-merge, Run workflow), it decides for
+# main's head: dry_run (on by default) says what it would tag and why, and tags and builds nothing.
+# A tag the workflow token makes starts no workflow, so release.yml is called here, not run by the tag.
+
+name: release-on-merge
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: say what would be tagged and why; tag and build nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Read-only: the decision, its reason on the run (a notice, or an error saying what to do).
+  decide:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+      sha: ${{ steps.gate.outputs.sha }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bun
+      - name: Decide
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bun release/gate.ts
+
+  # The one job that writes to the repo: the tag, on exactly the commit decided.
+  tag:
+    needs: decide
+    if: needs.decide.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          SHA: ${{ needs.decide.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" > /dev/null ||
+            { echo "::error::$TAG couldn't be made on ${SHA:0:7} (GitHub's answer is above). If the tag ruleset refused it, it must let GitHub Actions create v* tags (docs/release.md). Then run: gh workflow run release-on-merge.yml --ref main -f dry_run=false"; exit 1; }
+          echo "::notice::tagged ${SHA:0:7} $TAG"
+
+  # The build, signed and notarized, as a draft: release.yml, in the release environment, which holds its secrets.
+  release:
+    needs: [decide, tag]
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.decide.outputs.tag }}
+    secrets:
+      DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+      DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+      DEVELOPER_ID_PROFILE: ${{ secrets.DEVELOPER_ID_PROFILE }}

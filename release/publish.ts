@@ -13,6 +13,7 @@ import { bundleVersion, feedProblem, feedSignedBy, fill, itemsOf, parseSignature
 import { byHand, CHANNEL, channelFeed, channelKeyProblem, feedPRs, offers, putFeed } from "./channel.ts";
 import { RELEASE_REQUIREMENT, TEAM } from "../src/shell/update/app.ts";
 import { guardClone } from "./clone.ts";
+import { RERUN } from "./gate.ts";
 
 export type Run = { code: number; stdout: string; stderr: string };
 export interface Deps {
@@ -52,7 +53,7 @@ const DITTO = "/usr/bin/ditto";
 const PLUTIL = "/usr/bin/plutil";
 const PKGUTIL = "/usr/sbin/pkgutil";
 
-const startOver = (v: string) => `To start over: bun release/cancel.ts ${v} deletes the draft and its tag, then bun release/tag.ts ${v}.`;
+const startOver = (v: string) => `To start over: bun release/cancel.ts ${v} deletes the draft and its tag, then ${RERUN} tags ${v} again.`;
 const lastLine = (r: Run) => (r.stderr.trim() || r.stdout.trim()).split("\n").pop()?.slice(0, 200) || `exit ${r.code}`;
 
 async function ghOut(d: Deps, args: string[], what: string): Promise<string> {
@@ -86,7 +87,7 @@ export async function check(d: Deps, version: string): Promise<Draft> {
   const view = JSON.parse(await ghOut(d, ["release", "view", tag, "--json", "isDraft,assets"], `there's no release ${tag}`)) as { isDraft: boolean; assets: { name: string }[] };
   if (!view.isDraft) throw new Published(`${tag} is published already: there's nothing to publish`);
   const names = view.assets.map((a) => a.name);
-  for (const n of [zipName, pkgName, FEED_ASSET]) if (!names.includes(n)) throw new Stop(`${tag}'s draft has no ${n}. Start it over: bun release/cancel.ts ${version} deletes the draft and its tag, then bun release/tag.ts ${version}.`);
+  for (const n of [zipName, pkgName, FEED_ASSET]) if (!names.includes(n)) throw new Stop(`${tag}'s draft has no ${n}. ${startOver(version)}`);
   const dir = join(d.work, "draft");
   mkdirSync(dir, { recursive: true });
   d.out(`downloading ${zipName}, ${pkgName} and ${FEED_ASSET}`);

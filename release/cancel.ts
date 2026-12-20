@@ -2,12 +2,14 @@
 // from a clone. It reads where VERSION is (its tag here and on GitHub, its release.yml run, its draft, any open feed
 // PR on the release channel), refuses one that is published or served (that is bun release/rollback.ts), and once
 // the owner presses Enter undoes the rest: stops the run and waits for it to end, deletes the draft, deletes the tag
-// on GitHub and here, and closes the feed PR unmerged. VERSION can then be tagged again. Each step reads what is
-// there first, so running it again, or after a Ctrl-C, finishes the job. --dry-run says what it would do.
+// on GitHub and here, and closes the feed PR unmerged. The next merge to main, or release-on-merge.yml run by hand
+// (RERUN), then tags VERSION again unless a PR set another version. Each step reads what is there first, so running
+// it again, or after a Ctrl-C, finishes the job. --dry-run says what it would do.
 import { bundleVersion, REPO } from "./appcast.ts";
 import { CHANNEL, channelFeed, feedPRs, offers } from "./channel.ts";
 import { confirm, type Run, spawn, Stop } from "./publish.ts";
 import { cloneGit, guardClone } from "./clone.ts";
+import { RERUN } from "./gate.ts";
 import { join } from "node:path";
 
 export interface Deps {
@@ -41,8 +43,10 @@ interface State {
   prs: { number: number; url: string }[]; // open feed PRs that put VERSION up
 }
 
-async function runs(d: Deps, tag: string): Promise<ReleaseRun[]> {
-  const lines = await gh(d, ["run", "list", "--repo", REPO, "--workflow", "release.yml", "--branch", tag, "--limit", "20", "--json", "databaseId,status,conclusion", "--jq", ".[] | [.databaseId, .status, .conclusion] | @tsv"], "the release runs couldn't be listed");
+// The release runs not finished: release-on-merge.yml runs one at a time (its concurrency group), so these are the
+// run releasing VERSION and any waiting behind it, which would tag VERSION again once its tag is deleted.
+async function runs(d: Deps): Promise<ReleaseRun[]> {
+  const lines = await gh(d, ["run", "list", "--repo", REPO, "--workflow", "release-on-merge.yml", "--limit", "20", "--json", "databaseId,status,conclusion", "--jq", '.[] | select(.status != "completed") | [.databaseId, .status, .conclusion] | @tsv'], "the release runs couldn't be listed");
   return lines
     .split("\n")
     .filter(Boolean)
@@ -83,8 +87,8 @@ export async function where(d: Deps, version: string): Promise<State> {
   const remote = await remoteTag(d, tag);
   const short = (s?: string) => (s ? `at ${s.slice(0, 7)}` : "none");
   d.out(`  tag: on GitHub ${short(remote)}, in this clone ${short(local)}`);
-  const rs = await runs(d, tag);
-  d.out(`  release run: ${rs.length ? rs.map((r) => `${r.id} ${r.status === "completed" ? `finished (${r.conclusion || "no result"})` : r.status.replace("_", " ")}`).join(", ") : "none"}`);
+  const rs = await runs(d);
+  d.out(`  release run: ${rs.length ? rs.map((r) => `${r.id} ${r.status.replace("_", " ")}`).join(", ") : "none running"}`);
   const rel = await release(d, tag);
   d.out(`  release: ${!rel ? "none" : rel.draft ? `a draft with ${rel.assets} file${rel.assets === 1 ? "" : "s"}` : "published"}`);
   const f = await channelFeed(d);
@@ -150,9 +154,8 @@ async function undo(d: Deps, version: string, s: State): Promise<void> {
     if (r.code !== 0) throw new Stop(`${p.url} couldn't be closed (${lastLine(r)}). Close it without merging yourself, or run this again.`);
   }
 
-  // A run that started late, from the tag just deleted, would fail at its draft (gh release create --verify-tag);
-  // stop it anyway rather than leave it building.
-  await stop(d, active(await runs(d, tag)).map((r) => r.id));
+  // A run that started late would tag VERSION again, or fail at its draft (gh release create --verify-tag): stop it.
+  await stop(d, active(await runs(d)).map((r) => r.id));
 }
 
 export async function cancel(d: Deps, version: string, dryRun: boolean): Promise<number> {
@@ -175,19 +178,19 @@ export async function cancel(d: Deps, version: string, dryRun: boolean): Promise
     ];
     d.out("");
     if (!todo.length) {
-      d.out(`nothing to cancel: ${tag} has no tag, run, draft or feed PR left. To release it: bun release/tag.ts ${version}`);
+      d.out(`nothing to cancel: ${tag} has no tag, run, draft or feed PR left. To release it: ${RERUN}`);
       return 0;
     }
     d.out(`Cancelling ${tag}:`);
     todo.forEach((t, i) => d.out(`  ${i + 1}. ${t}`));
-    d.out(`Then ${version} can be tagged again.`);
+    d.out(`Then the next merge to main tags ${version} again, unless a PR sets another version; or run: ${RERUN}`);
     if (dryRun) {
       d.out("dry run: nothing was changed");
       return 0;
     }
     await confirm(d.ask, `cancel ${tag} as above`, "stopped: nothing was changed");
     await undo(d, version, s);
-    d.out(`cancelled ${tag}: nothing of it is left. To release ${version}: bun release/tag.ts ${version}`);
+    d.out(`cancelled ${tag}: nothing of it is left. The next merge to main tags ${version} again, unless it sets another version. To release it now: ${RERUN}`);
     return 0;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;

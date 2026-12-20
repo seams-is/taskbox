@@ -15,12 +15,12 @@ Every download (bun, Tart, Softnet, Sparkle, the runner, cloudflared, gitleaks) 
 ## Releasing (owner)
 
 1. Once per Mac: `bun release/setup.ts`. `bun release/setup.ts --check` checks every key, secret and setting ([secrets.md](secrets.md)), and changes nothing.
-2. Merge a PR that sets `SHELL_VERSION`, then `bun release/tag.ts VERSION`: it tags main once its checks pass and follows the release run, which leaves a signed, notarized draft.
+2. Merge a PR that sets `SHELL_VERSION`: once its checks pass on main, `release-on-merge.yml` tags it and leaves a signed, notarized draft.
 3. `bun release/publish.ts VERSION` checks the draft, signs it with the Sparkle key and publishes it ([release.md](release.md)).
 
 ## Rolling back (owner)
 
-`bun release/rollback.ts VERSION [--dry-run]`. A draft is deleted with its tag. A published release goes back to a draft, the feed of the release before it is served again (already signed), and a PR reverts what VERSION brought as the next version: Sparkle never installs an older version, so Macs that took VERSION move on only when that one is released (`tag.ts`, then `publish.ts`).
+`bun release/rollback.ts VERSION [--dry-run]`. A draft is deleted with its tag. A published release goes back to a draft, the feed of the release before it is served again (already signed), and a PR reverts what VERSION brought as the next version: Sparkle never installs an older version, so Macs that took VERSION move on only when that one is released (merge it, then `publish.ts`).
 
 ## Workflow files
 

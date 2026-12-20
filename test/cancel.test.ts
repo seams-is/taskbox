@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { appcast } from "../release/appcast.ts";
 import { cancel } from "../release/cancel.ts";
+import { RERUN } from "../release/gate.ts";
 import type { Run } from "../release/publish.ts";
 
 const ok = (stdout = ""): Run => ({ code: 0, stdout, stderr: "" });
@@ -44,7 +45,8 @@ function world(o: World = {}) {
     const j = a.join(" ");
     if (j.startsWith(`api repos/seams-is/taskbox/git/ref/tags/${T}`)) return s.remote ? ok(`${"a".repeat(40)}\n`) : no("gh: Not Found (HTTP 404)");
     if (j.startsWith(`api -X DELETE repos/seams-is/taskbox/git/refs/tags/${T}`)) return s.ruleset ? no("gh: Repository rule violations found\n\nCannot delete this tag (HTTP 422)") : ((s.remote = false), ok());
-    if (j.startsWith("run list")) return ok(s.run ? `55\t${s.run}\t${s.run === "completed" ? (s.cancelled ? "cancelled" : "success") : ""}\n` : "");
+    // gh's --jq lists only the runs not finished.
+    if (j.startsWith("run list --repo seams-is/taskbox --workflow release-on-merge.yml")) return ok(s.run && s.run !== "completed" ? `55\t${s.run}\t\n` : "");
     if (j.startsWith("run cancel 55")) {
       if (s.run === "completed") return no("Cannot cancel a workflow run that is completed. (HTTP 409)");
       if (a.includes("--force")) s.forced = true;
@@ -93,7 +95,7 @@ describe("cancel", () => {
     expect(w.changed().map((c) => c.slice(0, 2).join(" "))).toEqual(["run cancel", "release delete", "api -X", "git tag"]);
     expect(w.calls).toContainEqual(["api", "-X", "DELETE", `repos/seams-is/taskbox/git/refs/tags/${T}`]);
     expect(w.left()).toEqual(nothing);
-    expect(w.said.at(-1)).toBe(`cancelled ${T}: nothing of it is left. To release ${V}: bun release/tag.ts ${V}`);
+    expect(w.said.at(-1)).toBe(`cancelled ${T}: nothing of it is left. The next merge to main tags ${V} again, unless it sets another version. To release it now: ${RERUN}`);
   });
 
   test("a draft the run makes as it is cancelled is deleted too", async () => {
@@ -149,7 +151,7 @@ describe("cancel", () => {
     const w = world({ run: "completed" });
     expect(await cancel(w.d, V, false)).toBe(0);
     expect(w.changed()).toEqual([]);
-    expect(w.said.at(-1)).toBe(`nothing to cancel: ${T} has no tag, run, draft or feed PR left. To release it: bun release/tag.ts ${V}`);
+    expect(w.said.at(-1)).toBe(`nothing to cancel: ${T} has no tag, run, draft or feed PR left. To release it: ${RERUN}`);
   });
 
   test("a tag GitHub won't delete says why and what to do", async () => {

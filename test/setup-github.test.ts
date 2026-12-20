@@ -13,7 +13,8 @@ const P8_TEXT = "-----BEGIN PRIVATE KEY-----\nTOPSECRETKEYBODY\n-----END PRIVATE
 const PROFILE_BYTES = "profile-bytes";
 
 // The fake gh keeps one file per stored secret (its stdin), logs every call's arguments, and answers by environment:
-// FAIL_SECRET=NAME, MISSING_SECRET=NAME, NO_LOGIN=1, HAS_RULESET=1, HAS_TAG_RULE=1, FAIL_API=PATH-substring.
+// FAIL_SECRET=NAME, MISSING_SECRET=NAME, NO_LOGIN=1, HAS_RULESET=1, HAS_MAIN_RULE=1, HAS_TAG_RULE=1 (the old v* rule),
+// FAIL_API=PATH-substring.
 const FAKE_GH = `#!/bin/bash
 echo "gh $*" >> "$FAKE/calls.log"
 case "$1" in
@@ -42,7 +43,10 @@ case "$1" in
     if [ -n "\${READ_ERR:-}" ] && [ "$method" = GET ]; then echo "$READ_ERR" >&2; exit 1; fi
     if [ -n "\${FAIL_API:-}" ] && [[ "$path" == *"$FAIL_API"* ]] && [ "$method" != GET ]; then echo "gh: HTTP 403 (fake)" >&2; exit 1; fi
     case "$method $path" in
-      "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies) [ -z "\${HAS_TAG_RULE:-}" ] || { if [[ "$all" == *"(.type)"* ]]; then echo "tag v*"; else echo 41; fi; } ;;
+      "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies)
+        id=""; [[ "$all" == *"(.id)"* ]] && id="1 "
+        [ -z "\${HAS_MAIN_RULE:-}" ] || echo "\${id/1/42}branch main"
+        [ -z "\${HAS_TAG_RULE:-}" ] || echo "\${id/1/41}tag v*" ;;
       "GET repos/seams-is/taskbox/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
       "GET repos/seams-is/taskbox/rulesets") [ -z "\${HAS_RULESET:-}" ] || echo 7 ;;
       "GET repos/seams-is/taskbox/rulesets/7")
@@ -126,14 +130,23 @@ describe("release/setup-github.sh", () => {
   test("a new ruleset is made when there is none, and an existing one keeps its name and branches", () => {
     const fresh = run();
     expect(Object.keys(fresh.bodies).some((k) => k.includes("POST-repos_seams-is_taskbox_rulesets"))).toBe(true);
-    const kept = run({ env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" } });
+    const kept = run({ env: { HAS_RULESET: "1", HAS_MAIN_RULE: "1" } });
     expect(kept.r.status).toBe(0);
     const put = Object.entries(kept.bodies).find(([k]) => k.includes("PUT-repos_seams-is_taskbox_rulesets_7"));
     const body = JSON.parse(put![1]);
     expect(body.name).toBe("Main rules");
     expect(body.conditions.ref_name.include).toEqual(["refs/heads/main"]);
-    expect(kept.out).toContain("takes v* tags already");
+    expect(kept.out).toContain("takes main already");
     expect(kept.calls).not.toContain("deployment-branch-policies -f");
+    expect(kept.calls).not.toContain("-X DELETE");
+  });
+
+  test("the release environment takes main, and the v* tag rule it took before goes", () => {
+    const old = run({ env: { HAS_TAG_RULE: "1" } });
+    expect(old.r.status).toBe(0);
+    expect(old.calls).toContain("gh api -X POST repos/seams-is/taskbox/environments/release/deployment-branch-policies -f name=main -f type=branch");
+    expect(old.calls).toContain("gh api -X DELETE repos/seams-is/taskbox/environments/release/deployment-branch-policies/41");
+    expect(old.out).toContain("removing the release environment's tag rule v*");
   });
 
   test("every release secret set already: kept without a question, and only the settings set; one missing: all asked for", () => {
@@ -229,7 +242,7 @@ describe("release/setup-github.sh", () => {
   });
 
   test("--check says what the name search is for", () => {
-    const { out } = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" } });
+    const { out } = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_MAIN_RULE: "1" } });
     expect(out).toContain("NAME_SEARCH (private words the PR check blocks from this public repo)");
   });
 
@@ -241,10 +254,10 @@ describe("release/setup-github.sh", () => {
     expect(text).not.toMatch(/\bset -x\b/);
   });
   test("--check reads every name, date and setting, prints no secret and changes nothing", () => {
-    const all = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_TAG_RULE: "1" }, answers: () => [] });
+    const all = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_MAIN_RULE: "1" }, answers: () => [] });
     expect(all.out).toContain("GitHub: everything the release run needs is there.");
     expect(all.r.status).toBe(0);
-    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes v* tags only", "workflow tokens read-only", "main: PRs only, app compiled pr-check test typecheck passing"]) expect(all.out).toContain(n);
+    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes main only", "workflow tokens read-only", "main: PRs only, app compiled pr-check test typecheck passing"]) expect(all.out).toContain(n);
     expect(all.secrets).toEqual({});
     expect(all.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);
     expect(all.calls).not.toContain("secret set");
@@ -255,7 +268,7 @@ describe("release/setup-github.sh", () => {
     expect(some.r.status).toBe(1);
     expect(some.out).toContain("MISSING  NOTARY_KEY in the release environment: bash release/setup-github.sh stores it");
     expect(some.out).toContain("MISSING  read-only workflow tokens");
-    expect(some.out).toContain("MISSING  the release environment's v* tag rule");
+    expect(some.out).toContain("MISSING  the release environment's main-only rule");
     expect(some.out).toContain("MISSING  main's ruleset (none;");
     expect(some.out).toContain("Nothing was changed.");
     expect(some.out).not.toContain("STOPPED");

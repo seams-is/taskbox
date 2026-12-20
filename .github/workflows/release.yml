@@ -1,26 +1,38 @@
-# A taskbox release, start to finish: run by a push of a tag vX.Y.Z[-rc.N] on main, once the owner merges the
-# release PR. The release job builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples
+# A taskbox release's build, called by release-on-merge.yml once it has tagged a commit on main vX.Y.Z[-rc.N]
+# (never run on its own). The release job builds the engine and Taskbox.app, signs them with Developer ID, notarizes and staples
 # the app and the first-install pkg, and leaves a draft release with the zip, the pkg and appcast.xml, whose new item
 # is unsigned. No Sparkle key is here: it is only in the owner's login Keychain. The owner checks and publishes the
 # draft with bun release/publish.ts VERSION, which signs the zip and the feed and puts the feed up on releases.seams.is.
-# Secrets live only in the release environment (runs from v* tags only), and only the steps that need one read it.
-# docs/release.md says how they are set.
+# Secrets live only in the release environment (runs from main only); the caller passes them by name, and only the
+# steps that need one read them. docs/release.md says how they are set.
 
 name: release
 
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        description: the tag release-on-merge.yml made, vX.Y.Z[-rc.N]
+        required: true
+        type: string
+    secrets:
+      DEVELOPER_ID_P12:
+        required: true
+      DEVELOPER_ID_P12_PASSWORD:
+        required: true
+      NOTARY_KEY:
+        required: true
+      NOTARY_KEY_ID:
+        required: true
+      NOTARY_ISSUER:
+        required: true
+      DEVELOPER_ID_PROFILE:
+        required: true
 
 permissions: {}
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   release:
-    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-26
     timeout-minutes: 105 # 90 for the release, 15 more for Go stage 0 after it
     environment: release
@@ -28,7 +40,7 @@ jobs:
       contents: write
       pull-requests: read
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -36,15 +48,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: refs/tags/${{ inputs.tag }}
       - name: The version is a release's and the app's, and its tag is on main
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          [ "$GITHUB_REF_TYPE" = tag ] || { echo "::error::a release runs only from a tag"; exit 1; }
+          SHA=$(git rev-parse HEAD)
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          [ "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA" ] || { echo "::error::the checkout isn't $TAG"; exit 1; }
           git fetch --no-tags origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "::error::$TAG's commit isn't on main"; exit 1; }
+          git merge-base --is-ancestor "$SHA" FETCH_HEAD || { echo "::error::$TAG's commit isn't on main"; exit 1; }
           [[ "$VERSION" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-rc\.[1-9][0-9]{0,3})?$ ]] || { echo "::error::$VERSION isn't a release version"; exit 1; }
           app=$(sed -n 's/^export const SHELL_VERSION = "\(.*\)";$/\1/p' src/shell/service.ts)
           [ "$app" = "$VERSION" ] || { echo "::error::the app at $TAG is $app, not $VERSION (SHELL_VERSION in src/shell/service.ts)"; exit 1; }
@@ -95,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"
-          flags=(--draft --verify-tag --title "taskbox ${VERSION}" --notes "taskbox ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${GITHUB_SHA}. A Mac checks for updates hourly: run taskbox update on it to take this now.")
+          flags=(--draft --verify-tag --title "taskbox ${VERSION}" --notes "taskbox ${VERSION}, built, signed and notarized by run ${GITHUB_RUN_ID} from ${SHA}. A Mac checks for updates hourly: run taskbox update on it to take this now.")
           [[ "$VERSION" != *-rc.* ]] || flags+=(--prerelease)
           gh release create "v${VERSION}" "${flags[@]}" "$out"/*
           {
@@ -109,7 +124,7 @@ jobs:
       # Stage 0 of the Go port, never shipped: taskbox in Go (go/) built universal, signed with the Developer ID,
       # notarized, and checked by codesign and Gatekeeper (go/stage0-proof.sh). It runs only after the draft is made,
       # with no GitHub token, reads only the notary key, and can't fail the run (continue-on-error), so the draft and
-      # tag.ts see the run as they would without it. A failure is an error annotation on the run and a line in its
+      # the release run look as they would without it. A failure is an error annotation on the run and a line in its
       # summary. It goes once the Go engine ships through release/build.sh.
       - name: Go stage 0, not shipped (Developer ID, notarized, Gatekeeper)
         continue-on-error: true

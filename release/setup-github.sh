@@ -12,7 +12,8 @@
 #                                                in developer.apple.com, Identifiers: is.seams.taskbox with Keychain
 #                                                Sharing on; Profiles: Developer ID, for it; download the .provisionprofile
 # Sparkle's key is not here: it stays in your login Keychain, and you sign each release with release/publish.ts.
-# Settings: the release environment runs only from v* tags (no approval step: publishing the draft is the step);
+# Settings: the release environment runs only from main (release-on-merge.yml; no approval step: publishing the
+# draft is the step);
 # main takes changes only by PR, with CI passing, and is never force-pushed or deleted.
 set -euo pipefail
 # The repo: release/appcast.ts REPO (test/sources.test.ts keeps them the same).
@@ -132,7 +133,7 @@ if [ "$MODE" = check ]; then
   step "reading the repo's secrets (names only)"
   if grep -qx NAME_SEARCH <<< "$(read_gh secret list --repo "$REPO" --json name --jq '.[].name')"; then ok "NAME_SEARCH (private words the PR check blocks from this public repo)"; else bad "NAME_SEARCH, the private words the PR check blocks from this public repo: gh secret set NAME_SEARCH --repo $REPO < WORDS_FILE (one word a line)"; fi
   step "reading the release environment's rules"
-  if grep -qx 'tag v\*' <<< "$(read_gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')"; then ok "the release environment takes v* tags only"; else bad "the release environment's v* tag rule: bash release/setup-github.sh sets it"; fi
+  if [ "$(read_gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')" = "branch main" ]; then ok "the release environment takes main only"; else bad "the release environment's main-only rule: bash release/setup-github.sh sets it"; fi
   step "reading the workflows' default token"
   if [ "$(read_gh api "repos/$REPO/actions/permissions/workflow" --jq '"\(.default_workflow_permissions) \(.can_approve_pull_request_reviews)"')" = "read false" ]; then ok "workflow tokens read-only unless a workflow asks for more"; else bad "read-only workflow tokens: bash release/setup-github.sh sets them"; fi
   step "reading main's ruleset"
@@ -186,21 +187,27 @@ else
 fi
 
 echo "Settings."
-# The release environment: only from v* tags. No approval: the release run only leaves a draft, and publishing it
-# needs the Sparkle key on your Mac.
-step "setting the release environment: v* tags only, no approval step"
+# The release environment: only from main, where release-on-merge.yml runs. No approval: the release run only
+# leaves a draft, and publishing it needs the Sparkle key on your Mac.
+step "setting the release environment: main only, no approval step"
 try gh api -X PUT "repos/$REPO/environments/release" --input - > /dev/null <<EOF
 {"wait_timer":0,"reviewers":[],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
 EOF
-tag_only() {
-  local ids
-  step "making the $1 environment take v* tags only"
-  ids=$(gh_run gh api "repos/$REPO/environments/$1/deployment-branch-policies" --jq '.branch_policies[] | select(.type == "tag" and .name == "v*") | .id') ||
-    fail "GitHub wouldn't list the $1 environment's tag rules (its message is above): $(why_gh); then run this again."
-  if [ -n "$ids" ]; then echo "the $1 environment takes v* tags already"; else try gh api -X POST "repos/$REPO/environments/$1/deployment-branch-policies" -f name='v*' -f type=tag > /dev/null; fi
+main_only() {
+  local rules id type name
+  step "making the $1 environment take main only"
+  rules=$(gh_run gh api "repos/$REPO/environments/$1/deployment-branch-policies" --jq '.branch_policies[] | "\(.id) \(.type) \(.name)"') ||
+    fail "GitHub wouldn't list the $1 environment's rules (its message is above): $(why_gh); then run this again."
+  if grep -q ' branch main$' <<< "$rules"; then echo "the $1 environment takes main already"; else try gh api -X POST "repos/$REPO/environments/$1/deployment-branch-policies" -f name=main -f type=branch > /dev/null; fi
+  # Any other rule (the v* tags the release ran from before) goes.
+  while read -r id type name; do
+    [ -n "$id" ] && [ "$type $name" != "branch main" ] || continue
+    step "removing the $1 environment's $type rule $name"
+    try gh api -X DELETE "repos/$REPO/environments/$1/deployment-branch-policies/$id" > /dev/null
+  done <<< "$rules"
 }
-tag_only release
-echo "set the release environment: v* tags only, no approval step"
+main_only release
+echo "set the release environment: main only, no approval step"
 # main: PRs only, the CI checks passing, no force-push, no deletion.
 step "reading the repo's branch ruleset"
 id=$(gh_run gh api "repos/$REPO/rulesets" --jq '[.[] | select(.target == "branch") | .id][0] // empty') ||
