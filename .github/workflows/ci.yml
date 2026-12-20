@@ -190,7 +190,7 @@ jobs:
           files=$(grep -l 'src/shell/main.ts\|./cli-kit.ts' test/*.test.ts | grep -v bench)
           log="$RUNNER_TEMP/go-cli.jsonl"
           : > "$log"
-          TASKBOX_GO_CLI="$RUNNER_TEMP/taskbox-testhooks" TASKBOX_GO_CLI_LOG="$log" bun test --preload ./test/go-cli.ts $files
+          TASKBOX_GO_CLI="$RUNNER_TEMP/taskbox-testhooks" TASKBOX_GO_CLI_LOG="$log" bun test --preload ./test/setup.ts --preload ./test/go-cli.ts $files
           runs=$(wc -l < "$log" | tr -d ' ')
           commands=$(bun -e 'const s=new Set();for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const a=JSON.parse(l).argv.filter((w)=>!w.startsWith("-"));s.add(a.slice(0,["vm","job","pair","tls"].includes(a[0])?2:1).join(" "))}console.log([...s].sort().join(", "))' "$log")
           echo "parity: $(echo "$files" | wc -w | tr -d ' ') test files ran the Go CLI $runs times; commands: $commands"

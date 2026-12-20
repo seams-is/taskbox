@@ -1,7 +1,7 @@
 //go:build darwin && testhooks
 
 // The tests' Io: in a build with the testhooks tag only, never a shipped one (CI checks the shipped binary has none
-// of this). With TASKBOX_TEST_IO naming a socket, every part of the CLI's world goes to the test that ran it
+// of this). With TASKBOX_TEST_IO naming a folder of two pipes, every part of the CLI's world goes to the test that ran it
 // (test/go-cli.ts): the background process, the terminal, the clock and the files, so the TypeScript CLI's own
 // tests drive this binary through the Io each already builds, fakes and all.
 package main
@@ -9,8 +9,9 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"net"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -21,8 +22,8 @@ import (
 func init() { testIO = remoteIO }
 
 func remoteIO() (cli.Io, bool) {
-	path := os.Getenv("TASKBOX_TEST_IO")
-	if path == "" {
+	dir := os.Getenv("TASKBOX_TEST_IO")
+	if dir == "" {
 		return cli.Io{}, false
 	}
 	has := map[string]bool{}
@@ -30,30 +31,31 @@ func remoteIO() (cli.Io, bool) {
 		has[k] = true
 	}
 	pid, _ := strconv.Atoi(os.Getenv("TASKBOX_TEST_PID"))
-	// One connection a call: a line asked, lines answered, closed.
-	rpc := func(req js.Obj, onLine func([]byte) bool) {
-		c, err := net.Dial("unix", path)
+	// Two pipes, opened in the order the test opens them: requests out, answers in. The test reads them with the
+	// JavaScript thread held, so its world stands still while this CLI works, as it does while main() runs code
+	// between two awaits; it lets it run only while it waits on what an await would.
+	w, err := os.OpenFile(filepath.Join(dir, "req"), os.O_WRONLY, 0)
+	if err != nil {
+		lost()
+	}
+	f, err := os.Open(filepath.Join(dir, "ans"))
+	if err != nil {
+		lost()
+	}
+	r := bufio.NewReaderSize(f, 1<<20)
+	send := func(req js.Obj) { w.Write(append(js.Marshal(req), '\n')) }
+	recv := func() []byte {
+		l, err := r.ReadBytes('\n')
 		if err != nil {
-			os.Exit(3) // the test went: nothing to say it to
+			lost()
 		}
-		defer c.Close()
-		c.Write(append(js.Marshal(req), '\n'))
-		r := bufio.NewReaderSize(c, 1<<20)
-		for {
-			l, err := r.ReadBytes('\n')
-			if err != nil {
-				return
-			}
-			if !onLine(l[:len(l)-1]) {
-				return
-			}
-		}
+		return l[:len(l)-1]
 	}
 	one := func(fn string, kv ...js.KV) map[string]json.RawMessage {
+		send(append(js.Obj{{K: "fn", V: fn}}, kv...))
 		var got map[string]json.RawMessage
-		rpc(append(js.Obj{{K: "fn", V: fn}}, kv...), func(l []byte) bool { json.Unmarshal(l, &got); return false })
-		if got == nil {
-			os.Exit(3)
+		if json.Unmarshal(recv(), &got) != nil || got == nil {
+			lost()
 		}
 		return got
 	}
@@ -61,21 +63,31 @@ func remoteIO() (cli.Io, bool) {
 	reply := func(l []byte) cli.Reply {
 		r, err := cli.ReplyOf(l)
 		if err != nil {
-			os.Exit(3)
+			lost()
 		}
 		return r
 	}
+	ask := func(req js.Obj) cli.Reply { send(req); return reply(recv()) }
 	io := cli.Io{
-		Call: func(req js.Obj) cli.Reply {
-			var got cli.Reply
-			rpc(js.Obj{{K: "fn", V: "call"}, {K: "req", V: req}}, func(l []byte) bool { got = reply(l); return false })
-			if got.M == nil {
-				os.Exit(3)
-			}
-			return got
-		},
+		Call: func(req js.Obj) cli.Reply { return ask(js.Obj{{K: "fn", V: "call"}, {K: "req", V: req}}) },
+		// Each line answered with whether to go on: the test's own stream stops when this CLI says so.
 		Stream: func(req js.Obj, onLine func(cli.Reply) bool) {
-			rpc(js.Obj{{K: "fn", V: "stream"}, {K: "req", V: req}}, func(l []byte) bool { return onLine(reply(l)) })
+			send(js.Obj{{K: "fn", V: "stream"}, {K: "req", V: req}})
+			for {
+				var m map[string]json.RawMessage
+				if json.Unmarshal(recv(), &m) != nil {
+					lost()
+				}
+				line, ok := m["line"]
+				if !ok {
+					return // the stream ended
+				}
+				more := onLine(reply(line))
+				send(js.Obj{{K: "fn", V: "next"}, {K: "more", V: more}})
+				if !more {
+					return
+				}
+			}
 		},
 		Out:    func(l string) { one("out", js.KV{K: "line", V: l}) },
 		TTY:    os.Getenv("TASKBOX_TEST_TTY") == "1",
@@ -132,12 +144,7 @@ func remoteIO() (cli.Io, bool) {
 	}
 	if has["upload"] {
 		io.Upload = func(req js.Obj, file string) cli.Reply {
-			var got cli.Reply
-			rpc(js.Obj{{K: "fn", V: "upload"}, {K: "req", V: req}, {K: "file", V: file}}, func(l []byte) bool { got = reply(l); return false })
-			if got.M == nil {
-				os.Exit(3)
-			}
-			return got
+			return ask(js.Obj{{K: "fn", V: "upload"}, {K: "req", V: req}, {K: "file", V: file}})
 		}
 	}
 	if has["unpack"] {
@@ -146,4 +153,10 @@ func remoteIO() (cli.Io, bool) {
 		}
 	}
 	return io, true
+}
+
+// lost: the test's end closed, so there is no one to say anything to; said on stderr, which the test reads as a crash.
+func lost() {
+	fmt.Fprintln(os.Stderr, "go-cli: the test's end of the Io closed")
+	os.Exit(3)
 }
