@@ -4,9 +4,9 @@
 # hoc), but with no entitlement, as Go needs no JIT; codesign --verify --strict must take it. Then its caller check
 # (the Security framework through cgo) runs on each architecture this Mac can run: signed with IDENTITY, taskbox's
 # team requirement must pass; ad hoc, it must be refused with errSecCSReqFailed and its own identifier pass.
-# --notarize sends BIN to Apple with a minimal app around a copy of it (NOTARY_KEY_FILE, NOTARY_KEY_ID and
-# NOTARY_ISSUER, as release/build.sh), staples the app, and needs spctl to accept the app and codesign's online
-# check to find BIN's ticket. Signs BIN in place; prints what it proved, one line each.
+# The same again in a minimal app around a copy of BIN, for Gatekeeper. --notarize sends BIN and that app to Apple
+# (NOTARY_KEY_FILE, NOTARY_KEY_ID and NOTARY_ISSUER, as release/build.sh), staples the app, and needs spctl to accept
+# the app and codesign's online check to find BIN's ticket. Signs BIN in place; prints what it proved, one a line.
 set -euo pipefail
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -60,8 +60,6 @@ for a in "${archs[@]}"; do
 done
 proved "caller check (Security framework through cgo) in the signed binary on ${archs[*]}"
 
-[ "$NOTARIZE" = --notarize ] || exit 0
-[ -n "${IDENTITY:-}" ] && [ -n "${NOTARY_KEY_FILE:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ] || fail "--notarize needs IDENTITY, NOTARY_KEY_FILE, NOTARY_KEY_ID and NOTARY_ISSUER."
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/taskbox-go.XXXXXX")
 remove_at_exit "$WORK"
 step "making a minimal app around a copy, for Gatekeeper"
@@ -75,6 +73,14 @@ for kv in CFBundleExecutable=taskbox CFBundleIdentifier=is.seams.taskbox.go-stag
 done
 codesign --force --options runtime "${sign[@]}" "$app"
 codesign --verify --strict --verbose=2 "$app"
+for a in "${archs[@]}"; do check_caller "$app/Contents/MacOS/taskbox" "$a"; done
+proved "the same in a minimal app around it, signed the same way"
+# The notarization check below is not vacuous: it refuses a build Apple hasn't seen.
+if codesign --verify --strict --check-notarization -R="=notarized" "$BIN" 2> /dev/null; then fail "codesign's notarization check took a build that was never notarized."; fi
+proved "codesign --check-notarization -R=notarized refuses this build, not yet notarized"
+
+[ "$NOTARIZE" = --notarize ] || exit 0
+[ -n "${IDENTITY:-}" ] && [ -n "${NOTARY_KEY_FILE:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ] || fail "--notarize needs IDENTITY, NOTARY_KEY_FILE, NOTARY_KEY_ID and NOTARY_ISSUER."
 cp "$BIN" "$WORK/send/taskbox"
 
 step "notarizing" "xcrun notarytool log ID says why Apple refused it."
@@ -94,6 +100,5 @@ grep -q "source=Notarized Developer ID" <<<"$gk" || fail "spctl took the app, bu
 proved "Gatekeeper: spctl accepts the stapled app ($(grep -o 'source=.*' <<<"$gk"))"
 codesign --verify --strict --check-notarization -R="=notarized" --verbose=2 "$BIN"
 proved "codesign --verify --strict --check-notarization -R=notarized takes the bare binary (ticket found online)"
-step "running the notarized app's binary"
 for a in "${archs[@]}"; do check_caller "$app/Contents/MacOS/taskbox" "$a"; done
 proved "caller check in the notarized, stapled app on ${archs[*]}"
