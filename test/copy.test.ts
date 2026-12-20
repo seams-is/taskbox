@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { COPY, type Entry, OWN_BUG, say, slotsOf } from "../src/copy/copy.ts";
 import { BUG, CODES } from "../src/engine/index.ts";
 import { spawnSync } from "node:child_process";
-import { COPY_END, COPY_START, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock, writeSwift } from "../scripts/copy.ts";
+import { COPY_END, COPY_START, GO_PATH, goSource, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock, writeSwift } from "../scripts/copy.ts";
 import { open, seal } from "../src/shell/wire.ts";
 import { FakeClock, installed, mac, Net, confirm, settle, id } from "./shell-kit.ts";
 
@@ -98,6 +98,12 @@ describe("where to report a bug, said once", () => {
     expect(say("agent.unhandled", { why: inner })).toBe(`taskbox hit an error nothing handled (${inner}) and carried on.`);
     expect(say("net.cant-answer", { at: "1.2.3.4", why: inner })).toBe(`can't answer other Macs on 1.2.3.4: ${inner}. Is another taskbox running?`);
     expect(say("log.bug-plain", { why: "disk full" })).toBe(`bug: disk full. This is ${BUG}.`);
+  });
+});
+
+describe("the Go port's words", () => {
+  test("go/internal/copy/copy_gen.go is what scripts/copy.ts makes now: run bun run copy", () => {
+    expect(readFileSync(GO_PATH, "utf8") === goSource()).toBe(true);
   });
 });
 
