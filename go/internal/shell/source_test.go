@@ -56,14 +56,14 @@ func TestPackAndUnpack(t *testing.T) {
 	}
 	// A repo: HEAD's files, dirty once a tracked file changes.
 	repo := t.TempDir()
-	for _, a := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"}} {
+	for _, a := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t", "commit", "-q", "--allow-empty", "-m", "x"}} {
 		if r := run(append([]string{git, "-C", repo}, a...), time.Minute, 64_000, nil); r.code != 0 {
 			t.Fatal(r.stderr)
 		}
 	}
 	os.WriteFile(filepath.Join(repo, "f"), []byte("1"), 0o644)
 	run([]string{git, "-C", repo, "add", "f"}, time.Minute, 64_000, nil)
-	run([]string{git, "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "f"}, time.Minute, 64_000, nil)
+	run([]string{git, "-C", repo, "-c", "user.name=t", "-c", "user.email=t", "commit", "-q", "-m", "f"}, time.Minute, 64_000, nil)
 	r, why := Pack(repo, nil)
 	if r == nil || len(r.Commit) != 40 || strings.Contains(r.What, "uncommitted") {
 		t.Fatalf("repo: %v %q", r, why)
