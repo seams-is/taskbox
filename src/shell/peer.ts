@@ -8,6 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { type Code, CODE_MS, type Command, isCode, isMachineId, machineId, nameOf, pairingGrant, PROTOCOL, reasonText, status, history, historyQuery, type StatusAnswer } from "../engine/index.ts";
 import { say } from "../copy/copy.ts";
+import { STALE_MS } from "../engine/time.ts";
 import { type Answer, type Agent, type CommandBody, OPS, PLACE_RETRY_MS, READ_TIMEOUT_MS } from "./agent.ts";
 import type { Payload } from "./effects.ts";
 import type { LogWant } from "./diagnose.ts";
@@ -16,10 +17,12 @@ import { plain } from "./plain.ts";
 import { skKeyProblem } from "./sshsig.ts";
 import { hashFile } from "./work/order.ts";
 import { isIP } from "node:net";
-import { code as pairCode, commit, type Envelope, type Message, open, seal, Seen, signedBy } from "./wire.ts";
+import { code as pairCode, commit, type Envelope, type Message, open, PEER_PORT, seal, Seen, signedBy } from "./wire.ts";
 import { boundKey, type Statement, statedCert } from "./tls.ts";
 
 const PLACE_EVERY_MS = 5_000;
+const PROBE_MS = 5_000; // a bare connect to a paired Mac's port gives up after this
+const BLOCKED_PROBES = 3; // timeouts in a row before the port is said blocked
 export const SIGNS_AT_ONCE = 4; // replies being signed at once; past it a stranger's waits for nothing
 export const PENDING_MAX = 4; // pairings asked of this Mac at once, from different addresses
 // How long Add a Mac (or taskbox pair) keeps this Mac open to pairing on the direct path after its last use, and
@@ -309,9 +312,33 @@ export class Peers {
     return r;
   }
 
+  // A paired Mac the network lists online whose taskbox port times out when dialled, read after read: something between
+  // the Macs drops it (a firewall, a network access rule). Refused is not that: the Mac answered, so the path is
+  // open and taskbox isn't running there, which Reach already says. Said only after BLOCKED_PROBES timeouts spanning
+  // STALE_MS, so a blip, a sleep or a restart never is; a Mac that may sleep isn't held to it (its silence is sleep).
+  private timedOut = new Map<string, { since: number; n: number }>();
+  blocked(peer: string): number | undefined {
+    const t = this.timedOut.get(peer);
+    const at = this.a.shell.addresses[peer];
+    return t && at && t.n >= BLOCKED_PROBES && this.a.now - t.since >= STALE_MS ? portOf(at) : undefined;
+  }
+  private async probe(peer: string, unreached: boolean): Promise<void> {
+    const at = this.a.shell.addresses[peer];
+    const probe = this.a.d.transport.probe;
+    const worth = unreached && !!at && !!probe && this.online[host(at)] === true && this.a.shell.certs?.[peer] === undefined && this.a.model.machines[peer]?.read?.status.sleeps !== true;
+    const r = worth ? await probe!.call(this.a.d.transport, at!, PROBE_MS).catch(() => "refused" as const) : "open";
+    if (r !== "timeout") return void this.timedOut.delete(peer);
+    const t = this.timedOut.get(peer) ?? { since: this.a.now, n: 0 };
+    t.n++;
+    this.timedOut.set(peer, t);
+  }
+
   private async readOnce(peer: string): Promise<string | undefined> {
     const a = await this.send(peer, "status", {});
+    await this.probe(peer, !a.ok && !!a.unreached);
     if (!a.ok) {
+      const port = this.blocked(peer);
+      if (port !== undefined) return say("mac.port-blocked", { mac: this.nameOf(peer), port: String(port) });
       // Its own signed word that this Mac isn't paired there (P4: told removed): its code, or, from a Mac too old
       // to send codes, its words. An unsigned word is anyone's, so it changes nothing.
       const removed = a.code ? a.code === "not-paired" : /isn't paired with/.test(a.why);
@@ -802,4 +829,5 @@ const refusal = (body: Record<string, unknown>): { ok: false; why: string; code?
 export const ident = (key: string, person?: string): string => (person ? `${key}\n${person}` : key);
 
 // "100.64.0.2:47821" or "[fd7a::1]:47821" to its host part.
+export const portOf = (address: string): number => Number(/^[^:\]]*:(\d{1,5})$|^\[.*\]:(\d{1,5})$/.exec(address)?.slice(1).find(Boolean) ?? PEER_PORT);
 export const host = (address: string): string => address.replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/^([^:]+):\d+$/, "$1");

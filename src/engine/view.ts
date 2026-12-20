@@ -258,6 +258,9 @@ export function peerHeadline(p: Machine, f: Facts, now: number): Headline | unde
     return { word: "Offline", detail: s?.sleeps ? say("mac.asleep", { mac: p.name }) : say("mac.off", { mac: p.name }), since };
   }
   if (r === "not-answering") {
+    // The network lists it online and its address answers, but connects to taskbox's port keep timing out: something between the Macs blocks it.
+    const port = f.network.blocked?.[p.id];
+    if (port !== undefined) return { word: "Needs you", detail: say("mac.port-blocked", { mac: p.name, port: String(port) }), since: p.read?.at ?? p.watchingSince };
     // The line is short enough for the menu: which account to log in as, and where. The whole reason is `more`.
     const account = p.read?.status.account;
     const who = ACCOUNT_NAME.test(account ?? "") ? `${say("mac.login-as", { account: account! })} ` : "";

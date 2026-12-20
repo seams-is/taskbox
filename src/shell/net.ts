@@ -7,7 +7,7 @@ import { say } from "../copy/copy.ts";
 import { lookup } from "node:dns/promises";
 import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
 import { Readable } from "node:stream";
-import { isIP } from "node:net";
+import { createConnection, isIP } from "node:net";
 import type { Clock } from "./clock.ts";
 import type { Agent, Transport } from "./agent.ts";
 import { BODY_MAX, type Envelope, PEER_PORT } from "./wire.ts";
@@ -104,6 +104,17 @@ export function httpTransport(clock: Pick<Clock, "timeout">, allow: Allow, tls: 
   };
   return {
     tls: (address) => tls(address),
+    probe: async (address, ms) => {
+      const { ip, port } = await placeOf(address, allow);
+      return new Promise((done) => {
+        const s = createConnection({ host: ip, port });
+        const end = (r: "open" | "refused" | "timeout") => (s.destroy(), done(r));
+        const t = clock.timeout(ms);
+        t.addEventListener("abort", () => end("timeout"), { once: true });
+        s.once("connect", () => end("open"));
+        s.once("error", (e: NodeJS.ErrnoException) => end(e.code === "ETIMEDOUT" ? "timeout" : "refused"));
+      });
+    },
     post: async (address, e, ms, cert) => capped(await at(address, "/v1", cert, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e), signal: clock.timeout(ms) })),
     hello: async (address, ms, saw) => capped(await at(address, "/v1/hello", undefined, { signal: clock.timeout(ms) }, saw ?? (() => {}))),
     upload: async (address, e, file, ms, cert) => capped(await at(address, "/v1/upload", cert, { method: "POST", headers: { [ENVELOPE_HEADER]: toHeader(e) }, body: streamOf(file), signal: clock.timeout(ms) })),
