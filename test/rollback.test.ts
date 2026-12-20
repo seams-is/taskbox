@@ -206,7 +206,10 @@ describe("rollback", () => {
 describe("tag", () => {
   // tagged: a tag of that name at another commit, or at main's head (an earlier run's) with its release a draft or
   // published; oldRun: a run of an earlier tag of the same name, cancelled.
-  function tagWorld(o: { version?: string; tagged?: boolean | "head" | "head-published"; oldRun?: boolean; checks?: string; runFails?: boolean; typed?: string; noTerminal?: boolean } = {}) {
+  // merged: main's head is the merge commit of PR #266, whose last commit (ccc…) has these checks and, unless prTree
+  // says otherwise, main's tree.
+  type Merged = { prChecks?: string; prTree?: string };
+  function tagWorld(o: { version?: string; tagged?: boolean | "head" | "head-published"; oldRun?: boolean; checks?: string; merged?: Merged; runFails?: boolean; typed?: string; noTerminal?: boolean } = {}) {
     const calls: string[][] = [];
     let made = typeof o.tagged === "string";
     const said: string[] = [];
@@ -218,7 +221,11 @@ describe("tag", () => {
       if (a[0] === "api" && p.includes("/contents/src/shell/service.ts")) return ok(Buffer.from(svc(o.version ?? "1.0.0-rc.2")).toString("base64"));
       if (a[0] === "api" && p.includes("/git/ref/tags/")) return o.tagged === true ? ok(`${"b".repeat(40)}\n`) : o.tagged ? ok(`${"a".repeat(40)}\n`) : no("gh: Not Found (HTTP 404)");
       if (a[0] === "release" && a[1] === "view") return ok(o.tagged === "head-published" ? "false\n" : "true\n");
+      if (a[0] === "api" && a.includes("--paginate") && a[2]!.includes(C)) return ok(o.merged?.prChecks ?? "test\tcompleted\tsuccess\napp\tcompleted\tsuccess\npr-check\tcompleted\tsuccess\n");
       if (a[0] === "api" && a.includes("--paginate")) return ok(o.checks ?? "test\tcompleted\tsuccess\napp\tcompleted\tsuccess\npr-check\tcompleted\tskipped\n");
+      if (a[0] === "api" && p.endsWith(`/git/commits/${A}`)) return ok(`${"e".repeat(40)}\t${"d".repeat(40)}${o.merged ? ` ${C}` : ""}\n`);
+      if (a[0] === "api" && p.endsWith(`/git/commits/${C}`)) return ok(`${o.merged?.prTree ?? "e".repeat(40)}\n`);
+      if (a[0] === "api" && p.endsWith(`/commits/${A}/pulls`)) return ok(o.merged ? `266\t${C}\tmain\t2026-12-20T00:00:00Z\n` : "");
       if (a[0] === "api" && a.includes("POST")) return (made = true), ok();
       if (a[0] === "run" && a[1] === "list") return ok([...(made ? ["55"] : []), ...(o.oldRun ? ["40"] : [])].join("\n"));
       return no(`the fake gh doesn't know ${a.join(" ")}`);
@@ -226,6 +233,38 @@ describe("tag", () => {
     const d: TagDeps = { gh, watch: async (a) => (calls.push(a), o.runFails ? 1 : 0), out: (l) => void said.push(l), ask: async (q) => (asked.push(q), o.noTerminal ? undefined : (o.typed ?? "")), sleep: async () => {} };
     return { d, calls, said, asked, tagged: () => calls.filter((c) => c.includes("POST")) };
   }
+
+  const A = "a".repeat(40);
+  const C = "c".repeat(40);
+  const running = "test\tin_progress\t\napp\tqueued\t\npr-check\tcompleted\tskipped\n";
+
+  test("while main's checks run, a merge commit with its PR's files takes the PR's passed checks and tags", async () => {
+    const w = tagWorld({ checks: running, merged: {} });
+    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(0);
+    expect(w.said).toContain("  main's files match PR #266's last commit (ccccccc), which passed every check");
+    expect(w.tagged()).toEqual([["api", "-X", "POST", expect.stringMatching(/\/git\/refs$/), "-f", "ref=refs/tags/v1.0.0-rc.2", "-f", `sha=${A}`]]);
+  });
+
+  for (const [o, why] of [
+    [{ checks: running }, "main's head isn't a merge commit"],
+    [{ checks: running, merged: { prTree: "f".repeat(40) } }, "main's files differ from the PR's"],
+    [{ checks: running, merged: { prChecks: "test\tcompleted\tsuccess\napp\tcompleted\tfailure\npr-check\tcompleted\tsuccess\n" } }, "a check failed on the PR"],
+    [{ checks: running, merged: { prChecks: "test\tcompleted\tsuccess\napp\tin_progress\t\npr-check\tcompleted\tsuccess\n" } }, "a check is still running on the PR"],
+    [{ checks: running, merged: { prChecks: "test\tcompleted\tsuccess\npr-check\tcompleted\tsuccess\n" } }, "a check on main didn't run on the PR"],
+  ] as const)
+    test(`waits for main's own checks when ${why}`, async () => {
+      const w = tagWorld(o);
+      expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(1);
+      expect(w.tagged()).toEqual([]);
+      expect(w.said.at(-1)).toBe("failed   checks still running on aaaaaaa: test, app. Run this again once they finish.");
+    });
+
+  test("a check that failed on main refuses, even though the PR passed", async () => {
+    const w = tagWorld({ checks: "test\tin_progress\t\napp\tcompleted\tfailure\n", merged: {} });
+    expect(await tag(w.d, "1.0.0-rc.2", false)).toBe(1);
+    expect(w.tagged()).toEqual([]);
+    expect(w.said.at(-1)).toBe("failed   checks didn't pass on aaaaaaa: app (failure). Fix main first.");
+  });
 
   test("tags main's head once its checks pass, then follows the release run and says what's next", async () => {
     const w = tagWorld();

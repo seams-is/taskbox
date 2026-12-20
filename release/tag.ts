@@ -1,7 +1,8 @@
 // Starting a release: bun release/tag.ts VERSION [--dry-run], run by the owner in Terminal once the release PR
 // (SHELL_VERSION in src/shell/service.ts set to VERSION) is merged. It checks main's head is that version, that every
-// check on that commit passed and that the tag is new; once the owner presses Enter it tags main's head vVERSION
-// on GitHub, which starts release.yml, then follows that run live. What comes next: bun release/publish.ts VERSION.
+// check on that commit passed (or, while main's own still run, on the PR commit it merged with exactly the same files)
+// and that the tag is new; once the owner presses Enter it tags main's head vVERSION on GitHub, which starts
+// release.yml, then follows that run live. What comes next: bun release/publish.ts VERSION.
 import { bundleVersion, REPO } from "./appcast.ts";
 import { confirm, type Run, spawn, Stop } from "./publish.ts";
 import { guardClone } from "./clone.ts";
@@ -22,6 +23,36 @@ export async function ghOut(d: Pick<Deps, "gh">, args: string[], what: string): 
 }
 
 export const versionAt = (serviceTs: string) => /^export const SHELL_VERSION = "(.*)";$/m.exec(serviceTs)?.[1];
+
+interface CheckRun { name: string; status: string; conclusion: string }
+// The latest run of each check on a commit (the API's default filter).
+async function checksOn(d: Pick<Deps, "gh">, sha: string): Promise<CheckRun[]> {
+  const lines = await ghOut(d, ["api", "--paginate", `repos/${REPO}/commits/${sha}/check-runs?per_page=100`, "--jq", '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'], `the checks on ${sha.slice(0, 7)} couldn't be read`);
+  return lines.split("\n").filter(Boolean).map((l) => {
+    const [name, status, conclusion] = l.split("\t");
+    return { name: name!, status: status!, conclusion: conclusion ?? "" };
+  });
+}
+const passed = (r: CheckRun) => r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion);
+
+// When main's head is the merge commit of a PR whose last commit has exactly the same files (same tree), and every
+// check on that commit passed, including every check running on main, those results stand for main's: the PR, or
+// undefined to wait for main's own.
+async function passedPR(d: Pick<Deps, "gh">, sha: string, onMain: CheckRun[]): Promise<{ number: number; head: string } | undefined> {
+  const [tree, parents = ""] = (await ghOut(d, ["api", `repos/${REPO}/git/commits/${sha}`, "--jq", '[.tree.sha, (.parents | map(.sha) | join(" "))] | @tsv'], `the commit ${sha.slice(0, 7)} couldn't be read`)).split("\t");
+  const head = parents.split(" ").filter(Boolean);
+  if (head.length !== 2 || !tree) return undefined;
+  const pulls = await ghOut(d, ["api", `repos/${REPO}/commits/${sha}/pulls`, "--jq", '.[] | [.number, .head.sha, .base.ref, (.merged_at // "")] | @tsv'], `the PR merged as ${sha.slice(0, 7)} couldn't be read`);
+  const pr = pulls.split("\n").map((l) => l.split("\t")).find(([, h, base, merged]) => h === head[1] && base === "main" && merged);
+  if (!pr) return undefined;
+  const headTree = await ghOut(d, ["api", `repos/${REPO}/git/commits/${head[1]}`, "--jq", ".tree.sha"], `the commit ${head[1]!.slice(0, 7)} couldn't be read`);
+  if (headTree !== tree) return undefined;
+  const onPR = await checksOn(d, head[1]!);
+  if (!onPR.length || !onPR.every(passed)) return undefined;
+  const names = new Set(onPR.map((r) => r.name));
+  if (!onMain.every((r) => names.has(r.name))) return undefined;
+  return { number: Number(pr[0]), head: head[1]! };
+}
 
 // main's head, checked: its version, its checks, a tag not used yet; or the tag an earlier run made at main's head,
 // not published yet, whose run is followed again (tagged). Changes nothing.
@@ -49,16 +80,17 @@ export async function ready(d: Deps, version: string): Promise<{ sha: string; ta
     return { sha, tagged: true };
   }
   d.out(`checking every check on ${sha.slice(0, 7)} passed`);
-  const lines = await ghOut(d, ["api", "--paginate", `repos/${REPO}/commits/${sha}/check-runs?per_page=100`, "--jq", '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'], "the commit's checks couldn't be read");
-  const runs = lines.split("\n").filter(Boolean).map((l) => {
-    const [name, status, conclusion] = l.split("\t");
-    return { name: name!, status: status!, conclusion: conclusion ?? "" };
-  });
+  const runs = await checksOn(d, sha);
   if (!runs.length) throw new Stop(`${sha.slice(0, 7)} has no checks yet. Wait for CI on main, then run this again.`);
-  const waiting = runs.filter((r) => r.status !== "completed").map((r) => r.name);
-  if (waiting.length) throw new Stop(`checks still running on ${sha.slice(0, 7)}: ${waiting.join(", ")}. Run this again once they finish.`);
-  const failed = runs.filter((r) => !["success", "skipped", "neutral"].includes(r.conclusion)).map((r) => `${r.name} (${r.conclusion})`);
+  const failed = runs.filter((r) => r.status === "completed" && !passed(r)).map((r) => `${r.name} (${r.conclusion})`);
   if (failed.length) throw new Stop(`checks didn't pass on ${sha.slice(0, 7)}: ${failed.join(", ")}. Fix main first.`);
+  const waiting = runs.filter((r) => r.status !== "completed").map((r) => r.name);
+  if (waiting.length) {
+    const pr = await passedPR(d, sha, runs);
+    if (!pr) throw new Stop(`checks still running on ${sha.slice(0, 7)}: ${waiting.join(", ")}. Run this again once they finish.`);
+    d.out(`  main's files match PR #${pr.number}'s last commit (${pr.head.slice(0, 7)}), which passed every check`);
+    return { sha, tagged: false };
+  }
   d.out(`  ${runs.length} checks passed`);
   return { sha, tagged: false };
 }
