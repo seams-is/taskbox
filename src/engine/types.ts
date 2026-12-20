@@ -1,11 +1,13 @@
-// The engine's vocabulary: the eight dimensions and their states, the model one
-// Mac keeps, the events it takes and the effects it hands back. Plain data, no I/O. docs/state-machine.md is generated from tables.ts.
+// The engine's vocabulary: the dimensions and their states, the model one machine keeps, the events it takes and
+// the effects it hands back. Plain data, no I/O. docs/state-machine.md is generated from tables.ts.
 
 // Stored: written by this Mac only, through declared transitions.
 export const INSTALL = ["not-installed", "setting-up", "installed", "removing"] as const;
 export const ADMISSION = ["open", "paused"] as const;
-export const ITEM = ["asking", "waiting", "starting", "running", "ending", "done", "failed", "cancelled", "denied"] as const;
-export const PAIRING = ["not-paired", "pairing", "paired", "key-changed"] as const;
+export const ITEM = ["waiting", "starting", "running", "ending", "done", "failed", "cancelled"] as const;
+// Another machine, by its provider: "paired" is one added with the code on both screens. Requested while the
+// code waits for a person's yes, ready once pinned, released when unpaired. In use is its Capacity.
+export const MACHINE = ["requested", "ready", "released"] as const;
 // A service: a short-lived server in its own Linux VM, reached from outside through a tunnel.
 export const SERVICE = ["starting", "live", "closing", "closed", "failed"] as const;
 // Computed fresh each turn: never stored.
@@ -16,13 +18,13 @@ const REACH = ["fresh", "stale", "not-answering", "offline", "version-mismatch"]
 type InstallState = (typeof INSTALL)[number];
 type AdmissionState = (typeof ADMISSION)[number];
 export type ItemState = (typeof ITEM)[number];
-type PairingState = (typeof PAIRING)[number];
+export type MachineState = (typeof MACHINE)[number];
 export type ServiceState = (typeof SERVICE)[number];
 export type CapacityState = (typeof CAPACITY)[number];
 export type HealthState = (typeof HEALTH)[number];
 export type ReachState = (typeof REACH)[number];
 
-export const FINAL: readonly ItemState[] = ["done", "failed", "cancelled", "denied"];
+export const FINAL: readonly ItemState[] = ["done", "failed", "cancelled"];
 export const ACTIVE: readonly ItemState[] = ["starting", "running", "ending"];
 export const isFinal = (s: ItemState) => FINAL.includes(s);
 export const isActive = (s: ItemState) => ACTIVE.includes(s);
@@ -109,8 +111,8 @@ export const QUEUED_MAX = 100;
 export const VM_MEMORY_MIN_GB = 1;
 
 // The id taskbox gives a job sent without --id: it says nothing about the job. A box that makes every job
-// private takes only these, as run --private gives only these. 8 random bytes; ids from before v4.0.0-rc.6 had 4.
-export const RANDOM_ID = /^(job|exec)-([0-9a-f]{16}|[0-9a-f]{8})$/;
+// private takes only these, as run --private gives only these: 16 random bytes.
+export const RANDOM_ID = /^task_[0-9a-f]{32}$/;
 
 export interface ItemSpec {
   id: string;
@@ -149,8 +151,7 @@ export interface ServiceSpec {
 
 export interface Service extends ServiceSpec {
   state: ServiceState;
-  holder: string; // always this Mac
-  from: string; // the Mac that asked for it
+  from: string; // the machine that asked for it
   since: number;
   startedAt: number;
   until: number; // it closes at this time, and never later; while Starting it moves on with the clock (credit)
@@ -167,21 +168,19 @@ export interface Service extends ServiceSpec {
 
 export interface Item extends ItemSpec {
   state: ItemState;
-  holder: string; // the box that holds it: always this Mac (invariant 1)
-  from: string; // the Mac that placed it
+  from: string; // the machine that placed it: this one for a GitHub job (github)
   queuedAt: number;
   since: number; // in this state since
-  lease?: number; // deadline for the next renewal while Asking, Starting, Running or Ending
+  lease?: number; // deadline for the next renewal while Starting, Running or Ending
   // A job's ceiling, set as it starts running (JOB_MAX_MS of time awake): no beat renews its lease past it. A
   // workspace has none: it lives while its executor beats.
   deadline?: number;
   ran: boolean; // its command or runner started (W8 or W16): never started again by taskbox
   startedAt?: number;
   vm?: string;
-  approvedBy?: string;
   // Set on entering Ending: where cleanup leads, and why.
   ending?: { to: "done" | "failed" | "cancelled"; reason: string };
-  reason?: string; // the final state's reason ("exit 1", "interrupted", "denied by X", "by X")
+  reason?: string; // the final state's reason ("exit 1", "interrupted", "by X")
   doing?: string; // while Starting: what it is doing now, shown in place of a reason
   progress?: JobProgress; // observed, never stored (stored() leaves it out)
   // The executor's last look found no room (W15): why, and when it is tried again. Kept until it starts running.
@@ -222,7 +221,7 @@ interface AdmissionRec {
 }
 
 export interface StatusAnswer {
-  name: string;
+  name: string; // for display only: the message's signer says which machine answered
   account: string;
   version: string;
   protocol: number;
@@ -261,14 +260,17 @@ export interface StatusAnswer {
   noSecrets?: boolean;
   private?: boolean; // every job it takes is private
   diagnostics?: true; // it shares its health and logs with paired Macs. Older Macs leave it out.
+  names?: Record<string, string>; // the name of each machine its items and services are from
 }
 
-export interface Peer {
-  name: string;
-  pairing: PairingState;
+export interface Machine {
+  id: string; // machineId of its device key: the key it pinned, or while requested the key the code covers
+  name: string; // for display only
+  via: "paired";
+  state: MachineState;
   key?: string; // pinned public key
   personKey?: string; // its pinned person key: its signatures need Touch ID or the password there
-  newKey?: string; // the different key it answered with (Key changed)
+  owner?: string; // personId of the person key pinned at pairing, kept across a handover (P8)
   // It still pins this Mac's old person key: due, a handover waits for it to answer; lost, none can be made.
   handover?: "due" | "lost";
   // While Pairing: the keys the code was computed over. Confirming pins exactly these.
@@ -289,9 +291,6 @@ export interface Offers {
   host: boolean;
   github: boolean;
   noSecrets: boolean;
-  // Ask first: a person here approves each host job or whole-Mac workspace from another Mac. Off (the
-  // default): pairing is the consent, and that work starts like any other.
-  ask: boolean;
   // Every job this box takes is private, its GitHub jobs included. Older states and apps leave it out: off.
   private?: boolean;
   // Share health and logs with paired Macs: its own log and about's telemetry (telemetry.md §6). Turning it on
@@ -328,7 +327,7 @@ export interface Facts {
   // its paired Macs use (the direct path always is). linked: false while it is up with no working network under it
   // (Wi-Fi down, a network that wants a browser sign-in, no address); unknown is taken as linked. peers: each
   // paired Mac's name to whether the network says it is online (the direct path can't say: false).
-  network: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean> };
+  network: { selfOnline: boolean; linked?: boolean; peers: Record<string, boolean> }; // peers: by machine id
   // This Mac is cut off from the tailnet, since when and why: Tailscale is down here, or it has no working network
   // and no paired Mac has answered for 40 s (observed.ts cutOff). Set and cleared by B.facts and P.read.
   cut?: { since: number; why: Cut };
@@ -349,22 +348,22 @@ export interface Facts {
 }
 
 export interface Model {
-  self: { name: string; uid: number }; // this Mac and the user the engine runs as
+  self: { id: string; name: string; uid: number }; // this machine (its id, and its name for display) and the user the engine runs as
   install: InstallRec;
   admission: AdmissionRec;
   items: Record<string, Item>;
   services: Record<string, Service>;
   warm: Record<string, Warm>;
-  peers: Record<string, Peer>;
+  machines: Record<string, Machine>;
   settings: Settings;
   facts: Facts;
 }
 
-// Who sent a command: the Mac it was signed at, the key the shell verified, when it was signed, and
+// Who sent a command: the machine it was signed at, the key the shell verified, when it was signed, and
 // whether a person confirmed it there: set only by the shell, from a person's proof it checked (person.ts), or a
 // handover its old person key signed (handover.ts).
 export interface By {
-  mac: string;
+  machine: string;
   key?: string;
   at: number;
   person?: boolean;
@@ -379,10 +378,7 @@ export type Command =
   | { type: "cancel-setup"; by: By }
   | { type: "set-up-again"; by: By; account: Account; boundAccountGone: boolean }
   | { type: "submit"; by: By; item: ItemSpec }
-  | { type: "approve"; by: By; id: string }
-  | { type: "deny"; by: By; id: string }
   | { type: "cancel"; by: By; id: string }
-  | { type: "move"; by: By; id: string; to: string }
   | { type: "end"; by: By; id: string }
   | { type: "serve"; by: By; service: ServiceSpec }
   | { type: "close"; by: By; id: string }
@@ -392,11 +388,11 @@ export type Command =
   | { type: "set-whole-mac"; by: By; account?: Account }
   // Where this Mac sends its health and log (OTLP/HTTP), or nowhere: endpoint unset turns it off.
   | { type: "set-export"; by: By; endpoint?: string }
-  | { type: "pair"; by: By; peer: string; code: string; key: string; person?: string }
+  // peer: machineId(key); name: what it calls itself, for display.
+  | { type: "pair"; by: By; peer: string; name: string; code: string; key: string; person?: string }
   | { type: "confirm-code"; by: By; peer: string; code: string } // code: the one this Mac showed the person, who compared it and said yes
   | { type: "cancel-pairing"; by: By; peer: string }
   | { type: "unpair"; by: By; peer: string }
-  | { type: "forget"; by: By; peer: string }
   // A paired Mac (peer, the sender) moves its pinned person key from old to new: sig is old's signature over
   // both, with its person's Touch ID or password (src/shell/handover.ts), checked here before it is taken.
   | { type: "hand-over"; by: By; peer: string; old: string; new: string; sig: string }
@@ -451,8 +447,9 @@ export type Fact =
   | { type: "warm-wanted"; vm: string; kind: "macos" | "linux"; memoryGB: number }
   | { type: "warm-gone"; vm: string }
   | { type: "warm-took-job"; vm: string; item: ItemSpec; repoUsesSecrets?: boolean }
-  | { type: "pair-asked"; peer: string; code: string; key: string; person?: string }
-  | { type: "peer-answered"; peer: string; key: string; protocol: number; status: StatusAnswer }
+  | { type: "pair-asked"; peer: string; name: string; code: string; key: string; person?: string }
+  // A read signed by its pinned key: the shell takes no other.
+  | { type: "peer-answered"; peer: string; protocol: number; status: StatusAnswer }
   | { type: "peer-removed"; peer: string }
   // A signed message from a paired Mac arrived: proof it is alive, as much as an answer to a read.
   | { type: "peer-heard"; peer: string }
@@ -462,40 +459,34 @@ export type Fact =
   | { type: "handover-due"; peer: string; lost?: boolean }
   | { type: "handover-taken"; peer: string };
 
-// Who may send each command: the one list the engine checks (engine.ts authorize). "here": only this Mac, from
-// its person, app or CLI. "paired": this Mac or a Mac paired with it, which may send work, end its own, and
-// manage this Mac the ways pairing consents to. Each row may narrow it further (an item's own Mac, a person's yes).
-// Anything not listed is a fact: only this Mac's own observers and executors report one, and the engine takes
-// none that anyone sent.
-type Sender = "here" | "paired";
+// Who may send each command: the one list the engine checks (engine.ts may). "owner": only this machine's owner,
+// which today is this machine itself, from its person, app or CLI. "trusted": the owner or any ready machine, which
+// may send work, end its own, and manage this machine the ways pairing consents to. Anything not listed is a fact:
+// only this machine's own observers and executors report one, and the engine takes none that anyone sent.
+type Sender = "owner" | "trusted";
 export const SENDERS: Readonly<Record<Command["type"], Sender>> = {
-  pause: "paired",
-  "pause-now": "paired",
-  resume: "paired",
-  remove: "here",
-  "cancel-setup": "here",
-  "set-up-again": "here",
-  submit: "paired",
-  // Ask first: only a person at the box that would run the job says yes or no, never the Mac that sent it.
-  approve: "here",
-  deny: "here",
-  cancel: "paired", // its own items only
-  move: "paired",
-  end: "paired",
-  serve: "paired",
-  close: "paired",
-  extend: "paired",
-  "set-offers": "here",
-  "set-whole-mac": "here",
-  "set-export": "here",
-  pair: "here",
-  "confirm-code": "here",
-  "cancel-pairing": "here",
-  unpair: "paired", // itself only
-  forget: "here",
-  "hand-over": "paired", // its own person key only
-  quit: "here",
-  "connect-github": "here",
+  pause: "trusted",
+  "pause-now": "trusted",
+  resume: "trusted",
+  remove: "owner",
+  "cancel-setup": "owner",
+  "set-up-again": "owner",
+  submit: "trusted",
+  cancel: "trusted", // its own items only
+  end: "trusted", // its own items only
+  serve: "trusted",
+  close: "trusted", // its own services only
+  extend: "trusted", // its own services only
+  "set-offers": "owner",
+  "set-whole-mac": "owner",
+  "set-export": "owner",
+  pair: "owner",
+  "confirm-code": "owner",
+  "cancel-pairing": "owner",
+  unpair: "trusted", // itself only
+  "hand-over": "trusted", // its own person key only
+  quit: "owner",
+  "connect-github": "owner",
 };
 export const isCommandType = (t: unknown): t is Command["type"] => typeof t === "string" && Object.hasOwn(SENDERS, t);
 
@@ -511,8 +502,7 @@ export type Effect =
   | { do: "delete-own-files" }
   | { do: "run-removal"; everything: boolean }
   | { do: "notify"; text: string }
-  | { do: "ask-approval"; id: string }
-  | { do: "tell"; mac: string; id: string; text: string }
+  | { do: "tell"; machine: string; id: string; text: string }
   | { do: "start-item"; id: string; vm?: string }
   | { do: "clean-up"; id: string }
   | { do: "start-service"; id: string; vm: string }
@@ -522,8 +512,6 @@ export type Effect =
   | { do: "start-warm"; vm: string; kind: "macos" | "linux" }
   | { do: "delete-stale-runners" }
   | { do: "show-code"; peer: string; code: string; asked: boolean }
-  | { do: "pin-key"; peer: string; key: string }
-  | { do: "forget-key"; peer: string }
   // An item's or service's folder (items/ID: its order, code, log and outputs) is deleted (W.files, B.prune).
   | { do: "remove-folder"; id: string }
   // GitHub's page to make the App opens in the person's browser here, and the shell reports what comes back.
@@ -533,6 +521,6 @@ export type Effect =
 
 export const EFFECTS: readonly Effect["do"][] = [
   "open-setup", "announce", "unregister-agent", "delete-own-files",
-  "run-removal", "notify", "ask-approval", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
-  "start-warm", "delete-stale-runners", "show-code", "pin-key", "forget-key", "remove-folder", "connect-github", "log", "log-bug",
+  "run-removal", "notify", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm",
+  "start-warm", "delete-stale-runners", "show-code", "remove-folder", "connect-github", "log", "log-bug",
 ];

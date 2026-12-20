@@ -101,7 +101,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   const paths = pathsFor(dir, join(dir, "state"));
   const host = new FakeHost();
   const agent = new Agent({
-    paths, clock, self: { name: "the-box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("the-box"), executors: [vm],
+    paths, clock, self: { id: "machine_" + "0".repeat(32), name: "the-box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host, transport: new Net().transportFor("the-box"), executors: [vm],
     lifecycle: lifecycle({ paths, unregister: async () => {}, log: (l) => logs.push(l), notify: () => {} }), notify: () => {}, log: (l) => logs.push(l), stats: fakeStats,
   });
   await agent.start({ loop: false });
@@ -136,7 +136,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     r.line("2026-12-04 10:00:00Z: Running job: build");
     await b.settle();
     const id = `gh-${linux.replace(/^tb-/, "")}`;
-    expect(b.agent.model.items[id]).toMatchObject({ state: "running", github: true, kind: "linux", from: "github" });
+    expect(b.agent.model.items[id]).toMatchObject({ state: "running", github: true, kind: "linux", from: b.agent.model.self.id });
     expect(b.agent.model.warm[linux]).toBeUndefined();
     expect(keepWarm(b.agent.model, b.hub).map((f) => (f as { kind: string }).kind)).toEqual(["linux"]);
 

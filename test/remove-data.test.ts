@@ -147,7 +147,8 @@ describe("run-removal", () => {
 });
 
 test("Remove everything's yes is its own: a yes to keeping the data never deletes it", () => {
-  const by = { mac: "mac-a", at: 0 };
-  expect(proofId({ type: "remove", by }, "mac-a")).toBe("mac-a");
-  expect(proofId({ type: "remove", by, everything: true }, "mac-a")).toBe("mac-a;everything");
+  const box = "machine_" + "a".repeat(32);
+  const by = { machine: box, at: 0 };
+  expect(proofId({ type: "remove", by }, box)).toBe(box);
+  expect(proofId({ type: "remove", by, everything: true }, box)).toBe(`${box};everything`);
 });

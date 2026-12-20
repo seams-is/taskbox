@@ -1,8 +1,8 @@
 // Child of test/bench.test.ts: loads a big model as the agent holds it and prints its resident memory in MB.
-import { answer, installed, paired, MAC_B, MAC_C } from "./engine-kit.ts";
+import { answer, installed, paired, MAC_B, MAC_C, NAME_B, NAME_C, KEY_B, KEY_C } from "./engine-kit.ts";
 import { bigItems } from "./bench-kit.ts";
 
-const b = paired(installed(), [[MAC_B, "key-b-1"], [MAC_C, "key-c-1"]]);
+const b = paired(installed(), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
 const items = bigItems(5000);
 Object.assign(b.m.items, items);
 // Three peers, each last read with 5,000 items of its own.

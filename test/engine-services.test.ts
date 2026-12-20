@@ -2,7 +2,7 @@
 // pairing follows, each service shows its own state, and an rc.2 Mac stuck on them comes out set up.
 import { describe, expect, test } from "bun:test";
 import { create, migrate, type Model, NEEDS, offerRows, SETUP_STEPS, stored, view } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B, paired, WHOLE_MAC } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, Box, MAC_B, NAME_B, WHOLE_MAC, installed, BOX_NAME, BOX } from "./engine-kit.ts";
 
 // Setup walked through the Mac's own steps only: Tart is downloading and GitHub isn't connected.
 function setUpWaiting(): Box {
@@ -25,9 +25,9 @@ describe("services never hold the Mac's setup", () => {
     expect(b.m.install.state).toBe("installed");
     expect(b.m.admission.state).toBe("open");
     expect(rows(b.m)).toEqual({ vm: "waiting-for-setup", host: "active", github: "waiting-for-setup" });
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: "key-b-1" });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "123456", key: "key-b-1" });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
-    expect(b.m.peers[MAC_B]!.pairing).toBe("paired");
+    expect(b.m.machines[MAC_B]!.state).toBe("ready");
   });
 
   test("each service has its own state: host jobs runs while VM jobs waits for Tart and GitHub for its connection", () => {
@@ -77,7 +77,7 @@ describe("services never hold the Mac's setup", () => {
 describe("an rc.2 Mac stuck on GitHub or Tart", () => {
   // As rc.2 saved it: setup's nine steps, stopped at the first service step that waited.
   const rc2 = (setup: Record<string, { state: string; detail?: string }>) => {
-    const m = create({ name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.2");
+    const m = create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.2");
     const s = stored(m) as unknown as Record<string, any>;
     s.install = { ...s.install, state: "setting-up", account: ACCOUNT, setup };
     s.settings = { offers: ALL_OFFERS, caps: s.settings.caps, hostPolicy: {} };
@@ -88,19 +88,19 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
 
   test("waiting for GitHub: the update brings it out set up, with nothing asked", () => {
     const s = rc2({ ...head, tools: done, agent: done, github: { state: "waiting-on-you", detail: "Connect GitHub: taskbox connect github ORG" }, pair: { state: "pending" } });
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.3")));
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     expect(Object.keys(b.m.install.setup)).toEqual([...SETUP_STEPS]);
     expect(b.m.settings.needs).toEqual({ tools: { state: "done" }, github: { state: "waiting-on-you" } });
     b.tick();
     expect(b.m.install.state).toBe("installed");
     expect(rows(b.m)).toEqual({ vm: "active", host: "active", github: "waiting-for-setup" });
     expect(JSON.stringify(view(b.m, b.now))).not.toMatch(/\bORG\b/);
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: "key-b-1" });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "123456", key: "key-b-1" });
   });
 
   test("Tart failed: the agent step it held back is done, so setup finishes too", () => {
     const s = rc2({ ...head, tools: { state: "failed", detail: "download failed" }, agent: { state: "pending" }, github: { state: "pending" }, pair: { state: "pending" } });
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.3")));
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     b.tick();
     expect(b.m.install.state).toBe("installed");
     expect(b.m.settings.needs.tools.state).toBe("failed");
@@ -109,7 +109,7 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
 
   test("stuck on a Mac step (checks failed), it stays in setup: only the service steps are lifted", () => {
     const s = rc2({ ...head, checks: { state: "failed", detail: "disk low" }, tools: { state: "pending" }, agent: { state: "pending" }, github: { state: "pending" }, pair: { state: "pending" } });
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.3")));
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     b.tick();
     expect(b.m.install.state).toBe("setting-up");
     expect(b.m.install.setup.agent.state).toBe("pending");
@@ -117,27 +117,9 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
 
   test("a state saved by this version is kept as it is", () => {
     const b = installed();
-    const again = migrate(stored(b.m) as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }));
+    const again = migrate(stored(b.m) as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }));
     expect(stored(again)).toEqual(stored(b.m));
     expect(NEEDS.every((n) => again.settings.needs[n].state === "done")).toBe(true);
   });
 });
 
-describe("an rc.3 Mac, where every Mac asked a person first", () => {
-  test("the update drops hostPolicy, asks no more, and what was asking starts", () => {
-    const old = paired(installed({ ...ALL_OFFERS, ask: true }));
-    old.submit({ id: "ws", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, old.from(MAC_B));
-    expect(old.item("ws").state).toBe("asking");
-    // As rc.3 saved it: no Ask first setting, and a hostPolicy that asked.
-    const s = stored(old.m) as unknown as Record<string, any>;
-    delete s.settings.offers.ask;
-    s.settings.hostPolicy = { [MAC_B]: "ask" };
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.4")));
-    b.now = old.now;
-    expect(b.m.settings.offers.ask).toBe(false);
-    expect("hostPolicy" in b.m.settings).toBe(false);
-    // The agent's first turn after the update: this Mac's facts, then its rows.
-    expect(b.ok({ type: "facts", facts: old.m.facts }).fired).toEqual(expect.arrayContaining(["W3(ws)", "W6(ws)"]));
-    expect(b.item("ws").state).toBe("starting");
-  });
-});

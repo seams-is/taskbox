@@ -144,12 +144,8 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-  [*] --> asking: W1
   [*] --> running: W16
   [*] --> waiting: W2
-  asking --> cancelled: W5, W7
-  asking --> denied: W4
-  asking --> waiting: W3
   ending --> cancelled: W13, W14c
   ending --> done: W11, W14c
   ending --> failed: W12, W14c
@@ -165,14 +161,9 @@ stateDiagram-v2
 
 | Row | On | From | To |
 | --- | --- | --- | --- |
-| W1 | submit | none | asking |
 | W2 | submit | none | waiting |
-| W2.x | submit | asking, waiting, starting, running, ending, done, failed, cancelled, denied | (same) |
-| W3 | approve, tick | asking | waiting |
-| W4 | deny, tick | asking | denied |
-| W5 | cancel, cascade | asking | cancelled |
+| W2.x | submit | waiting, starting, running, ending, done, failed, cancelled | (same) |
 | W7 | cancel, cascade | waiting | cancelled |
-| W7 | move | waiting, asking | cancelled |
 | W6 | tick | waiting | starting |
 | W15 | item-no-room | starting | waiting |
 | W8 | item-up | starting | running |
@@ -187,11 +178,11 @@ stateDiagram-v2
 | W14c | cascade | ending | failed |
 | W14.x | agent-started | starting, running | (same) |
 | W16 | warm-took-job | none | running |
-| W16.x | warm-took-job | none, asking, waiting, starting, running, ending, done, failed, cancelled, denied | (same) |
+| W16.x | warm-took-job | none, waiting, starting, running, ending, done, failed, cancelled | (same) |
 | W.beat | item-beat | starting, running | (same) |
-| W.woke | woke | asking, starting, running, ending | (same) |
+| W.woke | woke | starting, running, ending | (same) |
 | W.progress | item-progress | starting, running, ending | (same) |
-| W.files | tick | done, failed, cancelled, denied | (same) |
+| W.files | tick | done, failed, cancelled | (same) |
 
 ## Services
 
@@ -244,35 +235,28 @@ stateDiagram-v2
 | WV2 | warm-gone, cascade | warm | none |
 | WV3 | tick | warm | (same) |
 
-## Pairing
+## Machines
 
 ```mermaid
 stateDiagram-v2
-  state "key-changed" as key_changed
-  state "not-paired" as not_paired
-  key_changed --> not_paired: P7
-  key_changed --> pairing: P6
-  not_paired --> pairing: P1
-  paired --> key_changed: P5
-  paired --> not_paired: P4
-  pairing --> not_paired: P3
-  pairing --> paired: P2
+  [*] --> requested: P1
+  ready --> released: P4
+  released --> requested: P1
+  requested --> ready: P2
+  requested --> released: P3
 ```
 
 | Row | On | From | To |
 | --- | --- | --- | --- |
-| P1 | pair, pair-asked | not-paired | pairing |
-| P2 | confirm-code | pairing | paired |
-| P3 | confirm-code, cancel-pairing, tick, agent-started | pairing | not-paired |
-| P4 | unpair, peer-removed | paired | not-paired |
-| P5 | peer-answered | paired | key-changed |
-| P.read | peer-answered | paired | paired |
-| P.heard | peer-heard | paired | paired |
-| P.told | peer-told | paired | paired |
-| P6 | pair | key-changed | pairing |
-| P7 | forget | key-changed | not-paired |
-| P8 | hand-over | paired | paired |
-| P9 | handover-due, handover-taken | paired | paired |
+| P1 | pair, pair-asked | none, released | requested |
+| P2 | confirm-code | requested | ready |
+| P3 | confirm-code, cancel-pairing, tick, agent-started | requested | released |
+| P4 | unpair, peer-removed | ready | released |
+| P.read | peer-answered | ready | ready |
+| P.heard | peer-heard | ready | ready |
+| P.told | peer-told | ready | ready |
+| P8 | hand-over | ready | ready |
+| P9 | handover-due, handover-taken | ready | ready |
 
 ## The Mac's settings and facts
 

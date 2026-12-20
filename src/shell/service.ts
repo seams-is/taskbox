@@ -6,10 +6,10 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { type Clock, realClock, Ticker } from "./clock.ts";
 import { realRun } from "./run.ts";
-import { busyWith, type Code, history, historyQuery, type NeedRec, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
+import { busyWith, type Code, history, historyQuery, type ItemSpec, machineId, nameOf, place, type NeedRec, type OfferRow, offerRows, type Offers, progressOf, QUIT_SAYS, quitEnds, shownItems, status, waitingFor } from "../engine/index.ts";
 import { Agent, type CommandBody, type Host, TURN_MS, type Transport } from "./agent.ts";
 import type { Executor, Payload } from "./effects.ts";
-import { keptHello, listMacs } from "./macs.ts";
+import { keptHello, listMacs, resolve } from "./machines.ts";
 import { realHost, SOFTNET, type SetupHost, softnetReady } from "./host.ts";
 import { appPersonKey, type DeviceKey, enclaveKey, PersonReader, personFailing } from "./keys.ts";
 import { type Handover, HANDOVER_FILES } from "./handover.ts";
@@ -65,6 +65,27 @@ export const fromAppOnly = (req: Record<string, unknown>): boolean => req.proof 
 // Who has Add a Mac open: the app, or one taskbox pair by its pid; a caller that doesn't say is one opener.
 const openerOf = (req: Record<string, unknown>): string => (typeof req.opener === "string" ? req.opener.slice(0, 64) : "");
 
+// The machine a request names (on: an id or a name), or none for this one; why: none such, or two by that name.
+function onOf(a: Agent, on: unknown): { on?: string } | { why: string } {
+  if (typeof on !== "string") return {};
+  const r = resolve(a.model, on);
+  return "why" in r ? r : r.id === a.model.self.id ? {} : { on: r.id };
+}
+// A command naming a machine here by name (taskbox unpair, pair cancel) names it by id: the one machine not
+// released with that name. Two with one name stay as typed, and the engine says it knows none such.
+function peerById(a: Agent, e: CommandBody): CommandBody {
+  if (!("peer" in e) || typeof e.peer !== "string" || a.model.machines[e.peer]) return e;
+  const hits = Object.values(a.model.machines).filter((p) => p.state !== "released" && p.name.toLowerCase() === (e.peer as string).toLowerCase());
+  return hits.length === 1 ? ({ ...e, peer: hits[0]!.id } as CommandBody) : e;
+}
+// Each machine's name by its id, for the words shown: this one's, each paired one's, and those their reads name.
+const namesOf = (a: Agent): Record<string, string> => {
+  const names: Record<string, string> = {};
+  for (const p of Object.values(a.model.machines)) Object.assign(names, p.read?.status.names);
+  for (const p of Object.values(a.model.machines)) names[p.id] = p.name;
+  return { ...names, [a.model.self.id]: a.model.self.name };
+};
+
 export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string, u?: Restarter, quit: () => void = () => undefined): Handler {
   // Add a Mac's hellos, each address's kept a while (macs.ts keptHello).
   const hello = keptHello((address) => a.d.transport.hello(address, MAC_HELLO_MS), () => a.now);
@@ -72,12 +93,14 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
     const shown = shownItems(a.model, a.now);
     return {
       ok: true,
+      id: a.model.self.id,
       name: a.model.self.name,
+      names: namesOf(a),
       view: a.view(),
       install: a.model.install.state,
       version: a.model.install.version,
       generation: a.model.admission.generation,
-      generations: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.generation]] : []))),
+      generations: Object.fromEntries(Object.values(a.model.machines).flatMap((p) => (p.read ? [[p.id, p.read.status.generation]] : []))),
       pairing: a.pairing(),
       // Open items and the last day's finished ones, as status sends paired Macs; older: how many it left out,
       // which the items op (taskbox job list --all) reads.
@@ -86,10 +109,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         return { id: i.id, state: i.state, kind: i.kind, shape: i.shape, from: i.from, since: i.since, ...(reason ? { reason } : {}), ...progressOf(i), ...(i.private ? { private: true } : {}) };
       }),
       ...(shown.older ? { older: shown.older } : {}),
-      peerItems: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.items]] : []))),
-      peerOlder: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read?.status.older ? [[p.name, p.read.status.older]] : []))),
+      peerItems: Object.fromEntries(Object.values(a.model.machines).flatMap((p) => (p.read ? [[p.id, p.read.status.items]] : []))),
+      peerOlder: Object.fromEntries(Object.values(a.model.machines).flatMap((p) => (p.read?.status.older ? [[p.id, p.read.status.older]] : []))),
       services: status(a.model, a.now).services ?? [],
-      peerServices: Object.fromEntries(Object.values(a.model.peers).flatMap((p) => (p.read ? [[p.name, p.read.status.services ?? []]] : []))),
+      peerServices: Object.fromEntries(Object.values(a.model.machines).flatMap((p) => (p.read ? [[p.id, p.read.status.services ?? []]] : []))),
       ...(a.model.install.state === "setting-up" ? { steps: steps(a) } : {}),
       notices: a.notices,
       offers: a.model.settings.offers,
@@ -147,18 +170,28 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         write(a.saidUpdate(req));
         return end();
       case "command": {
-        const event = req.event as CommandBody;
+        const event = peerById(a, req.event as CommandBody);
         const payload = req.payload as Payload | undefined;
         const token = typeof req.token === "string" ? req.token : undefined;
-        const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
-        write(on ? await a.remote(on, event, proof, payload, token) : a.local(event, proof, payload, token));
+        const t = onOf(a, req.on);
+        if ("why" in t) write({ ok: false, why: t.why });
+        else write(t.on ? await a.remote(t.on, event, proof, payload, token) : a.local(event, proof, payload, token));
         return end();
       }
-      case "read":
+      // Where work with no machine named goes (place): here if it can start here now, else the ready machine with
+      // the most room. run asks before it sends the code.
+      case "place": {
+        const { id, why } = place(a.model, req.spec as ItemSpec, a.now);
+        write({ ok: true, id, name: nameOf(a.model, id), ...(why ? { why } : {}) });
+        return end();
+      }
+      case "read": {
         // Read a paired Mac now rather than at the next 15 s turn: serve --on waits for its URL this way.
-        if (typeof req.peer === "string" && a.model.peers[req.peer]?.pairing === "paired") await a.readPeer(req.peer);
+        const t = onOf(a, req.peer);
+        if (!("why" in t) && t.on) await a.readPeer(t.on);
         write(viewOf());
         return end();
+      }
       case "pair":
         write(await a.pair(String(req.address)));
         return end();
@@ -190,8 +223,8 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
         return end();
       case "macs": {
         // The network's Macs for Add a Mac and taskbox pair; a Mac without the read says why.
-        const paired = Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => p.name);
-        const known = { names: paired, addresses: paired.flatMap((n) => (a.shell.addresses[n] ? [a.shell.addresses[n]!] : [])) };
+        const paired = Object.values(a.model.machines).filter((p) => p.state === "ready");
+        const known = { names: paired.map((p) => p.name), addresses: paired.flatMap((p) => (a.shell.addresses[p.id] ? [a.shell.addresses[p.id]!] : [])) };
         // The Macs found nearby only on a Mac that has no Tailscale or chose Without Tailscale: one whose Tailscale is
         // signed out or quit shows Tailscale's word, and starts no Bonjour.
         const withoutTailscale = a.model.install.setup.tailscale.state === "skipped";
@@ -236,8 +269,10 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
       }
       case "update": {
         // Here, or on a paired Mac asked over the mesh: Taskbox's Sparkle checks now (updateHere).
-        const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
-        if (!on) write(await a.d.update!());
+        const t = onOf(a, req.on);
+        const on = "why" in t ? undefined : t.on;
+        if ("why" in t) write({ ok: false, why: t.why });
+        else if (!on) write(await a.d.update!());
         else {
           const r = await a.remoteOp(on, "update", {});
           write(r.ok ? { ...r.body, ok: true } : r);
@@ -278,13 +313,16 @@ export function localHandler(a: Agent, h: SetupHost, b: Binding, version: string
 // The run loop's reads and bytes: code sent ahead of a job, an item's log and outputs, the checks and this Mac's
 // log. Each acts here, or on the paired Mac named in on.
 function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => void, end: () => void, take: (sink: (b: Uint8Array) => void) => void): Promise<void> | void {
-  const on = typeof req.on === "string" && req.on !== a.model.self.name ? req.on : undefined;
   const done = (v: unknown) => (write(v), end());
+  const t = onOf(a, req.on);
+  if ("why" in t) return done({ ok: false, why: t.why });
+  const on = t.on;
+  const onName = on && nameOf(a.model, on);
   switch (req.op) {
     case "upload": {
       const size = Number(req.size);
       const sha = String(req.sha256);
-      const inc = a.incoming(a.model.self.name, size, sha);
+      const inc = a.incoming(a.model.self.id, size, sha);
       if (typeof inc === "string") return done({ ok: false, why: inc });
       return new Promise<void>((resolve) => {
         take((b) => {
@@ -302,7 +340,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
       const offset = Number(req.offset ?? 0);
       const streams = req.streams === true;
       const wait = Number(req.wait ?? 0);
-      return (on ? a.remoteLog(on, id, offset, streams, wait) : a.logWhen(id, offset, a.model.self.name, streams, wait)).then(done);
+      return (on ? a.remoteLog(on, id, offset, streams, wait) : a.logWhen(id, offset, a.model.self.id, streams, wait)).then(done);
     }
     case "outputs": {
       const id = String(req.id);
@@ -329,7 +367,7 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
     case "restart":
       return (async () => {
         const now = req.now === true;
-        const r = on ? await a.remoteOp(on, "restart", { now }) : a.restart(a.model.self.name, now);
+        const r = on ? await a.remoteOp(on, "restart", { now }) : a.restart(a.model.self.id, now);
         if (!r.ok) return done(r);
         done({ ok: true, said: "said" in r ? r.said : String(r.body.said ?? "") });
       })();
@@ -341,8 +379,8 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
         const r = on ? await a.remoteOp(on, "about") : { ok: true as const, body: { about: await a.about() } };
         if (!r.ok) return done(r);
         const about = r.body.about as About | undefined;
-        if (!about || typeof about !== "object" || typeof about.name !== "string" || !about.install || !about.launchd) return done({ ok: false, why: say("service.about-unread", { mac: on ?? "" }) });
-        done({ ok: true, about, lines: [...aboutLines(about), ...notShared(on, r.body)] });
+        if (!about || typeof about !== "object" || typeof about.name !== "string" || !about.install || !about.launchd) return done({ ok: false, why: say("service.about-unread", { mac: onName ?? "" }) });
+        done({ ok: true, about, lines: [...aboutLines(about), ...notShared(onName, r.body)] });
       })();
     // Jobs older than status carries, here or on the paired Mac named: a page at a time, or the one id asks for.
     case "items":
@@ -351,13 +389,13 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
         const r = on ? await a.remoteOp(on, "items", { ...q }) : { ok: true as const, body: history(a.model, a.now, q) };
         if (!r.ok) return done(r);
         const next = r.body.next as { since?: unknown; id?: unknown } | undefined;
-        done({ ok: true, name: on ?? a.model.self.name, items: Array.isArray(r.body.items) ? r.body.items : [], ...(next && typeof next.since === "number" && typeof next.id === "string" ? { next } : {}) });
+        done({ ok: true, name: onName ?? a.model.self.name, items: Array.isArray(r.body.items) ? r.body.items : [], ...(next && typeof next.since === "number" && typeof next.id === "string" ? { next } : {}) });
       })();
     case "vms":
       return (async () => {
         const r = on ? await a.remoteOp(on, "vm-list") : { ok: true as const, body: { vms: await a.vms() } };
         if (!r.ok) return done(r);
-        done({ ok: true, name: on ?? a.model.self.name, vms: Array.isArray(r.body.vms) ? r.body.vms : [] });
+        done({ ok: true, name: onName ?? a.model.self.name, vms: Array.isArray(r.body.vms) ? r.body.vms : [] });
       })();
     case "vm-stop":
       return (async () => {
@@ -375,11 +413,12 @@ function work(a: Agent, req: Record<string, unknown>, write: (v: unknown) => voi
 async function checks(a: Agent, on: string | undefined): Promise<{ ok: true; name: string; failing: string[]; offered: OfferRow[]; fileVault?: boolean; stuck?: string[] } | { ok: false; why: string; code?: Code }> {
   const stuck = (s: string[] | undefined) => (s?.length ? { stuck: s } : {});
   if (!on) return { ok: true, name: a.model.self.name, failing: a.model.facts.failing, offered: offerRows(a.model), ...(a.model.facts.fileVault ? { fileVault: true } : {}), ...stuck(a.model.facts.failing.includes("job-stuck") ? a.model.facts.stuck : undefined) };
-  if (a.model.peers[on]?.pairing !== "paired") return { ok: false, why: say("peer.not-paired-here", { me: a.model.self.name, peer: on }), code: "not-paired" };
+  const mac = nameOf(a.model, on);
+  if (a.model.machines[on]?.state !== "ready") return { ok: false, why: say("peer.not-paired-here", { me: a.model.self.name, peer: mac }), code: "not-paired" };
   const why = await a.readPeer(on);
-  const read = a.model.peers[on]?.read;
-  if (why || !read) return { ok: false, why: say("service.didnt-answer", { mac: on, why: why ?? say("service.no-reply") }) };
-  return { ok: true, name: on, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}), ...stuck(read.status.stuck) };
+  const read = a.model.machines[on]?.read;
+  if (why || !read) return { ok: false, why: say("service.didnt-answer", { mac, why: why ?? say("service.no-reply") }) };
+  return { ok: true, name: mac, failing: read.status.failing, offered: [], ...(read.status.fileVault ? { fileVault: true } : {}), ...stuck(read.status.stuck) };
 }
 
 // A paired Mac's about without its health, as it doesn't share it: the one line that says so and where to turn it on.
@@ -389,13 +428,13 @@ const notShared = (on: string | undefined, body: Record<string, unknown>): strin
 // in one file here. A part that can't be read says why; the rest is still there. Nothing is sent anywhere.
 async function report(a: Agent, on: string | undefined, by?: string): Promise<Record<string, unknown>> {
   const me = a.model.self.name;
-  const mac = on ?? me;
+  const mac = on ? nameOf(a.model, on) : me;
   const part = (r: { ok: true; lines: string[] } | { ok: false; why: string }): Part => (r.ok ? { lines: r.lines } : { why: r.why });
   const [about, check, vms, log] = await Promise.all([
     (on ? a.remoteOp(on, "about") : a.about().then((x) => ({ ok: true as const, body: { about: x } }))).then((r) => {
       if (!r.ok) return part(r);
       const x = r.body.about as About | undefined;
-      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: [...aboutLines(x), ...(x.telemetry ? [JSON.stringify({ telemetry: x.telemetry })] : []), ...notShared(on, r.body)] } : { why: say("service.about-unread", { mac }) };
+      return x && typeof x.name === "string" && x.install && x.launchd ? { lines: [...aboutLines(x), ...(x.telemetry ? [JSON.stringify({ telemetry: x.telemetry })] : []), ...notShared(on && mac, r.body)] } : { why: say("service.about-unread", { mac }) };
     }),
     checks(a, on).then((r) => part(r.ok ? { ok: true, lines: checkLines(r.name, r.failing, r.offered, r.fileVault, {}, r.stuck) } : r)),
     (on ? a.remoteOp(on, "vm-list") : a.vms().then((v) => ({ ok: true as const, body: { vms: v } }))).then((r) => part(r.ok ? { ok: true, lines: vmLines(mac, Array.isArray(r.body.vms) ? (r.body.vms as VmLine[]) : []) } : r)),
@@ -403,7 +442,7 @@ async function report(a: Agent, on: string | undefined, by?: string): Promise<Re
   ]);
   const versions = [
     by ? say("report.made-here-by", { mac: me, version: a.d.version, by }) : say("report.made-here", { mac: me, version: a.d.version }),
-    ...Object.values(a.model.peers).filter((p) => p.pairing === "paired").map((p) => (p.read ? say("report.peer-read", { mac: p.name, version: p.read.status.version, time: new Date(p.read.at).toISOString().slice(11, 16) }) : say("report.peer-unread", { mac: p.name }))),
+    ...Object.values(a.model.machines).filter((p) => p.state === "ready").map((p) => (p.read ? say("report.peer-read", { mac: p.name, version: p.read.status.version, time: new Date(p.read.at).toISOString().slice(11, 16) }) : say("report.peer-unread", { mac: p.name }))),
   ];
   const text = a.secretless(reportText({ mac, madeOn: me, at: a.now, versions, about, check, vms, log }));
   try {
@@ -458,7 +497,7 @@ export async function startShell(p: ShellParts): Promise<{ agent: Agent; peerPor
   let made: Agent | undefined;
   const notice = (t: string) => (made ? made.notice(t) : notify(t));
   const agent = new Agent({
-    paths: p.paths, clock: p.clock, ...(p.ticker ? { ticker: p.ticker } : {}), self: { name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), host: p.host, transport: p.transport, executors: p.executors,
+    paths: p.paths, clock: p.clock, ...(p.ticker ? { ticker: p.ticker } : {}), self: { id: machineId(p.key.key), name: await p.host.name(), uid: p.uid }, version, key: p.key, ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), host: p.host, transport: p.transport, executors: p.executors,
     lifecycle: lifecycle({ paths: p.paths, unregister: p.unregister, log: p.log, notify: notice, wait: (ms) => p.clock.sleep(ms), ...(p.data ? { data: p.data } : {}), ...(p.githubKey ? { githubKey: p.githubKey } : {}), ending: () => (made ? busyWith(made.model) : 0) }), notify, log: p.log,
     ...(p.about ? { about: p.about } : {}),
     ...(p.restart ? { restart: p.restart } : {}),
@@ -574,7 +613,7 @@ export async function runAgent(exe: string): Promise<never> {
   if (!DEV) dropOldUpdater(store, paths.marker);
   let agent: Agent | undefined;
   const offers = () => agent?.model.settings.offers ?? { vm: false, host: false, github: false, noSecrets: false, ask: false };
-  const paired = () => Object.values(agent?.model.peers ?? {}).flatMap((x) => (x.pairing === "paired" && agent!.shell.addresses[x.name] ? [{ address: agent!.shell.addresses[x.name]!, direct: agent!.shell.certs?.[x.name] !== undefined }] : []));
+  const paired = () => Object.values(agent?.model.machines ?? {}).flatMap((x) => (x.state === "ready" && agent!.shell.addresses[x.id] ? [{ address: agent!.shell.addresses[x.id]!, direct: agent!.shell.certs?.[x.id] !== undefined }] : []));
   let runnersHere = false;
   const tools = {
     tart: () => ensureTart({ run: realRun, fetch: (u, i) => fetch(u, i), support: paths.dir }),
@@ -631,8 +670,8 @@ export async function runAgent(exe: string): Promise<never> {
       return { ok: false as const, why: say("tls.cant-set-aside", { file, why: (e as Error).message }) };
     }
     const a = agent!;
-    const redo = Object.values(a.model.peers).filter((x) => x.pairing === "paired" && a.shell.certs?.[x.name] !== undefined).map((x) => x.name);
-    const r = a.restart(a.model.self.name, false);
+    const redo = Object.values(a.model.machines).filter((x) => x.state === "ready" && a.shell.certs?.[x.id] !== undefined).map((x) => x.name);
+    const r = a.restart(a.model.self.id, false);
     const then = redo.length ? say("tls.pair-again", { macs: redo.join(", ") }) : say("tls.none-to-redo");
     return r.ok ? { ok: true as const, said: say("tls.new-key", { aside, then, restart: r.said }) } : { ok: false as const, why: r.why };
   };
@@ -651,7 +690,7 @@ export async function runAgent(exe: string): Promise<never> {
   dialDirect: <T>(address: string, go: () => Promise<T>, cancelled?: () => boolean) => lan.dialTo(address, go, cancelled),
   facts: async () => {
     const f = await base.facts();
-    const signing = handover()?.state === "due" && Object.values(agent?.model.peers ?? {}).some((p) => p.pairing === "paired");
+    const signing = handover()?.state === "due" && Object.values(agent?.model.machines ?? {}).some((p) => p.state === "ready");
     return { ...f, failing: [...(f.failing ?? []), ...hub.failing(), ...personFailing(reader, signing), ...(tlsWhy ? ["tls-key" as const] : [])] };
   }, recheckPerson: () => {
     const k = reader.now;

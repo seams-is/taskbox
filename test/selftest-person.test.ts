@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { personKey } from "./shell-kit.ts";
+import { machineId } from "../src/engine/index.ts";
 import { tmp } from "./tmpclean.ts";
 
 const run = (...a: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "..", "release", "selftest-person.ts"), ...a]);
@@ -10,7 +11,8 @@ const run = (...a: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, ".."
 test("a signature over its text is taken; one over other text, or by another key, isn't", async () => {
   const at = "1800000000000";
   const text = run("text", at).stdout.toString();
-  expect(text).toBe(`taskbox-person v1\nvm\nvm\nremove\nvm\n${at}\n`);
+  const vm = machineId("taskbox-selftest-device");
+  expect(text).toBe(`taskbox-person v1\n${vm}\n${vm}\nremove\n${vm}\n${at}\n`);
   const k = personKey();
   const dir = tmp("selftest-person-");
   writeFileSync(join(dir, "good"), await k.sign(text));

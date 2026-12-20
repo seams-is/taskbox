@@ -25,21 +25,18 @@ export const COPY = {
   ...SHELL, // the shell's words (shell.ts)
   ...ROOT, // the words of the scripts that run as root (root.ts)
   // Between Macs: a message or request one Mac can't take from another.
-  "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
+  "peer.not-paired": { kind: "fix", text: "this Mac isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },
   "wire.not-taskbox": { kind: "fix", text: "not a taskbox message" },
   "wire.too-big": { kind: "fix", text: "too big" },
   "wire.not-for-here": { kind: "fix", text: "not a taskbox message for this Mac" },
+  "wire.newer-here": { kind: "fix", text: "{me} runs a newer taskbox: update this Mac" },
   "wire.bad-signature": { kind: "fix", text: "{peer}'s signature doesn't check" },
   "peer.busy": { kind: "fix", text: "{me} is answering too many requests from this address just now: wait a minute, then try again" },
   "peer.offline": { kind: "fix", text: "{peer} is offline, Tailscale says, so nothing was sent: wake {peer}, or open Tailscale on it, then try again" },
   // Pairing (src/shell/peer.ts): an ask this Mac doesn't take, a pairing that ran out, and who Tailscale says asked.
-  "pair.whois-unread": { kind: "fix", text: "{me} couldn't ask Tailscale which Mac this is, so it didn't pair: check Tailscale is running on {me}, then pair again" },
-  "pair.whois-unknown": { kind: "fix", text: "Tailscale on {me} doesn't know this Mac's address, so it didn't pair: check both Macs are signed in to the same tailnet, then pair again" },
-  "pair.whois-mismatch": { kind: "fix", text: "this Mac asked to pair as {peer}, but Tailscale calls it {node}, so it didn't pair: give it the same name in both (its Local hostname in System Settings > General > Sharing, and its name in the Tailscale admin console), then pair again" },
   "pair.expired": { kind: "fix", text: "the pairing with {peer} ran out (5 minutes passed, or taskbox restarted), so nothing was paired: start again with taskbox pair {peer}, or Add a Mac… in Taskbox" },
   "pair.restarted": { kind: "fix", text: "the pairing with {peer} ended because taskbox restarted on this Mac: pair again to finish it" },
-  "pair.tailnet": { kind: "label", text: "Tailscale says this is {node}, signed in as {owner}" },
   "engine.unknown-request": { kind: "bug", text: "{sender} sent \"{type}\", which isn't a request taskbox takes: {me} works that out for itself. This is {BUG}." },
   // The agent's start, when its saved state couldn't be read (store.ts load): told once in the activity feed.
   "state.damaged-previous": {
@@ -81,7 +78,6 @@ export const COPY = {
   "setting.host": { kind: "label", text: "host jobs" },
   "setting.github": { kind: "label", text: "GitHub jobs", app: true },
   "setting.no-secrets": { kind: "label", text: "No secrets", app: true },
-  "setting.ask": { kind: "label", text: "Ask first", app: true },
   "setting.private": { kind: "label", text: "Private", app: true },
   "setting.cap-host": { kind: "label", text: "host jobs at once" },
   "setting.cap-macos": { kind: "label", text: "macOS VMs at once" },
@@ -151,9 +147,6 @@ export const COPY = {
   // The agent itself: a promise that failed with nothing waiting for it.
   "agent.unhandled": { kind: "bug", text: "taskbox hit an error nothing handled ({why}) and carried on. This is {BUG}." },
   // The app: what macOS's Touch ID or password sheet says for a change of settings, and the menu's Host jobs at once.
-  // A host job asking here (Ask first): the exact command it would run, for the person who approves it.
-  "approval.runs": { kind: "label", text: "runs here as you: {command}", app: true },
-  "app.person-approve-command": { kind: "label", text: "approve {id} on {mac}, which runs: {command}", app: true },
   // This Mac's approval key isn't the one pinned for it (PersonKey.swift): nothing is approved with it until the
   // person accepts it here.
   "person.key-changed": { kind: "fix", text: "this Mac's approval key isn't the one paired Macs know, so nothing is approved with it: if you didn't reset Taskbox's keys, don't accept it (unpair, then pair again); if you did, choose Accept new key in Taskbox's menu on {mac}, with Touch ID or the Mac's password, then try again" },

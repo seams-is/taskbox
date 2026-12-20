@@ -7,8 +7,9 @@ import { reach } from "./observed.ts";
 import { filesKeptMs, oldestFirst, ROWS } from "./tables.ts";
 import { CONNECT_MS, KEPT_MAX, KEPT_MS, MACOS_VM_LIMIT, SERVICE_MAX_MS, vmBudgetGB } from "./time.ts";
 import type { Effect, Event, Item, Model, Service } from "./types.ts";
-import { ACTIVE, ADMISSION, CONNECTING, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, NEED_STATES, PAIRING, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
+import { ACTIVE, ADMISSION, CONNECTING, EFFECTS, INSTALL, isCommand, isFinal, isOpenService, ITEM, MACHINE, NEED_STATES, SERVICE, SETUP_AFTER, SETUP_STEPS } from "./types.ts";
 import { peerHeadline, status } from "./view.ts";
+import { machineId } from "./ids.ts";
 
 interface StepContext {
   prev: Model;
@@ -22,7 +23,7 @@ interface Broken {
   text: string;
 }
 
-const STORED = ["self", "install", "admission", "items", "services", "warm", "peers", "settings", "facts"];
+const STORED = ["self", "install", "admission", "items", "services", "warm", "machines", "settings", "facts"];
 const started = (prev: Model, next: Model): Item[] =>
   Object.values(next.items).filter((i) => (i.state === "starting" || i.state === "running") && !["starting", "running", "ending"].includes(prev.items[i.id]?.state ?? "none"));
 const newWarm = (prev: Model, next: Model) => Object.keys(next.warm).filter((v) => !prev.warm[v]);
@@ -41,8 +42,9 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     check: (m) => {
       const extra = Object.keys(m).filter((k) => !STORED.includes(k));
       if (extra.length) return say("invariant.computed-stored", { keys: extra.join(", ") });
-      const other = [...Object.values(m.items), ...Object.values(m.services)].find((i) => i.holder !== m.self.name);
-      return other ? say("invariant.held-elsewhere", { id: other.id, holder: other.holder }) : m.peers[m.self.name] ? say("invariant.self-paired") : undefined;
+      if (m.machines[m.self.id]) return say("invariant.self-paired");
+      const wrong = Object.entries(m.machines).find(([id, p]) => p.id !== id || (p.key !== undefined && machineId(p.key) !== id));
+      return wrong ? say("invariant.machine-id", { id: wrong[0] }) : undefined;
     },
   },
   {
@@ -66,7 +68,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
         if (isFinal(p.state) && (i.state !== p.state || i.reason !== p.reason)) return say("invariant.left-final", { id: p.id, state: p.state });
         if (p.ran && !i.ran) return say("invariant.forgot-ran", { id: p.id });
       }
-      const again = Object.values(m.items).find((i) => i.ran && ["asking", "waiting", "starting"].includes(i.state));
+      const again = Object.values(m.items).find((i) => i.ran && ["waiting", "starting"].includes(i.state));
       if (again) return say("invariant.runs-again", { id: again.id });
       // A service ends once: closed or failed stays so, and it never comes back.
       for (const p of Object.values(c.prev.services)) {
@@ -109,7 +111,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
   {
     n: 7, name: "Silence is never success",
     check: (m, c) => {
-      const noLease = [...Object.values(m.items).filter((i) => ["asking", "starting", "running", "ending"].includes(i.state)), ...openServices(m)].find((i) => i.lease === undefined);
+      const noLease = [...Object.values(m.items).filter((i) => ["starting", "running", "ending"].includes(i.state)), ...openServices(m)].find((i) => i.lease === undefined);
       if (noLease) return say("invariant.no-lease", { id: noLease.id, state: noLease.state });
       if (c.event.type === "service-lost") {
         const s = m.services[c.event.id];
@@ -131,9 +133,9 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     n: 9, name: "Every change is signed",
     check: (m, c) => {
       const e = c.event;
-      if (!isCommand(e) || e.by.mac === m.self.name || JSON.stringify(m) === JSON.stringify(c.prev)) return undefined;
-      const p = c.prev.peers[e.by.mac];
-      return p?.pairing === "paired" && p.key === e.by.key ? undefined : say("invariant.unsigned", { mac: e.by.mac });
+      if (!isCommand(e) || e.by.machine === m.self.id || JSON.stringify(m) === JSON.stringify(c.prev)) return undefined;
+      const p = c.prev.machines[e.by.machine];
+      return p?.state === "ready" && p.key === e.by.key ? undefined : say("invariant.unsigned", { mac: p?.name ?? e.by.machine });
     },
   },
   {
@@ -157,8 +159,8 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
   {
     n: 14, name: "Every state is visible on every paired Mac", timed: true,
     check: (m, c) => {
-      for (const p of Object.values(m.peers)) {
-        if (p.pairing !== "paired") continue;
+      for (const p of Object.values(m.machines)) {
+        if (p.state !== "ready") continue;
         const r = reach(p, m.facts, c.now);
         const h = peerHeadline(p, m.facts, c.now);
         if (!h) return say("invariant.no-headline", { mac: p.name });
@@ -278,7 +280,7 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
       // Judged when the lease is set or moved, as for a service's time (15): never because the clock went back.
       if (on && !c.loading && g.until !== c.prev.settings.needs.github.until && g.until! > c.now + CONNECT_MS) return say("invariant.connect-long");
       const e = c.event;
-      const asked = e.type === "connect-github" && isCommand(e) && e.by.mac === m.self.name;
+      const asked = e.type === "connect-github" && isCommand(e) && e.by.machine === m.self.id;
       if (c.effects.some((x) => x.do === "connect-github") && !asked) return say("invariant.connect-unasked");
       if (g.state === "waiting-for-browser" && g.attempt !== c.prev.settings.needs.github.attempt && !asked) return say("invariant.connect-unasked");
       return undefined;
@@ -290,10 +292,10 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     n: 24, name: "A paired Mac's approval key moves only by its own signed handover",
     check: (m, c) => {
       const e = c.event;
-      for (const p of Object.values(m.peers)) {
-        const was = c.prev.peers[p.name];
-        if (was?.pairing !== "paired" || p.pairing !== "paired" || was.personKey === p.personKey) continue;
-        const ok = e.type === "hand-over" && e.peer === p.name && e.by.mac === p.name && e.by.key === was.key && e.by.person === true && e.old === was.personKey && e.new === p.personKey;
+      for (const p of Object.values(m.machines)) {
+        const was = c.prev.machines[p.id];
+        if (was?.state !== "ready" || p.state !== "ready" || was.personKey === p.personKey) continue;
+        const ok = e.type === "hand-over" && e.peer === p.id && e.by.machine === p.id && e.by.key === was.key && e.by.person === true && e.old === was.personKey && e.new === p.personKey;
         if (!ok) return say("invariant.person-key-swapped", { mac: p.name });
       }
       return undefined;
@@ -324,7 +326,7 @@ export function checkTables(): string[] {
     admission: ADMISSION,
     item: ITEM,
     service: SERVICE,
-    pairing: PAIRING,
+    machine: MACHINE,
     need: NEED_STATES,
   };
   const out: string[] = [];

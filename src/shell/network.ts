@@ -8,7 +8,7 @@ import { DIRECT_VM_BLOCK } from "./direct.ts";
 
 // A machine the network lists, by the provider's own stable id: its name (unique on that network), its OS as the
 // network reports it, and when it was last seen.
-export interface Machine {
+export interface Node {
   id: string;
   online: boolean;
   address: string | null; // its IPv4 address on the network: what is dialled
@@ -24,7 +24,7 @@ export interface NetworkState {
   // browser sign-in). Left out when it is.
   linked?: false;
   state: string; // the provider's own word for its state, to show
-  machines: Machine[];
+  machines: Node[];
   self?: string; // this machine's own address on the network
   selfId?: string; // and its id
   local?: true; // only the machines found nearby (the direct path's Bonjour), not a whole network's list
@@ -33,12 +33,6 @@ export interface NetworkState {
 // One read of the network. absent: its provider isn't installed on this machine, which is a state to show, not a
 // failure; the rest are reads that failed.
 export type NetworkRead = { ok: true; state: NetworkState } | { ok: false; why: "absent" | "unreadable" | "timeout" | "not-json"; detail: string };
-
-// What the network says about the address a request came from: its machine name, and the account it's signed in as.
-export interface Whois {
-  name: string;
-  owner?: string;
-}
 
 // Each turn's word on liveness, on the provider's own cadence: whether this machine is on the network (a blip
 // isn't down), whether it has a working network under it, and each address the network lists, online or not.
@@ -74,9 +68,6 @@ export interface Network {
   // Discovery: the machines on the network, read now (Add a machine, macs.ts). A network that can't find
   // machines lists none, and the person types an address.
   nearby(): Promise<NetworkRead>;
-  // Who the network says is at an address: undefined if no machine there; throws if it can't say. Optional: a
-  // network that can't say leaves a pairing ask's name unchecked.
-  whois?(address: string): Promise<Whois | undefined>;
   // Setup and health: read now, and open what the person needs next, saying what to do there.
   health(): Promise<Health>;
   setup(): Promise<string>;

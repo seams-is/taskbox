@@ -43,6 +43,7 @@ const box = mac("box", { clock, net, exec });
 const peers = ["mac-b", "mac-c", "mac-d"].map((n) => mac(n, { clock, net }));
 for (const m of [box, ...peers]) await m.agent.start(), installed(m.agent);
 const pair = async (a: Mac, b: Mac) => {
+  b.agent.peers.openToPairing();
   const r = await a.agent.pair(b.agent.model.self.name);
   if (!r.ok) throw new Error(r.why);
   await confirm(a, b.agent.model.self.name, r.code);
@@ -54,7 +55,7 @@ for (const p of peers) await pair(box, p);
 // of a Mac that has run for a while. Each paired Mac with items of its own, which the box reads every 15 s.
 const seeded = (m: Mac, n: number) => {
   const items = bigItems(n);
-  for (const i of Object.values(items)) Object.assign(i, { since: clock.now(), holder: m.agent.model.self.name, from: m.agent.model.self.name });
+  for (const i of Object.values(items)) Object.assign(i, { since: clock.now(), from: m.agent.model.self.name });
   Object.assign(m.agent.model.items, items);
 };
 seeded(box, KEPT_MAX);

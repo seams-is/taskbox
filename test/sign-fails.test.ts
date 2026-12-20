@@ -6,7 +6,7 @@ import { closeLog } from "../src/shell/work/folder.ts";
 import { say } from "../src/copy/copy.ts";
 import { cliFor } from "./cli-kit.ts";
 import { quietJob } from "./quiet-job.ts";
-import { settle } from "./shell-kit.ts";
+import { settle, id } from "./shell-kit.ts";
 
 setDefaultTimeout(60_000);
 
@@ -31,7 +31,7 @@ async function failingSigns() {
 describe("a sign that fails", () => {
   test("a background peer read is a failed read: no error nothing handled, the pairing and handover untouched", async () => {
     const { a, b, log, signs, fail } = await failingSigns();
-    const before = structuredClone(a.agent.model.peers["the-box"]);
+    const before = structuredClone(a.agent.model.machines[id("the-box")]);
     const tries = { n: 0 };
     const failing = a.key.sign;
     a.key.sign = (t: string) => (tries.n++, failing(t));
@@ -40,8 +40,8 @@ describe("a sign that fails", () => {
     expect(tries.n).toBe(1);
     expect(unhandled).toEqual([]);
     expect(signs.b).toBe(0); // nothing reached the box
-    expect(a.agent.model.peers["the-box"]?.pairing).toBe("paired");
-    expect(a.agent.model.peers["the-box"]?.handover).toBe(before?.handover);
+    expect(a.agent.model.machines[id("the-box")]?.state).toBe("ready");
+    expect(a.agent.model.machines[id("the-box")]?.handover).toBe(before?.handover);
     fail.on = false;
     await a.agent.readPeers();
     expect(b.agent.model.items.j?.state).toBe("running");
@@ -50,7 +50,7 @@ describe("a sign that fails", () => {
 
   test("a sent message is unsent, with the key's words", async () => {
     const { a, log } = await failingSigns();
-    expect(await a.agent.send("the-box", "status", {})).toEqual({ ok: false, unsent: true, why: DIDNT });
+    expect(await a.agent.send(id("the-box"), "status", {})).toEqual({ ok: false, unsent: true, why: DIDNT });
     closeLog(log);
   });
 

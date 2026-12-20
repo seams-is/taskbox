@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Account, type Offers, pairingGrant, peerOffers, status, type WorkKind } from "../src/engine/index.ts";
+import { type Account, machineId, type Offers, pairingGrant, peerOffers, status, type WorkKind } from "../src/engine/index.ts";
 import type { SetupHost } from "../src/shell/host.ts";
 import { type Io, main, offersOf, parse } from "../src/shell/main.ts";
 import { localHandler } from "../src/shell/service.ts";
@@ -11,7 +11,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { say } from "../src/copy/copy.ts";
 import { DEFAULT_IMAGES } from "../src/shell/work/order.ts";
-import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, personYes, settle, WHOLE_MAC } from "./shell-kit.ts";
+import { ACCOUNT, confirm, FakeClock, installed, mac, Net, OFFERS, offersYes, personYes, settle, testKey, WHOLE_MAC, id } from "./shell-kit.ts";
 import { BOTH, bothId } from "../src/shell/person.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -112,7 +112,7 @@ describe("setup from the CLI", () => {
     expect(a.agent.model.settings.wholeMac).toEqual(WHOLE_MAC);
     expect(a.agent.model.install.state).toBe("installed");
     expect(a.agent.model.install.account).toEqual(ACCOUNT);
-    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false, ask: false });
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
     expect(JSON.parse(readFileSync(join(c.dir, "binding.json"), "utf8"))).toEqual(ACCOUNT);
     expect(c.out.join("\n")).toContain(`done           This Mac's settings: read, never changed: macOS 26 or later; FileVault is on: after a restart this Mac waits at the login screen and takes no work until someone logs in.`);
     // Tart may be ready by now or still getting ready: what the services need goes on beside setup.
@@ -316,7 +316,7 @@ describe("commands", () => {
     expect(c.out.at(-1)).toBe("--private gives the job a random id, so its name says nothing about it: leave out --id");
     expect(await c.go("run", "--kind", "linux", "--private", "--detach", "--", "make")).toBe(0);
     const id = Object.keys(a.agent.model.items)[0]!;
-    expect(id).toMatch(/^job-[0-9a-f]{16}$/);
+    expect(id).toMatch(/^task_[0-9a-f]{32}$/);
     expect(c.out).toContain(`${id} placed on this Mac, private: only this Mac sees its steps, log and outputs.`);
     a.agent.fact({ type: "item-progress", id, progress: { steps: [{ name: "Build client-x", state: "doing", at: clock.now() }], percent: 15 } });
     await c.go("job", "list");
@@ -338,7 +338,7 @@ describe("commands", () => {
     expect(a.agent.model.items["client-x-build"]).toBeUndefined();
     expect(await c.go("run", "--kind", "linux", "--detach", "--", "make")).toBe(0);
     const [id] = Object.keys(a.agent.model.items);
-    expect(id).toMatch(/^job-[0-9a-f]{16}$/);
+    expect(id).toMatch(/^task_[0-9a-f]{32}$/);
     expect(a.agent.model.items[id!]!.private).toBe(true);
   });
 
@@ -366,19 +366,6 @@ describe("commands", () => {
     expect(c.out.at(-1)).toBe(`${id}'s outputs aren't on box: it is private, so they went once they were fetched, or 24 h after it ended. If it left nothing in out/, there were none`);
   });
 
-  test("the CLI can't approve or deny, at a terminal or not: it points to Taskbox's menu", async () => {
-    const clock = new FakeClock();
-    const a = mac("box", { clock });
-    await a.agent.start({ loop: false });
-    installed(a.agent);
-    for (const tty of [false, true])
-      for (const verb of ["approve", "deny"]) {
-        const c = cli(a.agent, { tty });
-        expect(await c.go(verb, "w")).toBe(1);
-        expect(c.out.at(-1)).toMatch(/can't .*needs a person.*Taskbox's menu.*Touch ID or the Mac's password/);
-      }
-  });
-
   test("a command for another Mac names it last, and goes there signed", async () => {
     const clock = new FakeClock();
     const net = new Net();
@@ -389,6 +376,7 @@ describe("commands", () => {
     installed(a.agent);
     installed(b.agent);
     const ca = cli(a.agent, { answers: [] });
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     // Both Macs say what pairing lets the other do there, from their own offers.
@@ -400,7 +388,7 @@ describe("commands", () => {
     expect(ca.out.at(-1)).toMatch(/needs a person: Taskbox shows the pairing on this Mac/);
     expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
     await settle(); // its first read finds mac-b still pairing: nothing is forgotten
-    expect(a.agent.model.peers["mac-b"]!.pairing).toBe("paired");
+    expect(a.agent.model.machines[id("mac-b")]!.state).toBe("ready");
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     await settle();
     expect(await ca.go("pause", "mac-b")).toBe(0);
@@ -412,20 +400,45 @@ describe("commands", () => {
     expect(b.agent.model.admission.state).toBe("open");
   });
 
-  test("every change of what this Mac offers reaches the watch, No secrets and Ask first too, though they change no row", async () => {
+  test("a name two paired Macs share is refused with their ids; a name only one has works in any case", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net });
+    const b = mac("mac-b", { clock, net });
+    for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+    b.agent.peers.openToPairing();
+    const r = await a.agent.pair("mac-b");
+    if (!r.ok) throw new Error(r.why);
+    expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
+    expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
+    await settle();
+    // mac-b's key changed: the new key is another machine of the same name, beside the old one.
+    const old = a.agent.model.machines[id("mac-b")]!;
+    const other = machineId(testKey().key);
+    a.agent.model.machines[other] = { ...old, id: other };
+    const ca = cli(a.agent);
+    for (const args of [["unpair", "mac-b"], ["job", "list", "MAC-B"], ["pause", "mac-b"]]) {
+      expect(await ca.go(...args)).toBe(1);
+      expect(ca.out.at(-1)).toBe(say("machines.same-name", { name: args.at(-1)!, ids: [id("mac-b"), other].join(", ") }));
+    }
+    expect([a.agent.model.machines[id("mac-b")]!.state, a.agent.model.machines[other]!.state]).toEqual(["ready", "ready"]);
+    delete a.agent.model.machines[other];
+    expect(await ca.go("pause", "MAC-B")).toBe(0);
+    expect(b.agent.model.admission.state).toBe("paused");
+  });
+
+  test("every change of what this Mac offers reaches the watch, No secrets too, though it changes no row", async () => {
     const clock = new FakeClock();
     const a = mac("box", { clock });
     await a.agent.start({ loop: false });
-    installed(a.agent, { vm: true, host: false, github: false, noSecrets: false, ask: false });
+    installed(a.agent, { vm: true, host: false, github: false, noSecrets: false });
     const c = cli(a.agent);
     const lines: Record<string, unknown>[] = [];
     void c.io.stream({ op: "watch" }, (v) => void lines.push(v)); // never ends: read as it goes
-    const none = { vm: false, host: false, github: false, noSecrets: false, ask: false };
+    const none = { vm: false, host: false, github: false, noSecrets: false };
     for (const [list, offers] of [
       ["vm,host", { ...none, vm: true, host: true }],
       ["vm,host,no-secrets", { ...none, vm: true, host: true, noSecrets: true }],
-      ["vm,host,no-secrets,ask", { ...none, vm: true, host: true, noSecrets: true, ask: true }],
-      ["vm,host,ask", { ...none, vm: true, host: true, ask: true }],
       ["vm,host", { ...none, vm: true, host: true }],
     ] as const) {
       expect(await c.go("offer", list)).toBe(0);
@@ -437,11 +450,11 @@ describe("commands", () => {
   test("offer with no list says what this Mac offers now, and how to change it", async () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false });
-    installed(a.agent, { vm: true, host: false, github: true, noSecrets: true, ask: true });
+    installed(a.agent, { vm: true, host: false, github: true, noSecrets: true });
     const c = cli(a.agent);
     expect(await c.go("offer")).toBe(0);
-    expect(c.out).toEqual(["box offers vm,github,no-secrets,ask", "Host jobs at once: 1", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets, ask and private, comma-separated, or none"]);
-    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true, ask: true });
+    expect(c.out).toEqual(["box offers vm,github,no-secrets", "Host jobs at once: 1", "To change it: taskbox offer LIST, where LIST is vm, host, github, no-secrets and private, comma-separated, or none"]);
+    expect(a.agent.model.settings.offers).toEqual({ vm: true, host: false, github: true, noSecrets: true });
     expect(await c.go("offer", "vm,private")).toBe(0);
     await c.go("offer");
     expect(c.out.at(-3)).toBe("box offers vm,private");
@@ -473,7 +486,7 @@ describe("commands", () => {
     const a = mac("box", { clock: new FakeClock() });
     await a.agent.start({ loop: false }); // not set up
     const c = cli(a.agent);
-    const app = await c.io.call({ op: "command", event: { type: "set-offers", offers: { vm: true, host: true, github: true, noSecrets: false, ask: false } } });
+    const app = await c.io.call({ op: "command", event: { type: "set-offers", offers: { vm: true, host: true, github: true, noSecrets: false } } });
     expect(app).toMatchObject({ ok: false, why: "taskbox isn't set up on this Mac" });
     expect(await c.go("offer", "host")).toBe(1);
     expect(c.out.at(-1)).toBe(app.why as string);
@@ -523,9 +536,9 @@ describe("commands", () => {
 
 describe("parsing", () => {
   test("offers and flags", () => {
-    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true, ask: false });
-    expect(offersOf("host,ask")).toEqual({ vm: false, host: true, github: false, noSecrets: false, ask: true });
-    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets, ask, private, diagnostics or none`);
+    expect(offersOf("vm,no-secrets")).toEqual({ vm: true, host: false, github: false, noSecrets: true });
+    expect(offersOf("host")).toEqual({ vm: false, host: true, github: false, noSecrets: false });
+    expect(offersOf("gui")).toBe(`"gui" isn't something a Mac offers: vm, host, github, no-secrets, private, diagnostics or none`);
     expect(typeof offersOf("lasers")).toBe("string");
     expect(parse(["run", "--kind", "host", "--now", "--", "a", "--b"])).toEqual({ words: ["run"], flags: { kind: "host", now: true }, command: ["a", "--b"] });
   });

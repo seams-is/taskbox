@@ -3,9 +3,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAPACITY_TRANSITIONS, cmpVersion, computedTransition, create, HEALTH_TRANSITIONS, headline, REACH_TRANSITIONS, reach, ROWS, step, capacity, health,
-  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, peerOffers, PRIVATE_FILES_KEPT_MS, stored, waitingFor,
+  type Event, type Model, CONNECT_CHECK_MS, CONNECT_MS, RUN_LEASE_MS, SERVICE_START_MS, status, view, FILES_KEPT_MS, KEPT_MAX, KEPT_MS, migrate, peerOffers, PRIVATE_FILES_KEPT_MS, stored, waitingFor, place, compatible, PROTOCOL,
 } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, answer, Box, BOX, FIRED, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, relay, S, T0 } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, BOX, BOX_NAME, Box, FIRED, H, KEY_B, KEY_BOX, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, S, T0, answer, installed, paired, relay } from "./engine-kit.ts";
 import { say } from "../src/copy/copy.ts";
 
 afterAll(() => {
@@ -98,7 +98,7 @@ describe("Install", () => {
     expect(b.m.install.state).toBe("removing");
     expect(b.item("run").state).toBe("ending");
     expect(b.item("wait")).toMatchObject({ state: "cancelled", reason: "taskbox removed by the-box" });
-    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "wait", text: "taskbox removed by the-box" });
+    expect(r.effects).toContainEqual({ do: "tell", machine: MAC_B, id: "wait", text: "taskbox removed by the-box" });
     b.no({ type: "removal-done" }, /still cleaning up/);
     b.ok({ type: "cleaned-up", id: "run" });
     r = b.ok({ type: "removal-done" });
@@ -136,7 +136,7 @@ describe("Install", () => {
     const old = installed(ALL_OFFERS, MANY);
     old.submit({ id: "j1" });
     old.serve({ id: "s1" });
-    const b = new Box({ ...structuredClone(old.m), self: { name: BOX, uid: 502 } });
+    const b = new Box({ ...structuredClone(old.m), self: { id: BOX, name: BOX_NAME, uid: 502 } });
     b.now = old.now;
     b.no({ type: "pause", by: b.me() }, /runs as builder/);
     b.no({ type: "tick" }, /runs as builder/);
@@ -151,7 +151,7 @@ describe("Install", () => {
     // The old user, still there, can't be set up over.
     const same = installed();
     same.no({ type: "set-up-again", by: same.me(), account: ACCOUNT, boundAccountGone: true }, /still on this Mac/);
-    const live = new Box({ ...structuredClone(old.m), self: { name: BOX, uid: 502 } });
+    const live = new Box({ ...structuredClone(old.m), self: { id: BOX, name: BOX_NAME, uid: 502 } });
     live.no({ type: "set-up-again", by: live.me(), account: { uid: 502, guid: "g2", name: "other" }, boundAccountGone: false }, /still on this Mac/);
   });
 
@@ -231,7 +231,7 @@ describe("Admission", () => {
   test("A Mac that said it quit shows Stopped, not lost or asleep, until it answers again", () => {
     const b = paired(installed());
     answer(b, MAC_B, { stopped: true });
-    const word = () => view(b.m, b.now).peers.find((p) => p.name === MAC_B)!.headline;
+    const word = () => view(b.m, b.now).peers.find((p) => p.name === NAME_B)!.headline;
     expect(word()).toMatchObject({ word: "Stopped", detail: "taskbox was quit on mac-b: open Taskbox there to start it" });
     b.tick(10 * M);
     expect(word()?.word).toBe("Stopped");
@@ -270,48 +270,8 @@ describe("Item", () => {
     expect(p.item("w").state).toBe("waiting");
   });
 
-  test("W1 and W3: with Ask first, host jobs from another Mac asks; only a person at this Mac approves, and the first answer wins", () => {
-    const b = paired(installed({ ...ALL_OFFERS, ask: true }), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
-    const r = b.submit({ id: "h1", kind: "host", memoryGB: 4 }, b.from(MAC_B));
-    expect(b.item("h1")).toMatchObject({ state: "asking", from: MAC_B, lease: b.now + 24 * H });
-    expect(r.effects).toEqual([{ do: "ask-approval", id: "h1" }]);
-    // Not the Mac that sent it, not a third Mac, not a deny from either: the box's own person decides.
-    for (const by of [b.from(MAC_B), b.from(MAC_C)]) {
-      expect(b.no({ type: "approve", by, id: "h1" }, /another Mac can't ask for it/).refused?.code).toBe("here-only");
-      b.no({ type: "deny", by, id: "h1" }, /another Mac can't ask for it/);
-    }
-    b.no({ type: "approve", by: b.me(false), id: "h1" }, /Touch ID/);
-    const a = b.ok({ type: "approve", by: b.me(), id: "h1" });
-    expect(a.fired).toEqual(["W3(h1)", "W6(h1)"]);
-    b.no({ type: "approve", by: b.me(), id: "h1" }, /already approved by the-box/);
-    // This Mac's own host jobs never asks: its person is here.
-    b.submit({ id: "h2", kind: "host", memoryGB: 4 });
-    expect(b.item("h2").state).toBe("waiting");
-    b.submit({ id: "whole", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 0 }, b.from(MAC_B));
-    expect(b.item("whole").state).toBe("asking");
-    // Ask first turned off: what was asking waits for room like any other work.
-    expect(b.ok({ type: "set-offers", by: b.me(), offers: ALL_OFFERS }).fired).toContain("W3(whole)");
-    expect(b.item("whole")).toMatchObject({ state: "waiting" });
-    expect(b.item("whole").lease).toBeUndefined();
-  });
-
-  test("W4: deny, or nobody answering in 24 h; W5: withdrawn", () => {
-    const b = paired(installed({ ...ALL_OFFERS, ask: true }));
-    for (const id of ["d", "t", "w"]) b.submit({ id, kind: "host", memoryGB: 1 }, b.from(MAC_B));
-    b.no({ type: "deny", by: b.me(false), id: "d" }, /Touch ID/);
-    b.ok({ type: "deny", by: b.me(), id: "d" });
-    expect(b.item("d")).toMatchObject({ state: "denied", reason: "denied by the-box" });
-    b.ok({ type: "cancel", by: b.from(MAC_B), id: "w" });
-    expect(b.item("w")).toMatchObject({ state: "cancelled", reason: "withdrawn by mac-b" });
-    b.tick(24 * H - S);
-    expect(b.item("t").state).toBe("asking");
-    const r = b.tick(2 * S);
-    expect(b.item("t")).toMatchObject({ state: "denied", reason: "nobody answered in 24 h" });
-    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "t", text: "nobody answered in 24 h" });
-  });
-
   test("W2: an allowed item waits; the same id again is the same item; another Mac can't reuse it", () => {
-    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    const b = paired(installed(), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     b.ok({ type: "pause", by: b.me() });
     b.submit({ id: "j1" }, b.from(MAC_B));
     const again = b.submit({ id: "j1", memoryGB: 99 }, b.from(MAC_B));
@@ -333,17 +293,12 @@ describe("Item", () => {
     new Box().no({ type: "submit", by: new Box().me(), item: { id: "z", kind: "linux", shape: "job", memoryGB: 1 } }, /isn't set up/);
   });
 
-  test("W7: cancel or move a waiting item; the holder tells the Mac that placed it", () => {
+  test("W7: the Mac that placed a waiting item cancels it", () => {
     const b = paired(installed());
     b.ok({ type: "pause", by: b.me() });
     b.submit({ id: "c" }, b.from(MAC_B));
-    b.submit({ id: "m" }, b.from(MAC_B));
     b.ok({ type: "cancel", by: b.from(MAC_B), id: "c" });
     expect(b.item("c")).toMatchObject({ state: "cancelled", reason: "cancelled by mac-b" });
-    b.no({ type: "move", by: b.from(MAC_B), id: "m", to: BOX }, /already here/);
-    const r = b.ok({ type: "move", by: b.from(MAC_B), id: "m", to: MAC_C });
-    expect(b.item("m")).toMatchObject({ state: "cancelled", reason: "moved to mac-c" });
-    expect(r.effects).toEqual([{ do: "tell", mac: MAC_B, id: "m", text: "moved to mac-c" }]);
   });
 
   test("W6: best class first, then oldest, and smaller work backfills while the first waits for room", () => {
@@ -531,7 +486,7 @@ describe("Item", () => {
     b.ok({ type: "warm-wanted", vm: "warm-2", kind: "macos", memoryGB: 16 });
     b.no({ type: "warm-wanted", vm: "warm-3", kind: "macos", memoryGB: 16 }, /macOS full/);
     b.ok({ type: "warm-took-job", vm: "warm-1", item: { id: "gh-1", kind: "macos", shape: "job", memoryGB: 0 } });
-    expect(b.item("gh-1")).toMatchObject({ state: "running", ran: true, github: true, memoryGB: 16, vm: "warm-1", from: "github" });
+    expect(b.item("gh-1")).toMatchObject({ state: "running", ran: true, github: true, memoryGB: 16, vm: "warm-1", from: BOX });
     expect(b.m.warm["warm-1"]).toBeUndefined();
     b.no({ type: "warm-took-job", vm: "nope", item: { id: "gh-2", kind: "macos", shape: "job", memoryGB: 0 } }, /isn't a warm VM/);
     b.ok({ type: "pause", by: b.me() });
@@ -542,6 +497,9 @@ describe("Item", () => {
     const ns = installed({ ...ALL_OFFERS, noSecrets: true });
     ns.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
     expect(ns.ok({ type: "warm-took-job", vm: "warm-1", repoUsesSecrets: true, item: { id: "gh-4", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(gh-4)"]);
+    // A job that says it uses secrets isn't taken either, whatever the repository says (the random walk found it).
+    ns.ok({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 });
+    expect(ns.ok({ type: "warm-took-job", vm: "warm-2", repoUsesSecrets: false, item: { id: "gh-5", kind: "linux", shape: "job", memoryGB: 0, secrets: true } }).fired).toEqual(["W16.x(gh-5)"]);
   });
 
   test("W16.x: a job handed to a warm VM told to stop, or under an id already here, isn't taken", () => {
@@ -595,124 +553,137 @@ describe("Item", () => {
 describe("Pairing", () => {
   test("P1 to P2: a code on both screens, compared and approved by a person here, pins the key", () => {
     const b = installed();
-    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, code: "1", key: KEY_B }, /another Mac can't ask for it/);
-    let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "482913", key: KEY_B });
+    b.no({ type: "pair", by: b.from(MAC_B), peer: MAC_B, name: NAME_B, code: "1", key: KEY_B }, /another Mac can't ask for it/);
+    let r = b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "482913", key: KEY_B });
     expect(r.effects).toEqual([{ do: "show-code", peer: MAC_B, code: "482913", asked: false }]);
-    expect(b.m.peers[MAC_B]?.asked).toBeUndefined();
+    expect(b.m.machines[MAC_B]?.asked).toBeUndefined();
     b.no({ type: "confirm-code", by: b.me(false), peer: MAC_B, code: "482913" }, /approve the pairing in Taskbox on this Mac \(Touch ID/);
     r = b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "482913" });
-    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B });
-    expect(r.effects).toEqual([{ do: "pin-key", peer: MAC_B, key: KEY_B }]);
+    expect(b.m.machines[MAC_B]).toMatchObject({ state: "ready", key: KEY_B });
+    expect(r.effects).toEqual([{ do: "log", text: expect.stringContaining(NAME_B) }]);
     // Asked from the other Mac: this one says so ("MAC wants to pair"), and its person approves just the same.
     const asked = installed();
-    r = asked.ok({ type: "pair-asked", peer: MAC_C, code: "111111", key: KEY_C });
+    r = asked.ok({ type: "pair-asked", peer: MAC_C, name: NAME_C, code: "111111", key: KEY_C });
     expect(r.effects).toEqual([{ do: "show-code", peer: MAC_C, code: "111111", asked: true }]);
-    expect(asked.m.peers[MAC_C]).toMatchObject({ pairing: "pairing", asked: true });
+    expect(asked.m.machines[MAC_C]).toMatchObject({ state: "requested", asked: true });
     asked.ok({ type: "confirm-code", by: asked.me(), peer: MAC_C, code: "111111" });
-    expect(asked.m.peers[MAC_C]).toMatchObject({ pairing: "paired", key: KEY_C });
-    expect(asked.m.peers[MAC_C]?.asked).toBeUndefined();
-    new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, code: "1", key: KEY_B }, /set up taskbox first/);
+    expect(asked.m.machines[MAC_C]).toMatchObject({ state: "ready", key: KEY_C });
+    expect(asked.m.machines[MAC_C]?.asked).toBeUndefined();
+    new Box().no({ type: "pair", by: new Box().me(), peer: MAC_B, name: NAME_B, code: "1", key: KEY_B }, /set up taskbox first/);
   });
 
   test("P3: approving a code that isn't this pairing's, a deny or 5 minutes ends pairing with nothing kept", () => {
     const b = installed();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "111111", key: KEY_B });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "222222" });
-    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "not-paired" });
-    expect(b.m.peers[MAC_B]?.key).toBeUndefined();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    expect(b.m.machines[MAC_B]).toMatchObject({ state: "released" });
+    expect(b.m.machines[MAC_B]?.key).toBeUndefined();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "111111", key: KEY_B });
     b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_B });
-    expect(b.m.peers[MAC_B]?.code).toBeUndefined();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "111111", key: KEY_B });
+    expect(b.m.machines[MAC_B]?.code).toBeUndefined();
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "111111", key: KEY_B });
     b.at(6 * M).no({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "111111" }, /expired/);
     b.tick();
-    expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
+    expect(b.m.machines[MAC_B]?.state).toBe("released");
     // Denied on the Mac that was asked: nothing kept, not even who asked.
-    b.ok({ type: "pair-asked", peer: MAC_C, code: "444444", key: KEY_C });
+    b.ok({ type: "pair-asked", peer: MAC_C, name: NAME_C, code: "444444", key: KEY_C });
     b.ok({ type: "cancel-pairing", by: b.me(), peer: MAC_C });
-    expect(b.m.peers[MAC_C]).toMatchObject({ pairing: "not-paired" });
-    expect([b.m.peers[MAC_C]?.asked, b.m.peers[MAC_C]?.askedKey]).toEqual([undefined, undefined]);
+    expect(b.m.machines[MAC_C]).toMatchObject({ state: "released" });
+    expect([b.m.machines[MAC_C]?.asked, b.m.machines[MAC_C]?.askedKey]).toEqual([undefined, undefined]);
   });
 
   test("P4: Unpair, or the peer's removed notice, forgets the key; its requests are then refused", () => {
-    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, "key-c-1"]]);
+    const b = paired(installed(), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     b.ok({ type: "unpair", by: b.me(), peer: MAC_B });
     b.ok({ type: "peer-removed", peer: MAC_C });
-    expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
+    expect([b.m.machines[MAC_B]?.state, b.m.machines[MAC_C]?.state]).toEqual(["released", "released"]);
     b.no({ type: "pause", by: b.from(MAC_B) }, /isn't paired with the-box: pair again/);
-  });
-
-  test("P5 to P7: an answer under a new key trusts nothing until paired again or forgotten", () => {
-    const b = paired(installed());
-    const r = answer(b, MAC_B, {}, "key-b-2");
-    expect(r.fired).toEqual(["P5(mac-b)"]);
-    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "key-changed", newKey: "key-b-2" });
-    b.no({ type: "pause", by: b.from(MAC_B, KEY_B) }, /doesn't trust/);
-    b.no({ type: "pause", by: b.from(MAC_B, "key-b-2") }, /doesn't trust/);
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "333333", key: "key-b-2" });
-    b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "333333" });
-    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: "key-b-2" });
-    answer(b, MAC_B, {}, "key-b-3");
-    b.ok({ type: "forget", by: b.me(), peer: MAC_B });
-    expect(b.m.peers[MAC_B]?.pairing).toBe("not-paired");
   });
 
   test("P8: a paired Mac hands its own person key over, from the one pinned, with the shell's check; nothing else moves it", () => {
     const b = installed();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B, person: "person-b-1" });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "123456", key: KEY_B, person: "person-b-1" });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
     const over = (by: ReturnType<Box["from"]>, old: string, next: string) => ({ type: "hand-over" as const, by, peer: MAC_B, old, new: next, sig: "s" });
     const checked = b.from(MAC_B);
     b.no(over(b.from(MAC_B, KEY_B, false), "person-b-1", "person-b-2"), /without its old key's signature/);
     b.no(over(b.from(MAC_C), "person-b-1", "person-b-2"), /isn't paired/);
     b.no(over(checked, "person-b-0", "person-b-2"), /doesn't have for it/);
-    expect(b.ok(over(checked, "person-b-1", "person-b-2")).fired).toEqual(["P8(mac-b)"]);
-    expect(b.m.peers[MAC_B]?.personKey).toBe("person-b-2");
+    expect(b.ok(over(checked, "person-b-1", "person-b-2")).fired).toEqual([`P8(${MAC_B})`]);
+    expect(b.m.machines[MAC_B]?.personKey).toBe("person-b-2");
     // Sent again: taken, and nothing changes.
     b.ok(over(checked, "person-b-1", "person-b-2"));
-    expect(b.m.peers[MAC_B]?.personKey).toBe("person-b-2");
+    expect(b.m.machines[MAC_B]?.personKey).toBe("person-b-2");
   });
 
   test("P9: this Mac marks the paired Macs still pinning its old person key until each takes it; unpairing or pairing again clears it", () => {
-    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
-    expect(b.ok({ type: "handover-due", peer: MAC_B }).fired).toEqual(["P9(mac-b)"]);
+    const b = paired(installed(), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
+    expect(b.ok({ type: "handover-due", peer: MAC_B }).fired).toEqual([`P9(${MAC_B})`]);
     b.ok({ type: "handover-due", peer: MAC_C, lost: true });
-    expect([b.m.peers[MAC_B]?.handover, b.m.peers[MAC_C]?.handover]).toEqual(["due", "lost"]);
-    expect(view(b.m, b.now).needsYou.map((n) => n.mac)).toEqual([MAC_C]);
+    expect([b.m.machines[MAC_B]?.handover, b.m.machines[MAC_C]?.handover]).toEqual(["due", "lost"]);
+    expect(view(b.m, b.now).needsYou.map((n) => n.mac)).toEqual([NAME_C]);
     b.ok({ type: "handover-taken", peer: MAC_B });
-    expect(b.m.peers[MAC_B]?.handover).toBeUndefined();
+    expect(b.m.machines[MAC_B]?.handover).toBeUndefined();
     b.ok({ type: "unpair", by: b.me(), peer: MAC_C });
-    expect(b.m.peers[MAC_C]?.handover).toBeUndefined();
+    expect(b.m.machines[MAC_C]?.handover).toBeUndefined();
     b.ok({ type: "handover-due", peer: MAC_B, lost: true });
     b.ok({ type: "peer-removed", peer: MAC_B });
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "123456", key: KEY_B });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
-    expect(b.m.peers[MAC_B]?.handover).toBeUndefined();
+    expect(b.m.machines[MAC_B]?.handover).toBeUndefined();
     b.no({ type: "handover-due", peer: "mac-z" }, /./);
   });
 
   test("P.read: a paired Mac's answer is kept as its latest read, and asks for nothing", () => {
     const b = paired(installed());
     const r = answer(b, MAC_B, { items: [{ id: "j9", state: "running", from: BOX, kind: "linux" }] });
-    expect(r.fired).toEqual(["P.read(mac-b)"]);
+    expect(r.fired).toEqual([`P.read(${MAC_B})`]);
     expect(r.effects).toEqual([]);
-    expect(b.m.peers[MAC_B]?.read?.status.items).toEqual([{ id: "j9", state: "running", from: BOX, kind: "linux" }]);
+    expect(b.m.machines[MAC_B]?.read?.status.items).toEqual([{ id: "j9", state: "running", from: BOX, kind: "linux" }]);
+  });
+
+  test("P.read: the name a paired Mac gives itself is shown beside the one it was paired as, never in its place", () => {
+    const b = paired(installed());
+    answer(b, MAC_B, { name: NAME_C });
+    expect(b.m.machines[MAC_B]!.name).toBe(NAME_B);
+    expect(view(b.m, b.now).peers.find((p) => p.id === MAC_B)).toMatchObject({ name: NAME_B, calls: NAME_C });
+    answer(b, MAC_B, { name: NAME_B });
+    expect(view(b.m, b.now).peers.find((p) => p.id === MAC_B)).not.toHaveProperty("calls");
+  });
+
+  test("protocol 1 named Macs by name: never read as compatible, so a Mac on it shows as an older taskbox", () => {
+    expect([compatible(1, PROTOCOL), compatible(PROTOCOL, PROTOCOL), compatible(PROTOCOL, PROTOCOL + 1), compatible(PROTOCOL, PROTOCOL + 2)]).toEqual([false, true, true, false]);
+    const b = paired(installed());
+    answer(b, MAC_B, {}, 1);
+    expect(reach(b.m.machines[MAC_B]!, b.m.facts, b.now)).toBe("version-mismatch");
+    expect(view(b.m, b.now).peers[0]!.headline).toMatchObject({ word: "Needs you", detail: say("mac.older", { mac: NAME_B }) });
+  });
+
+  test("place: here when it can start here; else it says why, and goes to the paired Mac with room", () => {
+    const none = { vm: false, host: false, github: false, noSecrets: false };
+    const spec = { kind: "linux" as const, memoryGB: 4 };
+    const here = installed();
+    expect(place(here.m, spec, here.now)).toEqual({ id: BOX });
+    const b = paired(installed(none));
+    expect(place(b.m, spec, b.now)).toEqual({ id: BOX, why: say("item.wait-not-offered") }); // nowhere to go: it waits here
+    answer(b, MAC_B, { capacity: "idle", offered: [{ type: "vm", state: "active" }] });
+    expect(place(b.m, spec, b.now)).toEqual({ id: MAC_B, why: say("item.wait-not-offered") });
   });
 
   test("P.heard: a paired Mac's signed message is noted once it has been read; before that it changes nothing", () => {
     const b = paired(installed());
-    expect(b.ok({ type: "peer-heard", peer: MAC_B }).fired).toEqual(["P.heard(mac-b)"]);
-    expect(b.m.peers[MAC_B]?.read).toBeUndefined();
+    expect(b.ok({ type: "peer-heard", peer: MAC_B }).fired).toEqual([`P.heard(${MAC_B})`]);
+    expect(b.m.machines[MAC_B]?.read).toBeUndefined();
     answer(b, MAC_B);
     b.at(20 * S).ok({ type: "peer-heard", peer: MAC_B });
-    expect(b.m.peers[MAC_B]?.read?.heard).toBe(b.now);
+    expect(b.m.machines[MAC_B]?.read?.heard).toBe(b.now);
   });
 
   test("P.told: a paired Mac's tell of a job's end is kept, once", () => {
     const b = paired(installed());
     const r = b.ok({ type: "peer-told", peer: MAC_B, id: "j9", text: "exit 0" });
-    expect(r.fired).toEqual(["P.told(mac-b)"]);
-    expect(b.m.peers[MAC_B]?.told).toEqual(["j9"]);
+    expect(r.fired).toEqual([`P.told(${MAC_B})`]);
+    expect(b.m.machines[MAC_B]?.told).toEqual(["j9"]);
     expect(b.ok({ type: "peer-told", peer: MAC_B, id: "j9", text: "exit 0" }).effects).toEqual([]);
   });
 });
@@ -790,7 +761,7 @@ describe("the computed and observed dimensions", () => {
 
   test("Reach: 15 s reads, Stale at 40 s, then Offline or Waiting for login at 3 min; never Offline while this Mac is", () => {
     const b = paired(installed());
-    const p = () => b.m.peers[MAC_B]!;
+    const p = () => b.m.machines[MAC_B]!;
     const seen: string[] = [];
     let last = reach(p(), b.m.facts, b.now)!;
     const note = () => {
@@ -808,9 +779,9 @@ describe("the computed and observed dimensions", () => {
     b.at(3 * M), note(); // R4
     online(false), note(); // R8
     answer(b), note(); // R5
-    answer(b, MAC_B, {}, KEY_B, 3), note(); // R9
+    answer(b, MAC_B, {}, 4), note(); // R9
     answer(b), note(); // R10
-    answer(b, MAC_B, {}, KEY_B, 3), note(); // R9
+    answer(b, MAC_B, {}, 4), note(); // R9
     b.at(41 * S), note(); // R11
     answer(b), note(); // R2
     b.at(41 * S), note(); // R1
@@ -825,7 +796,7 @@ describe("the computed and observed dimensions", () => {
     const dims = new Map<string, Set<string>>();
     for (const r of ROWS) for (const t of r.on) if (t !== "tick" && t !== "cascade" && t !== "agent-started" && t !== "woke") dims.set(t, new Set([...(dims.get(t) ?? []), r.dim]));
     expect([...dims].filter(([, d]) => d.size > 1)).toEqual([]);
-    expect(step(create({ name: BOX, uid: 1 }), { type: "tick" }, 0).refused).toBeUndefined();
+    expect(step(create({ id: BOX, name: BOX_NAME, uid: 1 }), { type: "tick" }, 0).refused).toBeUndefined();
   });
 });
 
@@ -844,7 +815,7 @@ describe("Service", () => {
     const b = installed(ALL_OFFERS, MANY);
     const r = b.serve({ id: "web" });
     expect(r.fired).toEqual(["SV1(web)"]);
-    expect(b.service("web")).toMatchObject({ state: "starting", vm: "tb-web", until: b.now + 60 * M, from: BOX, holder: BOX });
+    expect(b.service("web")).toMatchObject({ state: "starting", vm: "tb-web", until: b.now + 60 * M, from: BOX});
     expect(r.effects).toContainEqual({ do: "start-service", id: "web", vm: "tb-web" });
     const base = { port: 8000, memoryGB: 2, forMs: 60 * M, exit: "cloudflare-quick" as const };
     const no = (s: object, why: RegExp) => b.no({ type: "serve", by: b.me(), service: { ...base, id: "x", ...s } }, why);
@@ -922,7 +893,7 @@ describe("Service", () => {
   });
 
   test("SV4, SV5: only the Mac that asked for a service, or the box, extends or closes it", () => {
-    const b = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    const b = paired(installed(ALL_OFFERS, MANY), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     b.serve({ id: "web" }, b.from());
     b.ok({ type: "service-live", id: "web", url: URL });
     b.no({ type: "extend", by: b.from(MAC_C), id: "web", forMs: M }, "web was started by mac-b: only mac-b or the-box can extend it, so extend it there");
@@ -945,7 +916,7 @@ describe("Service", () => {
     const c = b.ok({ type: "service-closed", id: "web" });
     expect(c.fired).toEqual(["SV11(web)"]);
     expect(b.service("web")).toMatchObject({ state: "closed", reason: "closed by mac-b" });
-    expect(c.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "web", text: "closed by mac-b" });
+    expect(c.effects).toContainEqual({ do: "tell", machine: MAC_B, id: "web", text: "closed by mac-b" });
     b.no({ type: "close", by: b.me(), id: "nope" }, /no service nope/);
   });
 
@@ -1042,9 +1013,9 @@ describe("Service", () => {
     b.submit({ id: "j" });
     b.tick();
     expect(b.item("j").state).toBe("waiting");
-    const peer = paired(installed(ALL_OFFERS, MANY, MAC_B), [[BOX, "key-box"]]);
-    relay(b, peer, "key-box");
-    const read = peer.m.peers[BOX]!.read!.status;
+    const peer = paired(installed(ALL_OFFERS, MANY, NAME_B), [[BOX_NAME, KEY_BOX]]);
+    relay(b, peer);
+    const read = peer.m.machines[BOX]!.read!.status;
     expect(read.services).toEqual([{ id: "web", state: "live", from: BOX, until: b.service("web").until, url: URL }]);
     expect(headline(read)).toMatchObject({ word: "Running", detail: "1 service; Linux full" });
   });
@@ -1053,14 +1024,14 @@ describe("Service", () => {
 describe("security review fixes", () => {
   test("C1: confirming pins the key the code was computed over; a second ask can't replace it", () => {
     const b = installed();
-    b.ok({ type: "pair-asked", peer: MAC_B, code: "482913", key: KEY_B, person: "person-b" });
-    // Another Mac asking under the same name while this pairing is open is refused: the first ask stands.
-    b.no({ type: "pair-asked", peer: MAC_B, code: "482913", key: "key-evil" });
+    b.ok({ type: "pair-asked", peer: MAC_B, name: NAME_B, code: "482913", key: KEY_B, person: "person-b" });
+    // An ask under a key that isn't the one the id was made from is refused: the first ask stands.
+    b.no({ type: "pair-asked", peer: MAC_B, name: NAME_B, code: "482913", key: "key-evil" });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "482913" });
-    expect(b.m.peers[MAC_B]).toMatchObject({ pairing: "paired", key: KEY_B, personKey: "person-b" });
-    expect(b.m.peers[MAC_B]?.askedKey).toBeUndefined();
-    // A paired Mac's name can't be asked for again from the tailnet.
-    b.no({ type: "pair-asked", peer: MAC_B, code: "000000", key: "key-evil" });
+    expect(b.m.machines[MAC_B]).toMatchObject({ state: "ready", key: KEY_B, personKey: "person-b" });
+    expect(b.m.machines[MAC_B]?.askedKey).toBeUndefined();
+    // Nor can a paired Mac be asked for again.
+    b.no({ type: "pair-asked", peer: MAC_B, name: NAME_B, code: "000000", key: "key-evil" });
   });
 
   test("M2: offers and removal are set at the Mac itself, never by a paired Mac", () => {
@@ -1071,14 +1042,13 @@ describe("security review fixes", () => {
   });
 
   test("B.offers: lowering a safety setting needs the person here; raising one needs no one", () => {
-    const b = installed({ vm: true, host: false, github: false, noSecrets: true, ask: true, private: true });
+    const b = installed({ vm: true, host: false, github: false, noSecrets: true, private: true });
     const was = b.m.settings;
     // Each way of lowering one, alone, without a person: refused, coded, and saying what it would lower.
     const low = [
       [{ ...was.offers, host: true }, undefined, /Turning on host jobs needs a person at the-box/],
       [{ ...was.offers, github: true }, undefined, /Turning on GitHub jobs/],
       [{ ...was.offers, noSecrets: false }, undefined, /Turning off No secrets/],
-      [{ ...was.offers, ask: false }, undefined, /Turning off Ask first/],
       [{ ...was.offers, private: false }, undefined, /Turning off Private/],
       [was.offers, { ...was.caps, host: 2 }, /Raising host jobs at once to 2/],
       [was.offers, { ...was.caps, linux: 3 }, /Raising Linux VMs at once to 3/],
@@ -1095,8 +1065,8 @@ describe("security review fixes", () => {
     expect(b.m.settings.offers.vm).toBe(false);
     expect(b.m.settings.caps.linux).toBe(1);
     // With the person: each of them goes through.
-    b.ok({ type: "set-offers", by: b.me(), offers: { vm: true, host: true, github: true, noSecrets: false, ask: false }, caps: { macos: 2, linux: 4, host: 3 } });
-    expect(b.m.settings).toMatchObject({ offers: { vm: true, host: true, github: true, noSecrets: false, ask: false }, caps: { macos: 2, linux: 4, host: 3 } });
+    b.ok({ type: "set-offers", by: b.me(), offers: { vm: true, host: true, github: true, noSecrets: false }, caps: { macos: 2, linux: 4, host: 3 } });
+    expect(b.m.settings).toMatchObject({ offers: { vm: true, host: true, github: true, noSecrets: false }, caps: { macos: 2, linux: 4, host: 3 } });
     // A cap is whole, at least what runs now, at most 64.
     b.no({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { macos: 2, linux: 4, host: 65 } }, /up to 64/);
     b.no({ type: "set-offers", by: b.me(), offers: b.m.settings.offers, caps: { macos: 2, linux: 4, host: 1.5 } }, /whole number/);
@@ -1136,7 +1106,7 @@ describe("security review fixes", () => {
   });
 
   test("B.offers: Share health and logs on needs the person here; off needs no one; a Mac that left it out shares nothing", () => {
-    const b = paired(installed({ vm: true, host: false, github: false, noSecrets: false, ask: false }));
+    const b = paired(installed({ vm: true, host: false, github: false, noSecrets: false }));
     expect(b.m.settings.offers.diagnostics).toBeUndefined();
     expect(status(b.m, b.now).diagnostics).toBeUndefined();
     const on = { ...b.m.settings.offers, diagnostics: true };
@@ -1154,13 +1124,13 @@ describe("security review fixes", () => {
     b.ok({ type: "set-offers", by: b.me(false), offers: { ...on, diagnostics: false } });
     expect(status(b.m, b.now).diagnostics).toBeUndefined();
     b.ok({ type: "set-offers", by: b.me(), offers: on });
-    b.ok({ type: "set-offers", by: b.me(false), offers: { vm: true, host: false, github: false, noSecrets: false, ask: false } });
+    b.ok({ type: "set-offers", by: b.me(false), offers: { vm: true, host: false, github: false, noSecrets: false } });
     expect(b.m.settings.offers.diagnostics).toBeUndefined();
-    expect(migrate(stored(b.m) as Parameters<typeof migrate>[0], create(b.m.self, "4.0.0")).settings.offers).toEqual({ vm: true, host: false, github: false, noSecrets: false, ask: false });
+    expect(migrate(stored(b.m) as Parameters<typeof migrate>[0], create(b.m.self, "4.0.0")).settings.offers).toEqual({ vm: true, host: false, github: false, noSecrets: false });
   });
 
   test("host jobs at once: 1 by default, so a second waits; raised to 2 by the person, two run", () => {
-    const b = installed({ vm: false, host: true, github: false, noSecrets: false, ask: false });
+    const b = installed({ vm: false, host: true, github: false, noSecrets: false });
     for (const id of ["h1", "h2"]) b.submit({ id, kind: "host", memoryGB: 1 });
     expect([b.item("h1").state, b.item("h2").state]).toEqual(["starting", "waiting"]);
     expect(waitingFor(b.m, b.item("h2"), b.now)).toMatch(/host full/);
@@ -1171,13 +1141,13 @@ describe("security review fixes", () => {
   });
 
   test("new installs offer nothing, host jobs included, until the person chooses", () => {
-    const m = create({ name: BOX, uid: ACCOUNT.uid }, "4.0.0");
-    expect(m.settings.offers).toEqual({ vm: false, host: false, github: false, noSecrets: false, ask: false });
+    const m = create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0");
+    expect(m.settings.offers).toEqual({ vm: false, host: false, github: false, noSecrets: false });
     expect(m.settings.caps.host).toBe(1);
     // A Mac set up before keeps what it offered, host jobs and its caps included: nothing asks its person again.
-    const old = installed({ vm: true, host: true, github: false, noSecrets: false, ask: false }, { macos: 2, linux: 2, host: 3 });
-    const kept = migrate(stored(old.m) as Parameters<typeof migrate>[0], create({ name: BOX, uid: ACCOUNT.uid }, "4.0.0"));
-    expect(kept.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false, ask: false });
+    const old = installed({ vm: true, host: true, github: false, noSecrets: false }, { macos: 2, linux: 2, host: 3 });
+    const kept = migrate(stored(old.m) as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0"));
+    expect(kept.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
     expect(kept.settings.caps).toEqual({ macos: 2, linux: 2, host: 3 });
   });
 
@@ -1188,7 +1158,7 @@ describe("security review fixes", () => {
   });
 
   test("M2: an item is cancelled only by the Mac that placed it, or by the box", () => {
-    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    const b = paired(installed(), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     b.submit({ id: "j1" }, b.from(MAC_B));
     b.no({ type: "cancel", by: b.from(MAC_C), id: "j1" }, /only mac-b/);
     b.ok({ type: "cancel", by: b.from(MAC_B), id: "j1" });
@@ -1197,7 +1167,7 @@ describe("security review fixes", () => {
   });
 
   test("M2: a running item is ended only by the Mac that placed it, or by the box", () => {
-    const b = paired(installed(ALL_OFFERS, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    const b = paired(installed(ALL_OFFERS, MANY), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     for (const id of ["e1", "e2"]) {
       b.submit({ id, memoryGB: 1 }, b.from(MAC_B));
       b.ok({ type: "item-up", id });
@@ -1209,31 +1179,19 @@ describe("security review fixes", () => {
     expect([b.item("e1").state, b.item("e2").state]).toEqual(["ending", "ending"]);
   });
 
-  test("M2: a waiting item is moved only by the Mac that placed it, or by the box", () => {
-    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
-    b.ok({ type: "pause", by: b.me() });
-    b.submit({ id: "m1" }, b.from(MAC_B));
-    b.submit({ id: "m2" }, b.from(MAC_B));
-    b.no({ type: "move", by: b.from(MAC_C), id: "m1", to: MAC_C }, /only mac-b, which placed m1, or the-box can move it/);
-    expect(b.item("m1").state).toBe("waiting");
-    b.ok({ type: "move", by: b.from(MAC_B), id: "m1", to: MAC_C });
-    b.ok({ type: "move", by: b.me(), id: "m2", to: MAC_C });
-    expect([b.item("m1").state, b.item("m2").state]).toEqual(["cancelled", "cancelled"]);
-  });
-
   test("M2: a paired Mac unpairs only itself; cancelling a pairing is done at the Mac", () => {
-    const b = paired(installed(), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    const b = paired(installed(), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     b.no({ type: "unpair", by: b.from(MAC_C), peer: MAC_B }, /only the-box or mac-b itself can unpair mac-b/);
-    expect(b.m.peers[MAC_B]?.pairing).toBe("paired");
+    expect(b.m.machines[MAC_B]?.state).toBe("ready");
     b.ok({ type: "unpair", by: b.from(MAC_C), peer: MAC_C });
     b.ok({ type: "unpair", by: b.me(), peer: MAC_B });
-    expect([b.m.peers[MAC_B]?.pairing, b.m.peers[MAC_C]?.pairing]).toEqual(["not-paired", "not-paired"]);
+    expect([b.m.machines[MAC_B]?.state, b.m.machines[MAC_C]?.state]).toEqual(["released", "released"]);
     const d = paired(installed());
-    d.ok({ type: "pair", by: d.me(), peer: MAC_C, code: "111111", key: KEY_C });
+    d.ok({ type: "pair", by: d.me(), peer: MAC_C, name: NAME_C, code: "111111", key: KEY_C });
     d.no({ type: "cancel-pairing", by: d.from(MAC_B), peer: MAC_C }, /another Mac can't ask for it/);
-    expect(d.m.peers[MAC_C]?.pairing).toBe("pairing");
+    expect(d.m.machines[MAC_C]?.state).toBe("requested");
     d.ok({ type: "cancel-pairing", by: d.me(), peer: MAC_C });
-    expect(d.m.peers[MAC_C]?.pairing).toBe("not-paired");
+    expect(d.m.machines[MAC_C]?.state).toBe("released");
   });
 });
 
@@ -1262,22 +1220,20 @@ describe("Sleep and wake: W.woke, SV.woke, B.woke", () => {
   // The Mac sleeps for ms: the clock moves on and nothing runs, then the shell says so before anything else.
   const sleep = (b: Box, ms: number) => b.at(ms).ok({ type: "woke", slept: ms });
 
-  test("W.woke: every lease of an asking, starting, running or ending item moves on by the sleep, so none times out for it", () => {
-    const b = installed({ ...ALL_OFFERS, ask: true }, MANY);
-    paired(b);
-    b.submit({ id: "ask", kind: "host" }, b.from(MAC_B, KEY_B, false));
+  test("W.woke: every lease of a starting, running or ending item moves on by the sleep, so none times out for it", () => {
+    const b = installed({ ...ALL_OFFERS }, MANY);
     b.submit({ id: "start" });
     b.submit({ id: "run" });
     b.ok({ type: "item-up", id: "run" });
     b.submit({ id: "end" });
     b.ok({ type: "item-up", id: "end" });
     b.ok({ type: "item-finished", id: "end", result: "exit 0" });
-    expect(["ask", "start", "run", "end"].map((id) => b.item(id).state)).toEqual(["asking", "starting", "running", "ending"]);
-    const leases = ["ask", "start", "run", "end"].map((id) => b.item(id).lease!);
+    expect(["start", "run", "end"].map((id) => b.item(id).state)).toEqual(["starting", "running", "ending"]);
+    const leases = ["start", "run", "end"].map((id) => b.item(id).lease!);
     const r = sleep(b, 30 * H);
-    expect(r.fired).toEqual(expect.arrayContaining(["W.woke(ask)", "W.woke(start)", "W.woke(run)", "W.woke(end)", "B.woke"]));
-    expect(["ask", "start", "run", "end"].map((id) => b.item(id).lease)).toEqual(leases.map((l) => l + 30 * H));
-    expect(["ask", "start", "run", "end"].map((id) => b.item(id).state)).toEqual(["asking", "starting", "running", "ending"]);
+    expect(r.fired).toEqual(expect.arrayContaining(["W.woke(start)", "W.woke(run)", "W.woke(end)", "B.woke"]));
+    expect(["start", "run", "end"].map((id) => b.item(id).lease)).toEqual(leases.map((l) => l + 30 * H));
+    expect(["start", "run", "end"].map((id) => b.item(id).state)).toEqual(["starting", "running", "ending"]);
     // Its lease still runs on time awake: a job that stops beating times out 3 min after the wake, not before.
     b.tick(RUN_LEASE_MS - S);
     expect(b.item("run").state).toBe("running");
@@ -1350,9 +1306,9 @@ describe("Sleep and wake: W.woke, SV.woke, B.woke", () => {
     const b = paired(installed());
     answer(b, MAC_B);
     for (let i = 0; i < 12; i++) sleep(b.at(10 * S), H);
-    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("stale");
+    expect(reach(b.m.machines[MAC_B]!, b.m.facts, b.now)).toBe("stale");
     b.tick(3 * M);
-    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("offline");
+    expect(reach(b.m.machines[MAC_B]!, b.m.facts, b.now)).toBe("offline");
   });
 
   test("a paired Mac read before the sleep shows Stale with its age, not Offline or lost contact, until this Mac has been awake 3 min", () => {
@@ -1360,23 +1316,23 @@ describe("Sleep and wake: W.woke, SV.woke, B.woke", () => {
     answer(b, MAC_B, { items: [{ id: "theirs", state: "running", from: BOX, kind: "linux" }] });
     const read = b.now;
     sleep(b, 2 * H);
-    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("stale");
+    expect(reach(b.m.machines[MAC_B]!, b.m.facts, b.now)).toBe("stale");
     expect(view(b.m, b.now).peers[0]!.headline).toMatchObject({ grey: true, asOf: read });
     expect(view(b.m, b.now).alarms.filter((a) => a.kind === "lost-contact")).toEqual([]);
     b.tick(3 * M + S);
-    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("offline");
+    expect(reach(b.m.machines[MAC_B]!, b.m.facts, b.now)).toBe("offline");
     expect(view(b.m, b.now).alarms.map((a) => a.kind)).toContain("lost-contact");
     // A read after the wake is judged by the clock again: the sleep before it isn't counted.
     answer(b, MAC_B);
     b.tick(3 * M + S);
-    expect(reach(b.m.peers[MAC_B]!, b.m.facts, b.now)).toBe("offline");
+    expect(reach(b.m.machines[MAC_B]!, b.m.facts, b.now)).toBe("offline");
   });
 
   test("a pairing code stays wall-clock time: 5 min, sleep or no sleep", () => {
     const b = installed();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_C, code: "111111", key: KEY_C });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_C, name: NAME_C, code: "111111", key: KEY_C });
     sleep(b, 10 * M);
-    expect(b.m.peers[MAC_C]!.pairing).toBe("not-paired");
+    expect(b.m.machines[MAC_C]!.state).toBe("released");
   });
 });
 
@@ -1446,10 +1402,13 @@ describe("Retention: W.files, B.prune", () => {
   test("migrate: a paired Mac's held cancels are dropped, and finished work older than taskbox keeps goes at the first tick", () => {
     const b = paired(installed());
     finished(b, "old");
+    // As rc.7 saved it: each Mac by its name.
     const saved = JSON.parse(JSON.stringify(b.m));
-    saved.peers[MAC_B].pendingCancels = ["x"];
+    delete saved.machines;
+    saved.self = { name: b.m.self.name, uid: b.m.self.uid };
+    saved.peers = { [NAME_B]: { name: NAME_B, pairing: "paired", key: KEY_B, pendingCancels: ["x"], watchingSince: 0 } };
     const m = migrate(saved, create(b.m.self, "4.0.0"));
-    expect(m.peers[MAC_B]).not.toHaveProperty("pendingCancels");
+    expect(m.machines[MAC_B]).not.toHaveProperty("pendingCancels");
     const r = step(m, { type: "tick" }, b.now + KEPT_MS + 1);
     expect(r.refused).toBeUndefined();
     expect(r.model.items).toEqual({});
@@ -1469,7 +1428,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
     expect(gh(b)).toMatchObject({ state: "waiting-for-browser", org: ORG, attempt: b.now, until: b.now + CONNECT_MS, detail: say("connect.browser", { org: ORG }) });
     expect(r.effects).toEqual([{ do: "connect-github", org: ORG, attempt: b.now }]);
     // The menu says what the person does in the browser, with no button: they are already at it.
-    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX, text: `GitHub jobs: ${say("connect.browser", { org: ORG })}`, action: "" });
+    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX_NAME, text: `GitHub jobs: ${say("connect.browser", { org: ORG })}`, action: "" });
     b.at(S);
     connect(b);
     expect(gh(b).attempt).toBe(b.now);
@@ -1528,7 +1487,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
     // Error, the failure's words, its retry, and no old read's time beside them.
     expect(row()).toMatchObject({ state: "error", detail: words, action: "Connect GitHub", needsYou: true });
     expect(row().checked).toBeUndefined();
-    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX, text: `GitHub jobs: ${words}`, action: "Connect GitHub" });
+    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX_NAME, text: `GitHub jobs: ${words}`, action: "Connect GitHub" });
     // The menu reads GitHub again each time it opens: that read keeps the failure (RQ4) rather than hiding it.
     const r = b.at(M).ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: "GitHub isn't connected yet" });
     expect(r.fired).toEqual(["RQ4(github)"]);
@@ -1622,21 +1581,21 @@ describe("each offer holds its own work; setup and late facts", () => {
     b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
     for (const id of ["h", "v"]) expect(b.item(id)).toMatchObject({ state: "waiting" });
     expect(waitingFor(b.m, b.item("h"), b.now)).toBe(say("item.wait-not-offered"));
-    b.no({ type: "serve", by: b.me(), service: { id: "s", port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /no longer offered/);
+    b.no({ type: "serve", by: b.me(), service: { id: "s", port: 80, memoryGB: 1, forMs: H, exit: "cloudflare-quick" } }, /not offered here/);
     b.ok({ type: "set-offers", by: b.me(), offers: ALL_OFFERS });
     for (const id of ["h", "v"]) expect(b.item(id).state).toBe("starting");
   });
 
   test("No secrets turned on cancels queued work that carries secrets, with words; the rest waits on", () => {
-    const b = paired(installed({ ...ALL_OFFERS, ask: true }, MANY));
+    const b = paired(installed({ ...ALL_OFFERS }, MANY));
     b.ok({ type: "pause", by: b.me() });
     b.submit({ id: "s1", secrets: true }, b.from(MAC_B));
     b.submit({ id: "s2", kind: "host", memoryGB: 1, secrets: true }, b.from(MAC_B));
     b.submit({ id: "plain" }, b.from(MAC_B));
-    expect(b.item("s2").state).toBe("asking");
-    const r = b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, ask: true, noSecrets: true } });
+    expect(b.item("s2").state).toBe("waiting");
+    const r = b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, noSecrets: true } });
     for (const id of ["s1", "s2"]) expect(b.item(id)).toMatchObject({ state: "cancelled", reason: say("box.no-secrets-now") });
-    expect(r.effects).toContainEqual({ do: "tell", mac: MAC_B, id: "s1", text: say("box.no-secrets-now") });
+    expect(r.effects).toContainEqual({ do: "tell", machine: MAC_B, id: "s1", text: say("box.no-secrets-now") });
     expect(b.item("plain").state).toBe("waiting");
   });
 

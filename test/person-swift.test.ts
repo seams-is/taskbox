@@ -26,7 +26,7 @@ print(try SSHSig.armoured(message: message, namespace: "taskbox-person", x963: k
 `,
     });
     expect(warnings).toBe("");
-    const text = proofText({ mac: "mac-a", on: "the-box", action: "approve", id: "ws", at: 1_800_000_000_000 });
+    const text = proofText({ machine: "machine_" + "a".repeat(32), on: "machine_" + "b".repeat(32), action: "confirm-code", id: "machine_" + "c".repeat(32), at: 1_800_000_000_000 });
     // Several runs: r and s with and without a high bit, so mpint padding is covered.
     for (let i = 0; i < 8; i++) {
       const out = (await run([bin, text, "1"])).stdout;

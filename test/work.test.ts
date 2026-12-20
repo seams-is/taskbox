@@ -546,7 +546,7 @@ describe("warm runner VMs", () => {
 
 describe("with the engine", () => {
   test("a host job placed by a peer runs to Done through the engine's effects and the executor's events", async () => {
-    const b = installed({ vm: true, host: true, github: false, noSecrets: false, ask: false });
+    const b = installed({ vm: true, host: true, github: false, noSecrets: false });
     const r = rig();
     let effects = b.submit({ id: "e1", kind: "host", memoryGB: 4 }).effects;
     effects = [...effects, ...b.tick().effects];
@@ -577,7 +577,7 @@ describe("in the shell's agent", () => {
     const dir = tmp("work-agent-");
     const paths = pathsFor(dir, join(dir, "state"));
     const agent = new Agent({
-      paths, clock, self: { name: "box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host: new FakeHost(), transport: new Net().transportFor("box"),
+      paths, clock, self: { id: "machine_" + "0".repeat(32), name: "box", uid: 501 }, version: "4.0.0", key: testKey(), person: personDep(), host: new FakeHost(), transport: new Net().transportFor("box"),
       executors: [r.work.host, r.work.vm], lifecycle: lifecycle({ paths, unregister: async () => {}, log: () => {}, notify: () => {} }), notify: () => {}, log: (l) => r.logs.push(l), stats: fakeStats,
     });
     await agent.start();

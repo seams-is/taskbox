@@ -2,7 +2,7 @@
 // refused. A row that slipped past its guard is caught at runtime too: the step is refused as a bug.
 import { describe, expect, test } from "bun:test";
 import { checkInvariants, checkTables, type Event, FILES_KEPT_MS, INVARIANTS, KEPT_MAX, KEPT_MS, type Model, ROWS, type Row, step, view } from "../src/engine/index.ts";
-import { ALL_OFFERS, answer, Box, BOX, H, installed, KEY_B, M, MAC_B, MAC_C, paired, S } from "./engine-kit.ts";
+import { ALL_OFFERS, BOX, BOX_NAME, Box, H, KEY_B, KEY_BOX, KEY_C, M, MAC_B, MAC_C, NAME_B, S, answer, installed, paired, NAME_C } from "./engine-kit.ts";
 
 const tick: Event = { type: "tick" };
 const broken = (prev: Model, next: Model, event: Event = tick, effects: { do: string; id?: string }[] = []) =>
@@ -12,7 +12,7 @@ const mutate = (m: Model, f: (x: Model) => void) => {
   f(x);
   return x;
 };
-const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[id] = { id, kind: "linux", shape: "job", memoryGB: 1, state: "waiting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, ...extra }));
+const waiting = (b: Box, id: string, extra = {}) => mutate(b.m, (x) => (x.items[id] = { id, kind: "linux", shape: "job", memoryGB: 1, state: "waiting", from: BOX, queuedAt: 0, since: 0, ran: false, ...extra }));
 
 // 5 (updating waits for work) and 13 (always an app that starts) went with taskbox's own updater: Sparkle updates
 // the app, and the agent restarts on it once no work runs.
@@ -21,17 +21,17 @@ test("numbered as the spec numbers them: the 14 less the updater's two, then the
 });
 
 describe("1. One writer per fact", () => {
-  test("an item held elsewhere, a stored computed state, or this Mac as its own peer is caught", () => {
+  test("a stored computed state, this Mac as its own peer, or a machine whose id isn't its key's is caught", () => {
     const b = installed();
-    expect(broken(b.m, waiting(b, "x", { holder: MAC_B }))).toEqual([1]);
     expect(broken(b.m, { ...b.m, capacity: "full" } as Model)).toEqual([1]);
-    expect(broken(b.m, mutate(b.m, (x) => (x.peers[BOX] = { name: BOX, pairing: "paired", watchingSince: 0 })))).toEqual([1]);
+    expect(broken(b.m, mutate(b.m, (x) => (x.machines[BOX] = { id: BOX, name: BOX_NAME, via: "paired", state: "ready", key: KEY_BOX, watchingSince: 0 })))).toEqual([1]);
+    expect(broken(b.m, mutate(b.m, (x) => (x.machines[MAC_B] = { id: MAC_B, name: NAME_B, via: "paired", state: "ready", key: KEY_C, watchingSince: 0 })))).toEqual([1]);
   });
   test("a peer's answer never writes this box's items, and a Mac can't pair with itself", () => {
     const b = paired(installed());
     answer(b, MAC_B, { items: [{ id: "theirs", state: "running", from: MAC_B, kind: "linux" }] });
     expect(b.m.items).toEqual({});
-    b.no({ type: "pair", by: b.me(), peer: BOX, code: "1", key: KEY_B }, /itself/);
+    b.no({ type: "pair", by: b.me(), peer: BOX, name: BOX_NAME, code: "1", key: KEY_BOX }, /itself/);
   });
 });
 
@@ -54,7 +54,7 @@ describe("2. An item runs at most once", () => {
     expect(gone((x) => delete x.services.web, b.now + KEPT_MS + 1)).toContain(2);
     const many = mutate(b.m, (x) => {
       x.items = {};
-      for (let i = 0; i <= KEPT_MAX; i++) x.items[`j${i}`] = { id: `j${i}`, kind: "linux", shape: "job", memoryGB: 1, state: "done", holder: BOX, from: BOX, queuedAt: 0, since: b.now + i, ran: true };
+      for (let i = 0; i <= KEPT_MAX; i++) x.items[`j${i}`] = { id: `j${i}`, kind: "linux", shape: "job", memoryGB: 1, state: "done", from: BOX, queuedAt: 0, since: b.now + i, ran: true };
     });
     const drop = (id: string) => checkInvariants(mutate(many, (x) => delete x.items[id]), { prev: many, now: b.now + KEPT_MAX, event: tick, effects: [{ do: "remove-folder", id }] }).map((x) => x.n);
     expect(drop("j0")).toEqual([]);
@@ -119,14 +119,14 @@ describe("6. Capacity is never exceeded", () => {
   test("three macOS VMs, whole-Mac work beside other work, or a start past the room is caught", () => {
     const b = installed(ALL_OFFERS, { macos: 3, linux: 8, host: 8 });
     let m = b.m;
-    for (const id of ["a", "b", "c"]) m = mutate(m, (x) => (x.items[id] = { id, kind: "macos", shape: "job", memoryGB: 1, state: "running", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 }));
+    for (const id of ["a", "b", "c"]) m = mutate(m, (x) => (x.items[id] = { id, kind: "macos", shape: "job", memoryGB: 1, state: "running", from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 }));
     expect(broken(b.m, m)).toContain(6);
     const w = mutate(b.m, (x) => {
-      x.items.w = { id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 1, state: "running", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 };
-      x.items.l = { id: "l", kind: "linux", shape: "job", memoryGB: 1, state: "running", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 };
+      x.items.w = { id: "w", kind: "host", shape: "workspace", wholeMac: true, memoryGB: 1, state: "running", from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 };
+      x.items.l = { id: "l", kind: "linux", shape: "job", memoryGB: 1, state: "running", from: BOX, queuedAt: 0, since: 0, ran: true, lease: 1 };
     });
     expect(broken(b.m, w)).toContain(6);
-    const big = mutate(b.m, (x) => (x.items.x = { id: "x", kind: "linux", shape: "job", memoryGB: 61, state: "starting", holder: BOX, from: BOX, queuedAt: 0, since: 0, ran: false, lease: 1 }));
+    const big = mutate(b.m, (x) => (x.items.x = { id: "x", kind: "linux", shape: "job", memoryGB: 61, state: "starting", from: BOX, queuedAt: 0, since: 0, ran: false, lease: 1 }));
     expect(broken(b.m, big)).toEqual([6]);
   });
   test("a third macOS job, work beside whole-Mac work, and work past the memory all wait", () => {
@@ -177,11 +177,11 @@ describe("7. Silence is never success", () => {
     expect(b.item("j").ending).toEqual({ to: "failed", reason: "timed-out" });
     b.tick(16 * M);
     expect(b.item("j").state).toBe("failed");
-    const o = paired(installed(ALL_OFFERS, undefined, MAC_C), [[MAC_B, "key-b-1"]]);
+    const o = paired(installed(ALL_OFFERS, undefined, NAME_C), [[NAME_B, KEY_B]]);
     answer(o, MAC_B, { items: [{ id: "k", state: "running", from: MAC_C, kind: "linux" }] });
     o.at(3 * M);
     const v = view(o.m, o.now);
-    expect(v.alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: MAC_B, text: expect.stringContaining("running k:") }));
+    expect(v.alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: NAME_B, text: expect.stringContaining("running k:") }));
   });
 });
 
@@ -203,8 +203,8 @@ describe("9. Every change is signed", () => {
   test("a change from a Mac not paired with that key is caught", () => {
     const b = paired(installed());
     const next = mutate(b.m, (x) => (x.admission.state = "paused"));
-    expect(broken(b.m, next, { type: "pause", by: { mac: MAC_C, key: "k", at: 0 } })).toEqual([9]);
-    expect(broken(b.m, next, { type: "pause", by: { mac: MAC_B, key: "key-b-1", at: 0 } })).toEqual([]);
+    expect(broken(b.m, next, { type: "pause", by: { machine: MAC_C, key: "k", at: 0 } })).toEqual([9]);
+    expect(broken(b.m, next, { type: "pause", by: { machine: MAC_B, key: "key-b-1", at: 0 } })).toEqual([]);
   });
   test("unpaired, forged and replayed requests change nothing", () => {
     const b = paired(installed());
@@ -227,9 +227,9 @@ describe("10. No secrets holds at both ends", () => {
 describe("11. One account per Mac", () => {
   test("a change while running as another account is caught; such an engine takes nothing", () => {
     const b = installed();
-    const other = { ...structuredClone(b.m), self: { name: BOX, uid: 777 } };
+    const other = { ...structuredClone(b.m), self: { ...b.m.self, uid: 777 } };
     expect(broken(other, mutate(other, (x) => (x.admission.state = "paused")))).toEqual([11]);
-    const r = step(other, { type: "submit", by: { mac: BOX, at: 0 }, item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, 0);
+    const r = step(other, { type: "submit", by: { machine: BOX, at: 0 }, item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, 0);
     expect(r.refused?.why).toMatch(/runs as builder/);
     expect(step(other, { type: "facts", facts: { ramGB: 1 } }, 0).refused).toBeDefined();
   });
@@ -247,7 +247,7 @@ describe("14. Every state is visible on every paired Mac", () => {
   test("each reach shows a word, and a stale read always shows its age", () => {
     const b = paired(installed());
     const seen = new Set<string>();
-    for (const [dt, f] of [[0, () => answer(b)], [41 * S, () => {}], [3 * M, () => {}], [0, () => answer(b, MAC_B, {}, "key-b-1", 9)]] as const) {
+    for (const [dt, f] of [[0, () => answer(b)], [41 * S, () => {}], [3 * M, () => {}], [0, () => answer(b, MAC_B, {}, 9)]] as const) {
       b.at(dt);
       f();
       const p = view(b.m, b.now).peers[0]!;
@@ -323,7 +323,6 @@ describe("15 to 17. Services", () => {
     const b = installed(ALL_OFFERS, { macos: 2, linux: 1, host: 8 });
     live(b);
     expect(at(b, mutate(b.m, (x) => delete x.services.web!.lease))).toEqual([7, 17]);
-    expect(at(b, mutate(b.m, (x) => (x.services.web!.holder = MAC_B)))).toEqual([1]);
     const lost = { type: "service-lost", id: "web", reason: "vm" } as const;
     expect(at(b, mutate(b.m, (x) => Object.assign(x.services.web!, { state: "closing", ending: { to: "closed", reason: "r" } })), lost)).toEqual([7]);
     expect(at(b, mutate(b.m, (x) => (x.services.two = { ...x.services.web!, id: "two", vm: "tb-two" })))).toEqual([6]);
@@ -431,15 +430,15 @@ describe("23. GitHub is connected only when a person here asks", () => {
 describe("24. A paired Mac's approval key moves only by its own signed handover", () => {
   test("a pin moved by anything but that Mac's checked handover from the pinned key is caught", () => {
     const b = installed();
-    b.ok({ type: "pair", by: b.me(), peer: MAC_B, code: "123456", key: KEY_B, person: "person-b-1" });
+    b.ok({ type: "pair", by: b.me(), peer: MAC_B, name: NAME_B, code: "123456", key: KEY_B, person: "person-b-1" });
     b.ok({ type: "confirm-code", by: b.me(), peer: MAC_B, code: "123456" });
-    const next = mutate(b.m, (x) => (x.peers[MAC_B]!.personKey = "person-b-2"));
-    const over = { type: "hand-over" as const, peer: MAC_B, old: "person-b-1", new: "person-b-2", sig: "s", by: { mac: MAC_B, key: KEY_B, at: 0, person: true } };
+    const next = mutate(b.m, (x) => (x.machines[MAC_B]!.personKey = "person-b-2"));
+    const over = { type: "hand-over" as const, peer: MAC_B, old: "person-b-1", new: "person-b-2", sig: "s", by: { machine: MAC_B, key: KEY_B, at: 0, person: true } };
     expect(broken(b.m, next, over)).toEqual([]);
     expect(broken(b.m, next)).toEqual([24]);
     expect(broken(b.m, next, { ...over, by: { ...over.by, person: false } })).toEqual([24]);
     expect(broken(b.m, next, { ...over, by: { ...over.by, key: "stolen" } })).toEqual([9, 24]);
     expect(broken(b.m, next, { ...over, old: "person-b-0" })).toEqual([24]);
-    expect(broken(b.m, next, { ...over, by: { ...over.by, mac: MAC_C } })).toEqual([9, 24]);
+    expect(broken(b.m, next, { ...over, by: { ...over.by, machine: MAC_C } })).toEqual([9, 24]);
   });
 });

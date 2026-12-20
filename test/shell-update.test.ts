@@ -9,7 +9,7 @@ import type { Runner } from "../src/shell/run.ts";
 import { realRun } from "../src/shell/run.ts";
 import { freshShell, load, save } from "../src/shell/store.ts";
 import { CHECK_NOW, checkNow, dropOldUpdater, NOTIFYUTIL, Restarter } from "../src/shell/update/restart.ts";
-import { ACCOUNT, BOX, installed } from "./engine-kit.ts";
+import { installed, BOX_NAME } from "./engine-kit.ts";
 import { FakeClock, FakeExecutor, installed as shellInstalled, mac, settle } from "./shell-kit.ts";
 import { waitingFor } from "../src/engine/index.ts";
 import { say } from "../src/copy/copy.ts";
@@ -96,7 +96,7 @@ describe("the restart onto an updated app", () => {
     };
     let r: Restarter | undefined;
     let restarts = 0;
-    const a = mac(BOX, { clock, exec, restartDue: () => r?.restartDue() });
+    const a = mac(BOX_NAME, { clock, exec, restartDue: () => r?.restartDue() });
     await a.agent.start({ loop: false });
     shellInstalled(a.agent);
     const ap = app("4.0.0");
@@ -136,7 +136,7 @@ describe("the restart onto an updated app", () => {
     expect(restarts).toBe(1);
     a.agent.stop();
     // The agent on the new version finds the job still queued in state.json, and it starts once there is room.
-    const b = mac(BOX, { clock, dir: a.dir, key: a.key, host: a.host, exec: new FakeExecutor() });
+    const b = mac(BOX_NAME, { clock, dir: a.dir, key: a.key, host: a.host, exec: new FakeExecutor() });
     await b.agent.start({ loop: false });
     await settle();
     expect(b.agent.model.items.q!.state).not.toBe("failed");
@@ -212,7 +212,7 @@ describe("from taskbox's own updater (v4.0.0-rc.5 and earlier)", () => {
     const saved = JSON.parse(readFileSync(path, "utf8"));
     saved.model.install = { ...saved.model.install, state: "updating", updating: { phase: "proving", to: "4.0.0", from: "3.9.0", since: 0, phaseSince: 0, rollback: false }, bad: ["3.8.0"], previous: "3.9.0", pending: { version: "4.1.0", at: 0 } };
     writeFileSync(path, JSON.stringify(saved));
-    const got = load(path, { name: BOX, uid: ACCOUNT.uid }, "4.0.0", b.now)!;
+    const got = load(path, b.m.self, "4.0.0", b.now)!;
     expect(got.model.install.state).toBe("installed");
     const install = got.model.install as Model["install"] & Record<string, unknown>;
     for (const k of ["updating", "bad", "previous", "pending"]) expect(install[k]).toBeUndefined();

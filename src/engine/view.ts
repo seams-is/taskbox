@@ -3,11 +3,11 @@
 import { capacity, CHECK_INFO, reasonText, stuckText, health, KIND_WORD, load, OFFER_NAMES, OFFER_WORDS, offerRows, type OfferRow } from "./computed.ts";
 import { awakeSince, lastSign, reach } from "./observed.ts";
 import { LOST_MS, PROTOCOL } from "./time.ts";
-import type { Facts, Item, Model, Offers, Peer, ReachState, Service, StatusAnswer, Word } from "./types.ts";
+import type { Facts, Item, Machine, Model, Offers, ReachState, Service, StatusAnswer, Word } from "./types.ts";
 import { isActive, isFinal, isOpenService, OFFER_STATES, OFFER_TYPES, SETUP_STEPS } from "./types.ts";
 import { say } from "../copy/copy.ts";
 export { reasonText };
-import { ACCOUNT_NAME, canStart, noRoomYet } from "./tables.ts";
+import { ACCOUNT_NAME, canStart, nameOf, noRoomYet } from "./tables.ts";
 
 export interface Headline {
   word: Word;
@@ -40,6 +40,8 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
   const warm = Object.values(m.warm);
   const stopping = warm.filter((w) => w.ending).length;
   const shown = shownItems(m, now);
+  const services = shownServices(m, now);
+  const names = Object.fromEntries([...shown.items, ...services].map((x) => [x.from, nameOf(m, x.from)]));
   return {
     name: m.self.name,
     account: m.install.account?.name ?? "",
@@ -52,7 +54,7 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     ...(m.install.state === "setting-up" ? { setup: { n: at < 0 ? steps.length : at + 1, of: steps.length, ...(step?.state === "waiting-on-you" ? { waiting: step.detail ?? steps[at]! } : {}) } } : {}),
     admission: m.admission.state,
     generation: m.admission.generation,
-    ...(m.admission.state === "paused" ? { pausedBy: m.admission.by, pausedSince: m.admission.since } : {}),
+    ...(m.admission.state === "paused" ? { pausedBy: nameOf(m, m.admission.by), pausedSince: m.admission.since } : {}),
     health: m.install.state === "installed" ? health(m, now) : "ok",
     failing: [...m.facts.failing],
     ...(m.facts.failing.includes("job-stuck") && m.facts.stuck?.length ? { stuck: [...m.facts.stuck] } : {}),
@@ -63,11 +65,12 @@ export function status(m: Model, now: number, reasons = true): StatusAnswer {
     ...(stopping ? { warmStopping: stopping } : {}),
     items: shown.items.map((i) => itemRow(m, i, now, reasons)),
     ...(shown.older ? { older: shown.older } : {}),
-    services: shownServices(m, now).map((v) => {
+    services: services.map((v) => {
       const reason = v.state === "starting" && v.doing ? v.doing : (v.reason ?? v.ending?.reason);
       return { id: v.id, state: v.state, from: v.from, until: v.until, ...(v.url ? { url: v.url } : {}), ...(reason ? { reason } : {}) };
     }),
     ...(m.install.state === "not-installed" ? {} : { offered: offerRows(m).map((r) => ({ type: r.type, state: r.state })), noSecrets: m.settings.offers.noSecrets, ...(m.settings.offers.private ? { private: true } : {}), ...(m.settings.offers.diagnostics ? { diagnostics: true as const } : {}) }),
+    ...(Object.keys(names).length ? { names } : {}),
   };
 }
 
@@ -234,16 +237,15 @@ function newer(a: string, b: string): boolean | undefined {
 
 // Another version of taskbox on a paired Mac, said plainly even while the two still talk (the same PROTOCOL), and
 // which of the two an update would bring up: undefined while they run the same one, or before it has answered.
-export function versionSkew(p: Peer, mine: string): string | undefined {
-  const theirs = p.pairing === "paired" ? p.read?.status.version : undefined;
+export function versionSkew(p: Machine, mine: string): string | undefined {
+  const theirs = p.state === "ready" ? p.read?.status.version : undefined;
   if (!theirs || !mine || theirs === mine) return undefined;
   const ahead = newer(mine, theirs);
   return say(ahead === true ? "mac.version-behind" : ahead === false ? "mac.version-ahead" : "mac.version-other", { mac: p.name, theirs, mine });
 }
 
 // Rows 1 to 4, then the box's own rows from its last read: how this Mac shows a paired Mac.
-export function peerHeadline(p: Peer, f: Facts, now: number): Headline | undefined {
-  if (p.pairing === "key-changed") return { word: "Needs you", detail: say("mac.new-key", { mac: p.name }), action: "Pair again" };
+export function peerHeadline(p: Machine, f: Facts, now: number): Headline | undefined {
   const r = reach(p, f, now);
   if (!r) return undefined;
   // It said it was quitting: that holds until it answers again, so it never reads as lost or asleep.
@@ -272,7 +274,7 @@ export function peerHeadline(p: Peer, f: Facts, now: number): Headline | undefin
 }
 
 export interface Alarm {
-  kind: "key-changed" | "lost-contact" | "may-run-twice" | "this-mac-offline" | "failing";
+  kind: "lost-contact" | "may-run-twice" | "this-mac-offline" | "failing";
   text: string;
   peer?: string;
   id?: string;
@@ -283,12 +285,12 @@ export interface NeedsYou {
   text: string;
   action: string;
   id?: string;
-  command?: string; // a host job asking here: the exact command it would run (the shell adds it)
 }
 export interface View {
   self: Headline;
   offered: (OfferRow & { name: string; word: string })[]; // this Mac's services, each in its state
-  peers: { name: string; reach?: ReachState; headline?: Headline; lostContact: string[]; offers?: string; skew?: string }[];
+  // calls: the name it gives itself now, when that isn't the one it was paired as. For display only.
+  peers: { id: string; name: string; calls?: string; reach?: ReachState; headline?: Headline; lostContact: string[]; offers?: string; skew?: string }[];
   needsYou: NeedsYou[];
   alarms: Alarm[];
   banner?: string;
@@ -297,18 +299,19 @@ export interface View {
 // The items this Mac sent that a peer held at its last read and that are still open, once that read is 3 min
 // old in time this Mac was awake and on the tailnet: "lost contact". None while this Mac is itself cut off: that
 // outage is its own, and its banner says so. Other Macs' work and GitHub jobs there are theirs to watch.
-export function lostContact(p: Peer, f: Facts, now: number, me: string): string[] {
-  if (p.pairing !== "paired" || !p.read || f.cut || !f.network.selfOnline || awakeSince(f, lastSign(p), now) < LOST_MS) return [];
+export function lostContact(p: Machine, f: Facts, now: number, me: string): string[] {
+  if (p.state !== "ready" || !p.read || f.cut || !f.network.selfOnline || awakeSince(f, lastSign(p), now) < LOST_MS) return [];
   return p.read.status.items.filter((i) => i.from === me && !isFinal(i.state)).map((i) => i.id);
 }
 
 export function view(m: Model, now: number): View {
   const mine = status(m, now);
   const self = headline(mine);
-  const peers = Object.values(m.peers).map((p) => {
-    const offers = p.pairing === "paired" ? peerOffers(p.read?.status) : undefined;
+  const peers = Object.values(m.machines).map((p) => {
+    const offers = p.state === "ready" ? peerOffers(p.read?.status) : undefined;
     const skew = versionSkew(p, m.install.version);
-    return { name: p.name, reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.name), ...(offers ? { offers } : {}), ...(skew ? { skew } : {}) };
+    const calls = p.state === "ready" ? p.read?.status.name : undefined;
+    return { id: p.id, name: p.name, ...(calls && calls !== p.name ? { calls: calls.slice(0, 64) } : {}), reach: reach(p, m.facts, now), headline: peerHeadline(p, m.facts, now), lostContact: lostContact(p, m.facts, now, m.self.id), ...(offers ? { offers } : {}), ...(skew ? { skew } : {}) };
   });
   const needsYou: NeedsYou[] = [];
   const alarms: Alarm[] = [];
@@ -317,14 +320,13 @@ export function view(m: Model, now: number): View {
     for (const s of SETUP_STEPS) if (m.install.setup[s].state === "waiting-on-you" || m.install.setup[s].state === "failed") needsYou.push({ mac: m.self.name, text: m.install.setup[s].detail ?? s, action: s });
   const offered = m.install.state === "not-installed" ? [] : offerRows(m).map((r) => ({ ...r, name: OFFER_NAMES[r.type], word: OFFER_WORDS[r.state] }));
   for (const r of offered) if (r.needsYou) needsYou.push({ mac: m.self.name, text: `${r.name}: ${r.detail}`, action: r.action });
-  for (const i of Object.values(m.items)) if (i.state === "asking") needsYou.push({ mac: m.self.name, text: say("item.asks", { id: i.id, from: i.from }), action: "Approve or Deny", id: i.id });
   for (const p of peers) {
     // A paired Mac on a newer taskbox: its Update is this Mac's, so it is asked here, not as steps for that Mac.
     if (p.headline?.word === "Needs you") needsYou.push({ mac: p.headline.here ? m.self.name : p.name, text: p.headline.detail, action: p.headline.action ?? "" });
-    const read = m.peers[p.name]!.read;
+    const machine = m.machines[p.id]!;
+    const read = machine.read;
     // It still trusts this Mac's old approval key, and no handover can be made for it (src/shell/handover.ts).
-    if (m.peers[p.name]!.pairing === "paired" && m.peers[p.name]!.handover === "lost") needsYou.push({ mac: p.name, text: say("mac.handover-lost", { mac: p.name }), action: "" });
-    if (m.peers[p.name]!.pairing === "key-changed") alarms.push({ kind: "key-changed", peer: p.name, text: say("pair.new-key-alarm", { mac: p.name }) });
+    if (machine.state === "ready" && machine.handover === "lost") needsYou.push({ mac: p.name, text: say("mac.handover-lost", { mac: p.name }), action: "" });
     // One alarm per paired Mac, however many of this Mac's jobs it held: a blip is never a notification per job.
     const lost = p.lostContact;
     if (lost.length) alarms.push({ kind: "lost-contact", peer: p.name, since: read?.at, text: lost.length === 1 ? say("item.lost-contact", { id: lost[0]!, mac: p.name }) : say("item.lost-contact-many", { n: lost.length, mac: p.name }) });
@@ -333,23 +335,23 @@ export function view(m: Model, now: number): View {
   const holders = new Map<string, string[]>();
   const hold = (id: string, mac: string) => holders.set(id, [...(holders.get(id) ?? []), mac]);
   for (const i of Object.values(m.items)) if (!isFinal(i.state)) hold(i.id, m.self.name);
-  for (const p of Object.values(m.peers)) if (p.pairing === "paired") for (const i of p.read?.status.items ?? []) if (!isFinal(i.state)) hold(i.id, p.name);
+  for (const p of Object.values(m.machines)) if (p.state === "ready") for (const i of p.read?.status.items ?? []) if (!isFinal(i.state)) hold(i.id, p.name);
   for (const [id, macs] of holders) if (macs.length > 1) alarms.push({ kind: "may-run-twice", id, text: say("item.may-run-twice", { id, macs: macs.join(" and ") }) });
   if (mine.health === "failing") alarms.push({ kind: "failing", text: say("alarm.failing") });
   // This Mac's own outage, said as its own: Tailscale down here, or no working network under it.
-  const cut = m.facts.cut?.why ?? (!m.facts.network.selfOnline && Object.values(m.peers).some((p) => p.pairing === "paired") ? "signed-out" : undefined);
+  const cut = m.facts.cut?.why ?? (!m.facts.network.selfOnline && Object.values(m.machines).some((p) => p.state === "ready") ? "signed-out" : undefined);
   const offline = cut && say(cut === "no-network" ? "alarm.no-network" : "alarm.offline");
   if (offline) alarms.push({ kind: "this-mac-offline", text: offline });
   return { self, offered, peers, needsYou, alarms, ...(offline ? { banner: offline } : {}) };
 }
 
-// What pairing with peer lets it do here, from this Mac's offers and Ask first: shown wherever a pairing is
-// confirmed (Taskbox's Add a Mac and menu, taskbox pair). The other Mac shows what it lets this one do.
-export function pairingGrant(o: Pick<Offers, "vm" | "host" | "ask">, peer: string): string {
+// What pairing with peer lets it do here, from this Mac's offers: shown wherever a pairing is confirmed
+// (Taskbox's Add a Mac and menu, taskbox pair). The other Mac shows what it lets this one do.
+export function pairingGrant(o: Pick<Offers, "vm" | "host">, peer: string): string {
   const [vm, host] = [say("setting.vm"), say("setting.host")];
   const work = o.vm && o.host ? say("words.and", { all: vm, last: host }) : o.vm ? vm : o.host ? host : "";
   const can = !work ? say("pair.grant-none") : o.host ? say("pair.grant-whole", { work }) : say("pair.grant-work", { work });
-  return o.host && o.ask ? say("pair.grant-ask", { mac: peer, can }) : say("pair.grant", { mac: peer, can });
+  return say("pair.grant", { mac: peer, can });
 }
 
 // A pairing's six digits as "123 456": the same in Taskbox (spacedCode), taskbox pair and the notice.
@@ -363,8 +365,8 @@ export const unpairEnds = (peer: string) => say("pair.unpair-ends", { mac: peer 
 // for: a job can run for hours, and Quit should do what it says now.
 export const QUIT_SAYS = say("quit.says");
 export function quitEnds(m: Model): string[] {
-  const me = m.self.name;
-  const from = (f: string) => (f === me ? say("quit.from-here") : say("quit.from", { mac: f }));
+  const me = m.self.id;
+  const from = (f: string) => (f === me ? say("quit.from-here") : say("quit.from", { mac: nameOf(m, f) }));
   const what = (i: Item) => {
     const x = { id: i.id, from: from(i.from) };
     return i.wholeMac ? say("quit.whole-mac", x) : i.shape === "workspace" ? say("quit.workspace", x) : say("quit.job", x);
@@ -372,9 +374,9 @@ export function quitEnds(m: Model): string[] {
   const items = Object.values(m.items);
   const out = items.filter((i) => i.state === "starting" || i.state === "running").map((i) => say("quit.cancels", { what: what(i) }));
   out.push(...Object.values(m.services).filter((s) => isOpenService(s.state) && s.state !== "closing").map((s) => (s.url ? say("quit.closes-url", { id: s.id, url: s.url }) : say("quit.closes", { id: s.id }))));
-  const queued = items.filter((i) => i.state === "waiting" || i.state === "asking").length;
+  const queued = items.filter((i) => i.state === "waiting").length;
   if (queued) out.push(queued === 1 ? say("quit.holds-one") : say("quit.holds", { n: queued }));
-  for (const p of Object.values(m.peers))
+  for (const p of Object.values(m.machines))
     for (const i of p.read?.status.items ?? [])
       if (i.from === me && !isFinal(i.state)) out.push(say("quit.leaves", { id: i.id, mac: p.name }));
   if (m.install.state === "setting-up") out.push(say("quit.setup"));

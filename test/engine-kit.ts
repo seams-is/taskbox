@@ -1,13 +1,20 @@
 // A small driver for the engine's tests: one box's model, a clock the test moves, and helpers that expect a
-// step to be taken or refused. Names are made up: the-box is the box, mac-b and mac-c its peers.
+// step to be taken or refused. Names are made up: the-box is the box, mac-b and mac-c its peers; each is known by
+// the id its key gives (BOX, MAC_B, MAC_C), its name only shown.
 import { expect } from "bun:test";
-import { create, type By, type Event, type ItemSpec, type Model, type Result, type ServiceSpec, step, status, type StatusAnswer, SETUP_STEPS, NEEDS, type Offers, type WorkKind } from "../src/engine/index.ts";
+import { create, type By, type Event, type ItemSpec, machineId, type Model, type Result, type ServiceSpec, step, status, type StatusAnswer, SETUP_STEPS, NEEDS, type Offers, type WorkKind } from "../src/engine/index.ts";
 
-export const BOX = "the-box";
-export const MAC_B = "mac-b";
-export const MAC_C = "mac-c";
+export const KEY_BOX = "key-box-1";
 export const KEY_B = "key-b-1";
 export const KEY_C = "key-c-1";
+export const BOX_NAME = "the-box";
+export const NAME_B = "mac-b";
+export const NAME_C = "mac-c";
+export const BOX = machineId(KEY_BOX);
+export const MAC_B = machineId(KEY_B);
+export const MAC_C = machineId(KEY_C);
+const KEYS: Record<string, string> = { [MAC_B]: KEY_B, [MAC_C]: KEY_C };
+const NAMES: Record<string, string> = { [MAC_B]: NAME_B, [MAC_C]: NAME_C };
 export const T0 = Date.UTC(2026, 11, 4, 9, 0, 0);
 export const S = 1000;
 export const M = 60 * S;
@@ -15,7 +22,7 @@ export const H = 60 * M;
 export const ACCOUNT = { uid: 501, guid: "11111111-2222-3333-4444-555555555555", name: "builder" };
 // The separate account whole-Mac work is for (setup's whole-mac step): never ACCOUNT.
 export const WHOLE_MAC = { uid: 502, guid: "66666666-7777-8888-9999-AAAAAAAAAAAA", name: "studio" };
-export const ALL_OFFERS: Offers = { vm: true, host: true, github: true, noSecrets: false, ask: false };
+export const ALL_OFFERS: Offers = { vm: true, host: true, github: true, noSecrets: false };
 
 // Every row that fired in any test, for the check that each declared transition is exercised.
 export const FIRED = new Set<string>();
@@ -23,8 +30,9 @@ export const FIRED = new Set<string>();
 export class Box {
   m: Model;
   now = T0;
-  constructor(m?: Model, name = BOX) {
-    this.m = m ?? create({ name, uid: ACCOUNT.uid }, "4.0.0");
+  // name: another Mac's, by its key (a second engine, say): its id is that key's.
+  constructor(m?: Model, name = BOX_NAME, key = { [BOX_NAME]: KEY_BOX, [NAME_B]: KEY_B, [NAME_C]: KEY_C }[name] ?? `key-${name}`) {
+    this.m = m ?? create({ id: machineId(key), name, uid: ACCOUNT.uid }, "4.0.0");
   }
   at(dt: number): this {
     this.now += dt;
@@ -32,10 +40,10 @@ export class Box {
   }
   // A person at this Mac, or a signed request from a paired Mac.
   me(person = true): By {
-    return { mac: this.m.self.name, at: this.now, person };
+    return { machine: this.m.self.id, at: this.now, person };
   }
-  from(mac = MAC_B, key = mac === MAC_B ? KEY_B : KEY_C, person = true): By {
-    return { mac, key, at: this.now, person };
+  from(mac = MAC_B, key = KEYS[mac] ?? KEY_C, person = true): By {
+    return { machine: mac, key, at: this.now, person };
   }
   send(e: Event): Result {
     const r = step(this.m, e, this.now);
@@ -76,7 +84,7 @@ export class Box {
 
 export const MANY = { macos: 2, linux: 8, host: 8 };
 // A box set up and ready: setup walked step by step, 64 GB of RAM, VM, host and GitHub work offered.
-export function installed(offers: Offers = ALL_OFFERS, caps?: Record<WorkKind, number>, name = BOX): Box {
+export function installed(offers: Offers = ALL_OFFERS, caps?: Record<WorkKind, number>, name = BOX_NAME): Box {
   const b = new Box(undefined, name);
   b.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
   b.ok({ type: "set-offers", by: b.me(), offers, ...(caps ? { caps } : {}) });
@@ -90,23 +98,25 @@ export function installed(offers: Offers = ALL_OFFERS, caps?: Record<WorkKind, n
 }
 
 // The box with mac-b (and mac-c) paired.
-export function paired(b: Box, macs: [string, string][] = [[MAC_B, KEY_B]]): Box {
-  for (const [mac, key] of macs) {
-    b.ok({ type: "pair", by: b.me(), peer: mac, code: "123456", key: key });
+// macs: each one's key (its id is the key's) and name.
+export function paired(b: Box, macs: [string, string][] = [[NAME_B, KEY_B]]): Box {
+  for (const [name, key] of macs) {
+    const mac = machineId(key);
+    b.ok({ type: "pair", by: b.me(), peer: mac, name, code: "123456", key });
     b.ok({ type: "confirm-code", by: b.me(), peer: mac, code: "123456" });
   }
   return b;
 }
 
-export function answer(b: Box, mac = MAC_B, over: Partial<StatusAnswer> = {}, key = mac === MAC_B ? KEY_B : KEY_C, protocol = 1): Result {
+export function answer(b: Box, mac = MAC_B, over: Partial<StatusAnswer> = {}, protocol = 2): Result {
   const status: StatusAnswer = {
-    name: mac, account: "someone", version: "4.0.0", protocol, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [],
+    name: b.m.machines[mac]?.name ?? NAMES[mac] ?? mac, account: "someone", version: "4.0.0", protocol, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [],
     capacity: "idle", fullKinds: [], outsideVms: 0, items: [], ...over,
   };
-  return b.ok({ type: "peer-answered", peer: mac, key, protocol, status });
+  return b.ok({ type: "peer-answered", peer: mac, protocol, status });
 }
 
 // Two engines talking: one reads the other's status, as each Mac does every 15 s.
-export function relay(from: Box, to: Box, key: string): Result {
-  return to.ok({ type: "peer-answered", peer: from.m.self.name, key, protocol: 1, status: status(from.m, to.now) });
+export function relay(from: Box, to: Box): Result {
+  return to.ok({ type: "peer-answered", peer: from.m.self.id, protocol: 2, status: status(from.m, to.now) });
 }

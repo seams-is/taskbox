@@ -11,7 +11,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import type { Agent } from "../src/shell/agent.ts";
 import { CHECK_EVERY_MS, CLOUDFLARED, outsideCheck, serveOrderOf } from "../src/shell/work/serve.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
-import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, id, installed, mac, Net, settle } from "./shell-kit.ts";
 import { of, rig, TART, types, type Rig } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
 
@@ -20,7 +20,7 @@ const AS_SERVER = ["/usr/bin/sudo", "-n", "-H", "-u", "taskbox-server", "--"];
 const URL = "https://quiet-river-1234.trycloudflare.com";
 
 function service(id: string, over: Partial<Service> = {}): Service {
-  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", holder: "the-box", from: "the-box", since: 0, startedAt: 0, until: 3_600_000, vm: `tb-${id}`, ...over };
+  return { id, port: 8000, memoryGB: 2, forMs: 3_600_000, exit: "cloudflare-quick", state: "starting", from: "the-box", since: 0, startedAt: 0, until: 3_600_000, vm: `tb-${id}`, ...over };
 }
 
 // A server that stays up, a quick tunnel that prints its URL, and DNS that answers once `resolves` is set.
@@ -262,6 +262,7 @@ describe("the CLI", () => {
     for (const m of [box, b]) await m.agent.start({ loop: false });
     installed(box.agent);
     installed(b.agent);
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const p = await box.agent.pair("mac-b");
     if (!p.ok) throw new Error(p.why);
     expect((await confirm(box, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
@@ -289,7 +290,7 @@ describe("the CLI", () => {
     expect(await here.go("close", "web")).toBe(1);
     // From mac-b, onto the box: a repo at a commit, never mac-b's folder. mac-b and the box both manage it.
     expect(await there.go("serve", "example/site@abc1234", "3000", "--on", "the-box", "--id", "repo")).toBe(0);
-    expect(box.agent.model.services.repo).toMatchObject({ state: "live", from: "mac-b", port: 3000 });
+    expect(box.agent.model.services.repo).toMatchObject({ state: "live", from: id("mac-b"), port: 3000 });
     expect(await there.go("extend", "repo", "1h")).toBe(0);
     expect(await there.go("close", "repo")).toBe(0);
     expect(box.agent.model.services.repo!.state).toBe("closed");

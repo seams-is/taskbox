@@ -15,7 +15,7 @@ import { realRun } from "../src/shell/run.ts";
 import { DEFAULT_IMAGES, hashFile, SOURCE_FILE, SOURCE_MAX } from "../src/shell/work/order.ts";
 import { cliFor, JobExecutor, repo } from "./cli-kit.ts";
 import { show, USAGE } from "../src/shell/main.ts";
-import { confirm, FakeClock, installed, mac, Net, settle } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, settle, id } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 import { folderIn } from "../src/shell/work/folder.ts";
 
@@ -34,6 +34,7 @@ async function paired() {
   const a = mac("mac-a", { clock, net, exec: new JobExecutor() });
   const b = mac("the-box", { clock, net, exec: new JobExecutor() });
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  b.agent.peers.openToPairing(); // its person has Add a Mac open
   const r = await a.agent.pair("the-box");
   if (!r.ok) throw new Error(r.why);
   (await confirm(a, "the-box", b.agent.pairing()[0]!.code));
@@ -77,7 +78,7 @@ describe("the code", () => {
       writeFileSync(file, Buffer.alloc(3 * 1024 * 1024, 7));
       const h = await hashFile(file);
       expect(await send(sock, { op: "upload", ...h }, file)).toEqual({ ok: true, agent: "4.0.0" });
-      expect(readFileSync(join(a.dir, "state", "uploads", "mac-a", `${h.sha256}.tar`)).length).toBe(h.size);
+      expect(readFileSync(join(a.dir, "state", "uploads", id("mac-a"), `${h.sha256}.tar`)).length).toBe(h.size);
       expect(await send(sock, { op: "upload", size: h.size, sha256: "0".repeat(64) }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/sha256/) });
       expect(await send(sock, { op: "upload", size: SOURCE_MAX + 1, sha256: h.sha256 }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/over taskbox's 2 GB/) });
     } finally {
@@ -130,7 +131,7 @@ describe("taskbox run", () => {
     const out = tmp("out-");
     expect(await c.go("run", "--kind", "linux", "--source", src, "--on", "the-box", "--id", "h1", "--no-secrets", "--out", out, "--", "exit-2")).toBe(2);
     expect(c.out).toContain("code: sent");
-    expect(b.agent.model.items.h1).toMatchObject({ from: "mac-a", noSecrets: true, state: "done", reason: "exit 2" });
+    expect(b.agent.model.items.h1).toMatchObject({ from: id("mac-a"), noSecrets: true, state: "done", reason: "exit 2" });
     expect(readFileSync(join(out, "result.txt"), "utf8")).toBe("h1 ran\n");
     expect((b.exec.ctx!.payload("h1") as { source: object }).source).not.toHaveProperty("commit");
     // Later, from either side.
@@ -147,7 +148,7 @@ describe("taskbox run", () => {
   test.serial("on a paired Mac that stops answering for a while: it waits, picks the log up where it was, and fetches the outputs", async () => {
     const { a, b, net, clock } = await paired();
     const c = cliFor(a.agent, { cwd: "/" });
-    const address = a.agent.shell.addresses["the-box"]!;
+    const address = a.agent.shell.addresses[id("the-box")]!;
     const log = () => folderIn(b.exec.ctx!.dir("held")).log;
     noWait(c.io);
     let n = 0;
@@ -177,7 +178,7 @@ describe("taskbox run", () => {
   test.serial("on a paired Mac gone for good: it gives up after 15 min, saying the job runs on and how to pick it up", async () => {
     const { a, net, clock } = await paired();
     const c = cliFor(a.agent, { cwd: "/" });
-    const address = a.agent.shell.addresses["the-box"]!;
+    const address = a.agent.shell.addresses[id("the-box")]!;
     noWait(c.io);
     let n = 0;
     const sleep = c.io.sleep;
@@ -259,7 +260,7 @@ describe("taskbox run", () => {
     const { a, b, net } = await paired();
     const c = cliFor(a.agent, { cwd: "/" });
     expect(await c.go("run", "--kind", "linux", "--id", "w2", "--on", "the-box", "--detach", "--", "hold")).toBe(0);
-    const address = a.agent.shell.addresses["the-box"]!;
+    const address = a.agent.shell.addresses[id("the-box")]!;
     net.down.add(address);
     const w = cliFor(a.agent);
     noWait(w.io);
@@ -279,7 +280,7 @@ describe("taskbox run", () => {
     // The box as taskbox reaches it: its paired tailnet address, not its name.
     const box = b.agent.model.self.name;
     net.agents.set("100.64.0.9:47821", b.agent);
-    a.agent.shell.addresses[box] = "100.64.0.9:47821";
+    a.agent.shell.addresses[b.agent.model.self.id] = "100.64.0.9:47821";
     const c = cliFor(a.agent, { cwd: "/" });
     expect(await c.go("run", "--kind", "linux", "--image", "ubuntu", "--", "true")).toBe(1);
     expect(await c.go("run", "--kind", "lasers", "--", "true")).toBe(1);
@@ -343,7 +344,7 @@ describe("check, log and the duplicates", () => {
     expect(await c.go("remove")).toBe(1);
     expect(c.out.at(-1)).toBe("To remove taskbox from this Mac, open the taskbox menu and choose Remove.");
     expect(USAGE).not.toMatch(/taskbox remove|offer LIST \[MAC\]/);
-    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: "the-box", code: "123456" }] };
+    const v = { name: "mac-a", view: { peers: [], self: { word: "Ready" }, needsYou: [], alarms: [] }, pairing: [{ peer: id("the-box"), code: "123456" }] };
     const text = show(v, 0).join("\n");
     expect(text).toContain("If they match, approve in Taskbox on each");
     expect(text).not.toContain("pair confirm");

@@ -3,10 +3,10 @@
 // (a start, a timeout, an update waiting for an idle moment) follow at once. The invariants are checked on
 // the result, and a step that would break one is refused and logged as a bug. Effects come back as data.
 import { checkInvariants } from "./invariants.ts";
-import { type Cascade, type Ctx, KEEP, keyOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup, type Why } from "./tables.ts";
+import { type Cascade, type Ctx, KEEP, keyOf, nameOf, ROWS, type Row, type RowDim, setState, stateOf, freshNeeds, freshSetup, type Why } from "./tables.ts";
 import { SKEW_MS } from "./time.ts";
 import { say } from "../copy/copy.ts";
-import type { Effect, Event, EventType, Item, ItemState, Model } from "./types.ts";
+import type { Command, Effect, Event, EventType, Item, ItemState, Model } from "./types.ts";
 import { isCommand, isCommandType, isFinal, NEEDS, SENDERS, SETUP_STEPS } from "./types.ts";
 
 // What a refusal or error is, for callers and the app to act on: stable, unlike its words (why), which may be
@@ -30,7 +30,7 @@ export interface Result {
   refused?: Refusal;
 }
 
-export function create(self: { name: string; uid: number }, version = "0.0.0"): Model {
+export function create(self: Model["self"], version = "0.0.0"): Model {
   return {
     self,
     install: { state: "not-installed", version, setup: freshSetup() },
@@ -38,8 +38,8 @@ export function create(self: { name: string; uid: number }, version = "0.0.0"): 
     items: {},
     services: {},
     warm: {},
-    peers: {},
-    settings: { offers: { vm: false, host: false, github: false, noSecrets: false, ask: false }, caps: { macos: 2, linux: 2, host: 1 }, needs: freshNeeds() },
+    machines: {},
+    settings: { offers: { vm: false, host: false, github: false, noSecrets: false }, caps: { macos: 2, linux: 2, host: 1 }, needs: freshNeeds() },
     facts: { vms: [], ramGB: 0, failing: [], network: { selfOnline: true, peers: {} }, sleeps: false },
   };
 }
@@ -61,16 +61,16 @@ export function copy<T>(v: T): T {
 // What the shell writes to disk: the stored dimensions only. Facts, reads and everything computed are left out.
 // storedView shares the model's own objects, for a save that only serialises it; stored is a copy.
 export function storedView(m: Model): Omit<Model, "facts"> {
-  const peers = Object.fromEntries(Object.entries(m.peers).map(([k, p]) => [k, { ...p, read: undefined }]));
+  const machines = Object.fromEntries(Object.entries(m.machines).map(([k, p]) => [k, { ...p, read: undefined }]));
   const items = Object.fromEntries(Object.entries(m.items).map(([k, i]) => [k, { ...i, progress: undefined }]));
-  return { self: m.self, install: m.install, admission: m.admission, items, services: m.services, warm: m.warm, peers, settings: m.settings };
+  return { self: m.self, install: m.install, admission: m.admission, items, services: m.services, warm: m.warm, machines, settings: m.settings };
 }
 export const stored = (m: Model): Omit<Model, "facts"> => copy(storedView(m));
 
 // What stored() keeps of a and b is the same: compared in place, with no copy or JSON. A key that is missing and
 // one that is undefined are the same, as in the saved JSON; a peer's read and an item's progress aren't stored.
 function sameStored(a: Model, b: Model): boolean {
-  return (["self", "install", "admission", "services", "warm", "settings"] as const).every((k) => same(a[k], b[k])) && sameMap(a.items, b.items, "progress") && sameMap(a.peers, b.peers, "read");
+  return (["self", "install", "admission", "services", "warm", "settings"] as const).every((k) => same(a[k], b[k])) && sameMap(a.items, b.items, "progress") && sameMap(a.machines, b.machines, "read");
 }
 function sameMap(a: Record<string, object>, b: Record<string, object>, skip: string): boolean {
   const ka = Object.keys(a);
@@ -100,34 +100,59 @@ class Stop extends Error {
 }
 const whyOf = (w: Why) => (typeof w === "string" ? w : w.why);
 
-// Invariants 9 and 11: every change comes from this Mac or a paired key, signed within 5 min; and the engine
-// takes nothing at all while it runs as another user than the box's. Commands are commands: whatever was sent
-// (from a paired Mac, or over this Mac's socket) must be one SENDERS lists for its sender, and a fact, which
-// only this Mac's own observers report, is never taken from anyone.
+// Invariant 11: the engine takes nothing at all while it runs as another user than the box's. A fact, which only
+// this machine's own observers report, is never taken from anyone; a command goes through may.
 function authorize(m: Model, e: Event, now: number): Refusal | undefined {
   const a = m.install.account;
   if (a && a.uid !== m.self.uid && e.type !== "set-up-again") return { why: say("engine.wrong-account", { name: a.name }), code: "wrong-account", bug: false };
-  if (!isCommand(e)) return undefined;
-  const sender = e.by.mac === m.self.name ? say("words.this-mac") : e.by.mac;
-  if (!isCommandType(e.type)) return { why: say("engine.unknown-request", { sender, type: String(e.type), me: m.self.name }), code: "unknown-request", bug: true };
-  if (e.by.mac === m.self.name) return undefined;
-  if (SENDERS[e.type] === "here") return { why: say("engine.here-only", { type: e.type, me: m.self.name }), code: "here-only", bug: false };
-  const p = m.peers[e.by.mac];
-  if (!p || p.pairing === "not-paired" || p.pairing === "pairing") return { why: say("peer.not-paired", { peer: e.by.mac, me: m.self.name }), code: "not-paired", bug: false };
-  if (p.pairing === "key-changed" || e.by.key !== p.key) return { why: say("engine.untrusted-key", { mac: e.by.mac, me: m.self.name }), code: "untrusted-key", bug: false };
-  if (m.facts.failing.includes("clock")) return { why: say("check.clock"), code: "clock", bug: false };
-  if (Math.abs(now - e.by.at) > SKEW_MS) return { why: say("check.clock"), code: "clock", bug: false };
-  return undefined;
+  return isCommand(e) ? may(m, e, now) : undefined;
+}
+
+// Who may send what, the one check (invariant 9): SENDERS says owner or trusted. The owner is this machine. A
+// trusted machine is a ready one, with its pinned key, signed within 5 min, and it acts only on its own: the tasks
+// and services it placed, its own pairing and its own person key. Rows check state only.
+function may(m: Model, e: Command, now: number): Refusal | undefined {
+  const from = e.by.machine;
+  const sender = nameOf(m, from);
+  const no = (why: string, code?: Code): Refusal => ({ why, ...(code ? { code } : {}), bug: false });
+  if (!isCommandType(e.type)) return { why: say("engine.unknown-request", { sender: from === m.self.id ? say("words.this-mac") : sender, type: String(e.type), me: m.self.name }), code: "unknown-request", bug: true };
+  // An id is one sender's: a retry of the same submit is taken, anyone else's is refused, here too.
+  const held = e.type === "submit" ? m.items[e.item.id] : undefined;
+  const taken = held && (held.from !== from || held.github) ? no(say("item.id-taken", { id: held.id })) : undefined;
+  if (from === m.self.id) return taken;
+  if (SENDERS[e.type] === "owner") return no(say("engine.here-only", { type: e.type, me: m.self.name }), "here-only");
+  const p = m.machines[from];
+  if (p?.state !== "ready") return no(say("peer.not-paired", { me: m.self.name }), "not-paired");
+  if (e.by.key !== p.key) return no(say("engine.untrusted-key", { mac: sender, me: m.self.name }), "untrusted-key");
+  if (m.facts.failing.includes("clock") || Math.abs(now - e.by.at) > SKEW_MS) return no(say("check.clock"), "clock");
+  const placed = (x: { from: string } | undefined, words: string) => (x && x.from !== from ? no(words) : undefined);
+  switch (e.type) {
+    case "submit":
+      return taken;
+    case "cancel":
+    case "end":
+      return placed(m.items[e.id], say("item.only-sender", { from: nameOf(m, m.items[e.id]?.from ?? ""), id: e.id, me: m.self.name, type: e.type }));
+    case "close":
+    case "extend": {
+      const sv = m.services[e.id];
+      return placed(sv, say(sv?.from === m.self.id ? "service.only-starter" : "service.only-starter-or", { id: e.id, from: nameOf(m, sv?.from ?? ""), me: m.self.name, type: e.type }));
+    }
+    case "unpair":
+      return e.peer === from ? undefined : no(say("pair.only-ends", { me: m.self.name, mac: nameOf(m, e.peer) }));
+    case "hand-over":
+      return e.peer === from ? undefined : no(say("pair.handover-not-own", { mac: sender, peer: nameOf(m, e.peer) }));
+    default:
+      return undefined;
+  }
 }
 
 // Why a person's request doesn't apply now, in their words.
 function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): string {
-  if (e.type === "pause" || (e.type === "pause-now" && cur === "paused")) return say("engine.already-paused", { by: m.admission.by });
+  if (e.type === "pause" || (e.type === "pause-now" && cur === "paused")) return say("engine.already-paused", { by: nameOf(m, m.admission.by) });
   if (e.type === "resume") return say("engine.not-paused");
   if (dim === "item") {
     const it = m.items[key];
     if (!it) return say("engine.no-item", { id: key, me: m.self.name });
-    if (e.type === "approve" && it.approvedBy) return say("engine.already-approved", { by: it.approvedBy });
     return isWhy(key, it);
   }
   if (dim === "service") {
@@ -135,7 +160,7 @@ function notNow(m: Model, e: Event, dim: RowDim, key: string, cur: string): stri
     return sv ? isWhy(key, sv) : say("engine.no-service", { id: key, me: m.self.name });
   }
   const state = cur.replace(":", ", ");
-  return dim === "pairing" ? say("engine.cant-while-pairing", { type: e.type, mac: key, state }) : say("engine.cant-while", { type: e.type, state });
+  return dim === "machine" ? say("engine.cant-while-pairing", { type: e.type, mac: nameOf(m, key), state }) : say("engine.cant-while", { type: e.type, state });
 }
 const isWhy = (id: string, x: { state: string; reason?: string }) => (x.reason ? say("engine.is-why", { id, state: x.state, reason: x.reason }) : say("engine.is", { id, state: x.state }));
 
@@ -152,8 +177,8 @@ function instances(m: Model, dim: RowDim): string[] {
       return Object.keys(m.services);
     case "warm":
       return Object.keys(m.warm);
-    case "pairing":
-      return Object.keys(m.peers);
+    case "machine":
+      return Object.keys(m.machines);
     case "setup":
       return [...SETUP_STEPS];
     case "need":
@@ -294,9 +319,9 @@ function one(m: Model, e: Event, ctx: (key: string) => Ctx, fire: (r: Row, key: 
   const from = rows.filter((r) => r.from.includes(cur));
   if (!from.length) {
     if (isCommand(e)) throw new Stop(notNow(m, e, dim, key, cur), false);
-    // A fact about a job, service, warm VM, paired Mac or connect that has moved on since (a beat after its job
+    // A fact about a job, service, warm VM, machine or connect that has moved on since (a beat after its job
     // ended, an answer from a Mac unpaired meanwhile) is a race the shell can't help: late, not a bug.
-    const late = dim === "pairing" || dim === "need" || (dim === "warm" && cur === "none") || (dim === "item" && (cur === "ending" || isFinal(cur as ItemState))) || (dim === "service" && cur !== "none" && cur !== "starting" && cur !== "live");
+    const late = dim === "machine" || dim === "need" || (dim === "warm" && cur === "none") || (dim === "item" && (cur === "ending" || isFinal(cur as ItemState))) || (dim === "service" && cur !== "none" && cur !== "starting" && cur !== "live");
     throw new Stop(late ? say("engine.late", { type: e.type, what: `${dim} ${key}`, state: cur }) : say("engine.no-row", { type: e.type }), !late, undefined, late || undefined);
   }
   let first: Why | undefined;

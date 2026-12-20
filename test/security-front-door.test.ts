@@ -1,14 +1,15 @@
 // The front door between Macs (src/shell/peer.ts): what a device that isn't paired can make this Mac do, and
 // pairing's edges (an ask per address, Tailscale's name, a nonce that ran out, an offline Mac, a moved address).
 import { describe, expect, test } from "bun:test";
-import { confirm, FakeClock, installed, mac, Net, personKey, replyOf, settle, testKey, type Mac } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, keyFor, mac, Net, personKey, replyOf, settle, testKey, type Mac, id } from "./shell-kit.ts";
 import { commit, seal, Seen } from "../src/shell/wire.ts";
 import { BUCKET_EVERY_MS, BUCKET_SIZE, Buckets, SignCap } from "../src/shell/peer.ts";
 import type { DeviceKey } from "../src/shell/keys.ts";
+import { machineId } from "../src/engine/index.ts";
 
 // A device key that counts what it signs.
 function counting(): DeviceKey & { signs: number } {
-  const k = testKey();
+  const k = keyFor("the-box");
   const c = { key: k.key, signs: 0, sign: (m: string) => (c.signs++, k.sign(m)) };
   return c;
 }
@@ -19,6 +20,7 @@ async function two(o: { boxKey?: DeviceKey } = {}) {
   const a = mac("mac-a", { clock, net });
   const b = mac("the-box", { clock, net, ...(o.boxKey ? { key: o.boxKey } : {}) });
   for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+  b.agent.peers.openToPairing(); // its person has Add a Mac open: it takes asks
   return { clock, net, a, b };
 }
 
@@ -30,12 +32,12 @@ async function pair(x: Mac, y: Mac) {
   await settle();
 }
 
-// A pairing ask from a device that isn't paired, under any name, with its own keys.
+// A pairing ask from a device that isn't paired, giving any name, with its own keys.
 async function ask(clock: FakeClock, name: string, to = "the-box") {
   const evil = testKey();
   const person = personKey();
   const nonce = "11".repeat(16);
-  const env = await seal(evil, { kind: "pair-ask", from: name, to, at: clock.now(), key: evil.key, body: { commit: commit(`${evil.key}\n${person.key}`, nonce), person: person.key } });
+  const env = await seal(evil, { kind: "pair-ask", from: machineId(evil.key), to: id(to), at: clock.now(), key: evil.key, body: { commit: commit(`${evil.key}\n${person.key}`, nonce), person: person.key, name } });
   return { evil, nonce, env };
 }
 
@@ -55,7 +57,7 @@ describe("a device that isn't paired", () => {
     const key = counting();
     const { clock, b } = await two({ boxKey: key });
     const evil = testKey();
-    const forged = await seal(evil, { kind: "status", from: "mac-q", to: "the-box", at: clock.now(), body: {} });
+    const forged = await seal(evil, { kind: "status", from: machineId(evil.key), to: id("the-box"), at: clock.now(), body: {} });
     const before = key.signs;
     for (let i = 0; i < 50; i++) await b.agent.receive({ ...forged, m: forged.m.replace(/"id":"[0-9a-f]+"/, `"id":"${i.toString(16).padStart(32, "0")}"`) }, "100.64.0.66");
     expect(key.signs - before).toBe(BUCKET_SIZE);
@@ -63,11 +65,11 @@ describe("a device that isn't paired", () => {
     expect(replyOf(await b.agent.receive(forged, "100.64.0.67")).unsigned).toBeUndefined();
   });
 
-  test("a forged request under a paired Mac's name gets an unsigned refusal", async () => {
+  test("a forged request as a paired Mac gets an unsigned refusal", async () => {
     const key = counting();
     const { clock, a, b } = await two({ boxKey: key });
     await pair(a, b);
-    const forged = await seal(testKey(), { kind: "status", from: "mac-a", to: "the-box", at: clock.now(), body: {} });
+    const forged = await seal(testKey(), { kind: "status", from: id("mac-a"), to: id("the-box"), at: clock.now(), body: {} });
     const before = key.signs;
     const r = replyOf(await b.agent.receive(forged, "100.64.0.66"));
     expect([r.unsigned, r.body.code, key.signs - before]).toEqual([true, "untrusted-key", 0]);
@@ -79,10 +81,10 @@ describe("a device that isn't paired", () => {
     for (const name of ["mac-x", "mac-y", "mac-z", "mac-w"]) {
       const { evil, nonce, env } = await ask(clock, name);
       said.push(replyOf(await b.agent.receive(env, "100.64.0.66")).body.code as string | undefined);
-      await b.agent.receive(await seal(evil, { kind: "pair-reveal", from: name, to: "the-box", at: clock.now(), body: { nonce } }), "100.64.0.66");
+      await b.agent.receive(await seal(evil, { kind: "pair-reveal", from: machineId(evil.key), to: id("the-box"), at: clock.now(), body: { nonce } }), "100.64.0.66");
     }
     expect(said).toEqual([undefined, "pairing-busy", "pairing-busy", "pairing-busy"]);
-    expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-x"]);
+    expect(b.agent.pairing().map((p) => p.name)).toEqual(["mac-x"]);
     const real = await a.agent.pair("the-box");
     expect(real.ok).toBe(true);
   });
@@ -119,28 +121,6 @@ describe("a device that isn't paired", () => {
   });
 });
 
-describe("Tailscale says who asks", () => {
-  test("a name Tailscale doesn't give that address is refused; Tailscale's account shows in the prompt", async () => {
-    const { clock, b } = await two();
-    b.host.whois = async (ip) => (ip === "100.64.0.5" ? { name: "mac-a", owner: "someone@example.com" } : ip === "100.64.0.6" ? { name: "other" } : undefined);
-    const as = async (name: string, ip: string) => replyOf(await b.agent.receive((await ask(clock, name)).env, ip)).body;
-    expect((await as("mac-a", "100.64.0.6")).refused).toMatch(/asked to pair as mac-a, but Tailscale calls it other/);
-    expect((await as("mac-q", "100.64.0.7")).refused).toMatch(/Tailscale on the-box doesn't know this Mac's address/);
-    const { evil, nonce, env } = await ask(clock, "MAC-A");
-    expect(replyOf(await b.agent.receive(env, "100.64.0.5")).body.refused).toBeUndefined();
-    await b.agent.receive(await seal(evil, { kind: "pair-reveal", from: "MAC-A", to: "the-box", at: clock.now(), body: { nonce } }), "100.64.0.5");
-    expect(b.agent.pairing()[0]!.tailnet).toBe("Tailscale says this is mac-a, signed in as someone@example.com");
-  });
-
-  test("Tailscale that can't say: the ask is refused, plainly", async () => {
-    const { clock, b } = await two();
-    b.host.whois = async () => {
-      throw new Error("not running");
-    };
-    expect(replyOf(await b.agent.receive((await ask(clock, "mac-a")).env, "100.64.0.5")).body.refused).toMatch(/couldn't ask Tailscale/);
-    expect(b.agent.pairing()).toEqual([]);
-  });
-});
 
 describe("paired Macs", () => {
   test("an unsigned 'not paired' is shown but changes nothing; a signed one lets go", async () => {
@@ -148,18 +128,18 @@ describe("paired Macs", () => {
     await pair(a, b);
     const real = net.agents.get("the-box")!;
     net.agents.set("the-box", { ...real, receive: async () => ({ refused: "mac-a isn't paired with the-box: pair again", code: "not-paired" }) } as never);
-    expect(await a.agent.readPeer("the-box")).toMatch(/isn't paired/);
-    expect(a.agent.model.peers["the-box"]!.pairing).toBe("paired");
+    expect(await a.agent.readPeer(id("the-box"))).toMatch(/isn't paired/);
+    expect(a.agent.model.machines[id("the-box")]!.state).toBe("ready");
     net.agents.set("the-box", real);
-    b.agent.local({ type: "unpair", peer: "mac-a" });
-    await a.agent.readPeer("the-box");
-    expect(a.agent.model.peers["the-box"]!.pairing).toBe("not-paired");
+    b.agent.local({ type: "unpair", peer: id("mac-a") });
+    await a.agent.readPeer(id("the-box"));
+    expect(a.agent.model.machines[id("the-box")]!.state).toBe("released");
   });
 
   test("a replayed request is refused, unsigned", async () => {
     const { clock, a, b } = await two();
     await pair(a, b);
-    const env = await seal(a.key, { kind: "status", from: "mac-a", to: "the-box", at: clock.now(), body: {} });
+    const env = await seal(a.key, { kind: "status", from: id("mac-a"), to: id("the-box"), at: clock.now(), body: {} });
     expect(replyOf(await b.agent.receive(env, "mac-a")).unsigned).toBeUndefined();
     expect(replyOf(await b.agent.receive(env, "mac-a")).body).toMatchObject({ code: "replayed" });
   });
@@ -167,11 +147,11 @@ describe("paired Macs", () => {
   test("a command for a Mac Tailscale says is offline fails at once, plainly; nothing is sent or queued", async () => {
     const { net, a, b } = await two();
     await pair(a, b);
-    a.agent.shell.addresses["the-box"] = "100.64.0.2";
+    a.agent.shell.addresses[id("the-box")] = "100.64.0.2";
     a.host.f.addresses = { "100.64.0.2": false };
     await a.agent.turn();
     const sent = net.sent.length;
-    const r = await a.agent.remote("the-box", { type: "pause" });
+    const r = await a.agent.remote(id("the-box"), { type: "pause" });
     expect(r).toMatchObject({ ok: false, why: "the-box is offline, Tailscale says, so nothing was sent: wake the-box, or open Tailscale on it, then try again" });
     expect(net.sent.length).toBe(sent);
   });
@@ -180,27 +160,27 @@ describe("paired Macs", () => {
     const { net, a, b } = await two();
     await pair(a, b);
     net.agents.set("100.64.0.9", b.agent);
-    a.agent.shell.addresses["the-box"] = "100.64.0.2";
+    a.agent.shell.addresses[id("the-box")] = "100.64.0.2";
     a.host.f.addresses = { "100.64.0.9": true };
     a.host.f.names = { "the-box": "100.64.0.9" };
     await a.agent.turn();
     await settle();
-    expect(a.agent.shell.addresses["the-box"]).toBe("100.64.0.9");
+    expect(a.agent.shell.addresses[id("the-box")]).toBe("100.64.0.9");
     expect(a.logs).toContain("the-box is at a new tailnet address, 100.64.0.9: Tailscale no longer lists 100.64.0.2");
-    expect(await a.agent.readPeer("the-box")).toBeUndefined();
+    expect(await a.agent.readPeer(id("the-box"))).toBeUndefined();
   });
 
   test("another machine given a paired Mac's name gets only a status read, and the address stays until the real one answers", async () => {
     const { clock, net, a, b } = await two();
     await pair(a, b);
-    const key = a.agent.model.peers["the-box"]!.key;
+    const key = a.agent.model.machines[id("the-box")]!.key;
     // Another taskbox Mac, its own keys, called the-box too (shared in from another tailnet, or newly joined).
-    const other = mac("the-box", { clock, net: new Net() });
+    const other = mac("the-box", { clock, net: new Net(), key: testKey() });
     await other.agent.start({ loop: false });
     installed(other.agent);
     net.agents.set("100.64.0.9", other.agent);
     net.agents.set("100.64.0.2", b.agent);
-    a.agent.shell.addresses["the-box"] = "100.64.0.2";
+    a.agent.shell.addresses[id("the-box")] = "100.64.0.2";
     a.host.f.addresses = { "100.64.0.9": true };
     a.host.f.names = { "the-box": "100.64.0.9" };
     const sent = net.sent.length;
@@ -208,13 +188,13 @@ describe("paired Macs", () => {
     await settle();
     await a.agent.turn();
     await settle();
-    expect(a.agent.shell.addresses["the-box"]).toBe("100.64.0.2");
+    expect(a.agent.shell.addresses[id("the-box")]).toBe("100.64.0.2");
     expect(net.sent.slice(sent).map((e) => JSON.parse(e.m).kind)).toEqual(["status", "status"]);
-    expect(a.agent.model.peers["the-box"]).toMatchObject({ pairing: "paired", key });
+    expect(a.agent.model.machines[id("the-box")]).toMatchObject({ state: "ready", key });
     expect(a.logs.filter((l) => l.includes("isn't the the-box paired with this Mac"))).toHaveLength(1);
     // A command goes to the address kept, never to the other machine.
     const before = net.sent.length;
-    expect((await a.agent.remote("the-box", { type: "pause" })).ok).toBe(true);
+    expect((await a.agent.remote(id("the-box"), { type: "pause" })).ok).toBe(true);
     expect(net.sent.length).toBeGreaterThan(before);
     expect(b.agent.model.admission.state).toBe("paused");
     expect(other.agent.model.admission.state).not.toBe("paused");
@@ -222,7 +202,7 @@ describe("paired Macs", () => {
     net.down.add("100.64.0.9");
     await a.agent.turn();
     await settle();
-    expect(a.agent.shell.addresses["the-box"]).toBe("100.64.0.2");
+    expect(a.agent.shell.addresses[id("the-box")]).toBe("100.64.0.2");
   });
 });
 
@@ -237,10 +217,10 @@ describe("a pairing broken off by a network blip", () => {
     delete net.tamper;
     const r = await a.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
-    expect(b.agent.pairing().map((p) => p.peer)).toEqual(["mac-a"]);
+    expect(b.agent.pairing().map((p) => p.name)).toEqual(["mac-a"]);
     expect((await confirm(a, "the-box", b.agent.pairing()[0]!.code)).ok).toBe(true);
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
-    expect(b.agent.model.peers["mac-a"]).toMatchObject({ pairing: "paired", key: a.key.key });
+    expect(b.agent.model.machines[id("mac-a")]).toMatchObject({ state: "ready", key: a.key.key });
   });
 
   test("the reveal landed but its answer was lost: the box's half-done code goes, and the retry's is the one shown", async () => {
@@ -259,7 +239,7 @@ describe("a pairing broken off by a network blip", () => {
     expect(r.code).not.toBe(stale);
     expect((await confirm(a, "the-box", r.code)).ok).toBe(true);
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
-    expect(b.agent.model.peers["mac-a"]).toMatchObject({ pairing: "paired", key: a.key.key });
+    expect(b.agent.model.machines[id("mac-a")]).toMatchObject({ state: "ready", key: a.key.key });
   });
 });
 
@@ -276,7 +256,7 @@ describe("reading a paired Mac", () => {
     const round = a.agent.readPeers();
     void a.agent.readPeers();
     void a.agent.readPeers();
-    const asked = [a.agent.readPeer("the-box"), a.agent.readPeer("the-box")];
+    const asked = [a.agent.readPeer(id("the-box")), a.agent.readPeer(id("the-box"))];
     await settle();
     expect(reads() - before).toBe(1);
     open();
@@ -293,7 +273,7 @@ describe("a pairing whose nonce is gone", () => {
     if (!r.ok) throw new Error(r.why);
     const again = mac("the-box", { clock, net, dir: b.dir, key: b.key, host: b.host });
     await again.agent.start({ loop: false });
-    expect(again.agent.model.peers["mac-a"]!.pairing).toBe("not-paired");
+    expect(again.agent.model.machines[id("mac-a")]!.state).toBe("released");
     await settle();
     expect(again.notices.join("\n")).toContain("the pairing with mac-a ended because taskbox restarted on this Mac: pair again to finish it");
   });
@@ -305,14 +285,58 @@ describe("a pairing whose nonce is gone", () => {
     (a.agent.peers as unknown as { pending: Map<string, unknown> }).pending.clear();
     const c = await confirm(a, "the-box", b.agent.pairing()[0]!.code);
     expect(c).toMatchObject({ ok: false, why: expect.stringMatching(/^the pairing with the-box ran out/) });
-    expect(a.agent.model.peers["the-box"]!.pairing).toBe("not-paired");
+    expect(a.agent.model.machines[id("the-box")]!.state).toBe("released");
   });
 
   test("a reveal the other Mac no longer expects gets 'ran out', unsigned", async () => {
     const { clock, b } = await two();
     const { evil, nonce } = await ask(clock, "mac-q");
-    const back = replyOf(await b.agent.receive(await seal(evil, { kind: "pair-reveal", from: "mac-q", to: "the-box", at: clock.now(), body: { nonce } }), "100.64.0.5"));
+    const back = replyOf(await b.agent.receive(await seal(evil, { kind: "pair-reveal", from: machineId(evil.key), to: id("the-box"), at: clock.now(), body: { nonce } }), "100.64.0.5"));
     expect(back.unsigned).toBe(true);
     expect(back.body.refused).toMatch(/^the pairing with the-box ran out/);
+  });
+});
+
+describe("pairing asks and the step from protocol 1", () => {
+  test("over Tailscale too, an ask nobody opened Add a Mac for is refused, unsigned, and no prompt shows", async () => {
+    const clock = new FakeClock();
+    const net = new Net();
+    const a = mac("mac-a", { clock, net });
+    const b = mac("the-box", { clock, net });
+    for (const m of [a, b]) await m.agent.start({ loop: false }), installed(m.agent);
+    const back = replyOf(await b.agent.receive((await ask(clock, "mac-x")).env, "100.64.0.66"));
+    expect(back.unsigned).toBe(true);
+    expect(back.body.refused).toMatch(/^the-box isn't open to pairing: open Add a Mac/);
+    expect((await a.agent.pair("the-box")).ok).toBe(false);
+    expect(b.agent.pairing()).toHaveLength(0);
+    b.agent.peers.openToPairing();
+    expect((await a.agent.pair("the-box")).ok).toBe(true);
+  });
+
+  test("a paired Mac that can't read this one's messages (protocol 1) shows as an older taskbox, not lost", async () => {
+    const { clock, net, a, b } = await two();
+    await pair(a, b);
+    // As a Mac on protocol 1 would: it reads the message as not for it, and says so unsigned.
+    net.tamper = (e) => {
+      const m = JSON.parse(e.m);
+      return m.kind === "status" && m.from === id("mac-a") ? { ...e, m: JSON.stringify({ ...m, to: "the-box" }) } : e;
+    };
+    await a.agent.readPeers();
+    expect(a.agent.view().peers[0]).toMatchObject({ reach: "version-mismatch", headline: { word: "Needs you", detail: expect.stringMatching(/^the-box runs an older taskbox: it updates itself/) } });
+    await clock.advance(4 * 60_000);
+    await a.agent.readPeers();
+    expect(a.agent.view().peers[0]!.reach).toBe("version-mismatch"); // never Waiting for login or Offline
+    delete net.tamper;
+    await a.agent.readPeers();
+    expect(a.agent.view().peers[0]!.reach).toBe("fresh");
+  });
+
+  test("a message from a Mac on protocol 1, named by its name, is told to update there", async () => {
+    const { clock, b } = await two();
+    const k = testKey();
+    const env = await seal(k, { kind: "status", from: "mac-a", to: "the-box", at: clock.now(), body: {} });
+    const back = replyOf(await b.agent.receive(env, "100.64.0.9"));
+    expect(back.unsigned).toBe(true);
+    expect(back.body.refused).toBe("the-box runs a newer taskbox: update this Mac");
   });
 });

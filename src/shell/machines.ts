@@ -1,10 +1,26 @@
-// The Macs on this network, to pick one to pair with: the network's own list (network.ts nearby), macOS machines
-// only, never this Mac, each marked paired or not, and asked /v1/hello where it is online. Shown as the network
-// shows them: two machines with one name (an old node and a new one) are two rows, never merged.
+// Machines: the one a command names, by id or name; and the Macs on this network, to pick one to pair with: the
+// network's own list (network.ts nearby), macOS machines only, never this Mac, each marked paired or not, and asked
+// /v1/hello where it is online. Shown as the network shows them: two machines with one name are two rows, never merged.
 import { isIP } from "node:net";
+import { type Model } from "../engine/index.ts";
 import type { NetworkRead } from "./network.ts";
 import { advertBase, BONJOUR_MAX, BONJOUR_OS } from "./bonjour.ts";
 import { say } from "../copy/copy.ts";
+
+// The machine typed names: this one or a ready one, by id, or by name when only one has it. A name two machines
+// share (a machine whose key changed, say, beside its old row) is said with each one's id to type instead.
+export function resolve(m: Pick<Model, "self" | "machines">, typed: string): { id: string; name: string } | { why: string } {
+  const hits = named(m.self, Object.values(m.machines).filter((p) => p.state === "ready"), typed);
+  if (hits.length === 1) return { id: hits[0]!.id, name: hits[0]!.name };
+  return { why: hits.length ? sameName(typed, hits) : say("cli.no-mac", { mac: typed.trim() }) };
+}
+// Every machine typed matches: this one alone when it is this one; by id, or by name in any case.
+export function named<T extends { id: string; name: string }>(self: { id: string; name: string }, ready: T[], typed: string): (T | { id: string; name: string })[] {
+  const t = typed.trim();
+  if (t === self.id || t.toLowerCase() === self.name.toLowerCase()) return [self];
+  return ready.filter((p) => p.id === t || p.name.toLowerCase() === t.toLowerCase());
+}
+export const sameName = (typed: string, hits: { id: string }[]) => say("machines.same-name", { name: typed.trim(), ids: hits.map((p) => p.id).join(", ") });
 
 export interface MacRow {
   name: string; // its tailnet name

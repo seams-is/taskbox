@@ -8,10 +8,11 @@ import SwiftUI
 @MainActor
 enum PairActions {
   // The code sent is the one this Mac showed; the engine pairs only if it is still this pairing's.
-  static func approve(_ peer: String, _ code: String) async -> Reply {
+  // peer: its id; name: its name, for the words.
+  static func approve(_ peer: String, name: String, _ code: String) async -> Reply {
     guard let me = Feed.shared.snapshot?.name else { return Reply(why: Copy.appNotAnsweringYet) }
-    return await Person.ask(["op": "confirm", "peer": peer, "code": code], me: me, on: me, action: "confirm-code", id: peer,
-                            reason: Copy.appSheetPairCode(mac: peer, code: spacedCode(code)))
+    return await Person.ask(["op": "confirm", "peer": peer, "code": code], me: me, action: "confirm-code", id: peer,
+                            reason: Copy.appSheetPairCode(mac: name, code: spacedCode(code)))
   }
 
   static func deny(_ peer: String) async -> Reply { await Agent.send(["type": "cancel-pairing", "peer": peer]) }
@@ -41,8 +42,8 @@ enum PairPopups {
       windows[p.peer] = w
       return w
     }()
-    w.title = Copy.appPairTitle(mac: p.peer)
-    w.contentViewController = NSHostingController(rootView: PairPrompt(feed: Feed.shared, peer: p.peer, code: p.code, asked: p.asked == true))
+    w.title = Copy.appPairTitle(mac: p.shown)
+    w.contentViewController = NSHostingController(rootView: PairPrompt(feed: Feed.shared, peer: p.peer, name: p.shown, code: p.code, asked: p.asked == true))
     w.center()
     NSApp.activate()
     w.makeKeyAndOrderFront(nil)
@@ -54,7 +55,8 @@ enum PairPopups {
 // The pop-up: who, the code, what pairing grants, Approve and Deny; then what happened.
 struct PairPrompt: View {
   let feed: Feed
-  let peer: String
+  let peer: String // its id
+  let name: String
   let code: String
   let asked: Bool
   @State private var approved = false
@@ -65,21 +67,21 @@ struct PairPrompt: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text(asked ? Copy.appPairAsked(mac: peer) : Copy.appPairTitle(mac: peer)).font(.title2.bold())
+      Text(asked ? Copy.appPairAsked(mac: name) : Copy.appPairTitle(mac: name)).font(.title2.bold())
       Text(spacedCode(code)).font(.system(size: 34, weight: .semibold, design: .monospaced))
       if approved {
-        Text(Copy.appPairApproved(mac: peer)).fixedSize(horizontal: false, vertical: true)
+        Text(Copy.appPairApproved(mac: name)).fixedSize(horizontal: false, vertical: true)
         HStack { Spacer(); Button(Copy.appDone) { PairPopups.close(peer) }.keyboardShortcut(.defaultAction) }
       } else if let p = pairing {
-        Text(Copy.appPairCompare(mac: peer))
+        Text(Copy.appPairCompare(mac: name))
           .fixedSize(horizontal: false, vertical: true)
-        if let t = p.tailnet { Text(t).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        if let t = p.from { Text(t).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         if let g = p.grants { Text(g).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         if let why { Text(why).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
         HStack {
           Button(Copy.appDeny) { run(close: true) { await PairActions.deny(peer) } }.keyboardShortcut(.cancelAction).disabled(busy)
           Spacer()
-          Button(Copy.appApprove) { run(close: false) { await PairActions.approve(peer, code) } }.keyboardShortcut(.defaultAction).disabled(busy)
+          Button(Copy.appApprove) { run(close: false) { await PairActions.approve(peer, name: name, code) } }.keyboardShortcut(.defaultAction).disabled(busy)
         }
       } else {
         Text(Copy.appPairEnded).fixedSize(horizontal: false, vertical: true)
@@ -109,13 +111,13 @@ struct PairingRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(pairing.asked == true ? Copy.appPairRowAsked(mac: pairing.peer, code: spacedCode(pairing.code)) : Copy.appPairRow(mac: pairing.peer, code: spacedCode(pairing.code))).font(.callout)
-      Text(Copy.appPairRowCompare(mac: pairing.peer)).font(.caption).foregroundStyle(.secondary)
-      if let t = pairing.tailnet { Text(t).font(.caption).foregroundStyle(.secondary) }
+      Text(pairing.asked == true ? Copy.appPairRowAsked(mac: pairing.shown, code: spacedCode(pairing.code)) : Copy.appPairRow(mac: pairing.shown, code: spacedCode(pairing.code))).font(.callout)
+      Text(Copy.appPairRowCompare(mac: pairing.shown)).font(.caption).foregroundStyle(.secondary)
+      if let t = pairing.from { Text(t).font(.caption).foregroundStyle(.secondary) }
       if let g = pairing.grants { Text(g).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
       HStack {
         Button(Copy.appDeny) { act { await PairActions.deny(pairing.peer) } }
-        Button(Copy.appApprove) { act { await PairActions.approve(pairing.peer, pairing.code) } }
+        Button(Copy.appApprove) { act { await PairActions.approve(pairing.peer, name: pairing.shown, pairing.code) } }
       }
     }
   }

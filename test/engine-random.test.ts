@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { checkInvariants, type Event, type ItemSpec, type Model, type Result, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, stepScanningAll, stored, view, WORDS } from "../src/engine/index.ts";
 import { type Ctx, KEEP, type Row } from "../src/engine/tables.ts";
-import { ACCOUNT, ALL_OFFERS, BOX, H, installed, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, paired, S } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, BOX, H, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, S, installed, paired, KEY_BOX, WHOLE_MAC } from "./engine-kit.ts";
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -30,9 +30,14 @@ function freeze<T>(x: T): T {
 function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model, e: Event, now: number, res: Result) => void, ids = ["a", "b", "c", "d", "e"]): { taken: number; refused: number } {
   const r = rng(seed);
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+  // A machine to pair with: its id, name and key, or now and then a key that isn't its own.
+  const machine = () => {
+    const [peer, name, key] = pick([[MAC_B, NAME_B, KEY_B], [MAC_C, NAME_C, KEY_C]] as const);
+    return { peer, name, key: r() < 0.1 ? KEY_BOX : key };
+  };
   const vms = ["warm-1", "warm-2", "tb-a", "tb-b", "own"];
   // From a box set up and paired with both Macs, so the walk spends its steps on work, not on setup.
-  const start = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+  const start = paired(installed({ ...ALL_OFFERS }, MANY), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
   let m: Model = start.m;
   let now = start.now;
   let taken = 0;
@@ -41,7 +46,7 @@ function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model,
   const by = () => {
     const mac = pick([BOX, BOX, MAC_B, MAC_C]);
     const key = r() < 0.9 ? (mac === MAC_B ? KEY_B : mac === MAC_C ? KEY_C : undefined) : "wrong";
-    return { mac, ...(key ? { key } : {}), at: now - (r() < 0.05 ? 10 * M : 0), person: r() < 0.8 };
+    return { machine: mac, ...(key ? { key } : {}), at: now - (r() < 0.05 ? 10 * M : 0), person: r() < 0.8 };
   };
   const spec = (): ItemSpec => {
     const kind = pick(["macos", "linux", "host"] as const);
@@ -76,7 +81,7 @@ function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model,
     () => ({ type: "pkg-installed", version: "4.0.0", macos: pick([25, 26, 26]), kept: r() < 0.5 }),
     () => ({ type: "account-read", account: r() < 0.9 ? { ...ACCOUNT, name: pick(["builder", "renamed"]) } : { ...ACCOUNT, uid: 600 } }),
     () => ({ type: "setup-step", step: pick(SETUP_STEPS), state: pick(["doing", "waiting-on-you", "failed", "done", "done", "skipped"] as StepState[]) }),
-    () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3, ask: r() < 0.8 } }),
+    () => ({ type: "set-offers", by: by(), offers: { vm: r() < 0.8, host: r() < 0.7, github: r() < 0.6, noSecrets: r() < 0.3 } }),
     () => (r() < 0.2 ? { type: "cancel-setup", by: by() } : { type: "tick" }),
     () => ({ type: "facts", facts: { ramGB: pick([16, 64, 64]), failing: r() < 0.7 ? [] : [pick(["disk", "disk-hard", "github", "softnet", "memory", "clock", "tailscale", "macos"] as const)] } }),
     () => ({ type: "facts", facts: { vms: r() < 0.5 ? [] : [{ name: pick(vms), os: pick(["macos", "linux"] as const), taskbox: r() < 0.5, memoryGB: 8 }] } }),
@@ -96,11 +101,9 @@ function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model,
     () => ({ type: "set-up-again", by: by(), account: { uid: 777, guid: "g", name: "x" }, boundAccountGone: r() < 0.5 }),
     () => ({ type: "submit", by: by(), item: spec() }),
     () => ({ type: "submit", by: by(), item: spec() }),
-    // Host jobs from a paired Mac: it asks while this Mac asks first.
-    () => ({ type: "submit", by: { mac: MAC_B, key: KEY_B, at: now, person: false }, item: { ...spec(), kind: "host" } }),
-    () => ({ type: "approve", by: by(), id: idIn("asking") }),
-    () => ({ type: pick(["approve", "approve", "deny", "cancel", "end"] as const), by: by(), id: r() < 0.5 ? idIn("asking") : idIn("waiting", "starting", "running") }),
-    () => ({ type: "move", by: by(), id: idIn("asking", "waiting"), to: pick([MAC_B, MAC_C]) }),
+    // Host jobs from a paired Mac: pairing is the consent.
+    () => ({ type: "submit", by: { machine: MAC_B, key: KEY_B, at: now, person: false }, item: { ...spec(), kind: "host" } }),
+    () => ({ type: pick(["cancel", "end"] as const), by: by(), id: idIn("waiting", "starting", "running") }),
     () => ({ type: "item-up", id: idIn("starting") }),
     () => ({ type: "item-up", id: idIn("starting") }),
     () => ({ type: "item-finished", id: idIn("running"), result: "exit 0" }),
@@ -133,12 +136,25 @@ function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model,
     () => ({ type: "connect-made", attempt: attempt(), slug: "an-org-runners-1f2e" }),
     () => ({ type: "connect-failed", attempt: attempt(), ...pick([{ reason: "timeout" }, { reason: "refused", app: "an-app", why: "the App has a webhook" }, { reason: "wrong-account", app: "an-app", owner: "someone" }] as const) }),
     () => ({ type: "requirement", need: pick(["tools", "github"] as const), state: pick(["doing", "waiting-on-you", "failed", "done", "created"] as const) }),
-    () => ({ type: "pair", by: by(), peer: pick([MAC_B, MAC_C]), code: "123456", key: KEY_B }),
-    () => ({ type: "pair-asked", peer: pick([MAC_B, MAC_C, BOX]), code: "123456", key: KEY_B }),
+    () => ({ type: "pair", by: by(), ...machine(), code: "123456" }),
+    () => ({ type: "pair-asked", ...(r() < 0.1 ? { peer: BOX, name: "the-box", key: KEY_B } : machine()), code: "123456" }),
     () => ({ type: "confirm-code", by: by(), peer: pick([MAC_B, MAC_C]), code: pick(["123456", "123456", "999999"]) }),
-    () => ({ type: pick(["cancel-pairing", "unpair", "forget"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
+    () => ({ type: pick(["cancel-pairing", "unpair"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),
-    () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), key: r() < 0.9 ? KEY_B : "other", protocol: pick([1, 1, 2, 4]), status: { name: MAC_B, account: "x", version: "4.0.0", protocol: 1, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "asking"] as const), from: BOX, kind: "linux" }] } }),
+    () => ({ type: "peer-told", peer: pick([MAC_B, MAC_C]), id: pick(ids), text: "exit 0" }),
+    () => ({ type: pick(["handover-due", "handover-taken"] as const), peer: pick([MAC_B, MAC_C]) }),
+    () => ({ type: "set-whole-mac", by: by(), ...(r() < 0.8 ? { account: WHOLE_MAC } : {}) }),
+    // Unpaired Macs pair again, so the walk keeps work coming from them.
+    () => ({ type: "pair-asked", ...machine(), code: "123456" }),
+    () => ({ type: "confirm-code", by: { machine: BOX, at: now, person: true }, peer: pick([MAC_B, MAC_C]), code: "123456" }),
+    // The box's own person starts most services, so they live long enough to be extended, closed and timed out.
+    () => ({ type: "serve", by: { machine: BOX, at: now, person: true }, service: serviceSpec() }),
+    () => ({ type: "serve", by: { machine: BOX, at: now, person: true }, service: serviceSpec() }),
+    () => ({ type: pick(["close", "extend"] as const), by: { machine: BOX, at: now, person: true }, id: svcIn("starting", "live"), forMs: pick([M, 30 * M, 2 * H]) }),
+    () => ({ type: "service-live", id: svcIn("starting"), url: "https://a-b.trycloudflare.com" }),
+    () => ({ type: "service-check", id: svcIn("live"), ok: true }),
+    () => ({ type: "service-closed", id: svcIn("closing") }),
+    () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), protocol: pick([1, 2, 2, 4]), status: { name: NAME_B, account: "x", version: "4.0.0", protocol: 2, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "waiting"] as const), from: BOX, kind: "linux" }] } }),
     () => ({ type: "peer-heard", peer: pick([MAC_B, MAC_C]) }),
   ];
   for (let i = 0; i < steps; i++) {
@@ -184,9 +200,9 @@ test.serial("random events never break an invariant", () => {
     expect(taken).toBeGreaterThan(300);
     expect(refused).toBeGreaterThan(0);
   }
-  // The walk reaches deep: most declared rows fire at least once.
+  // The walk reaches deep: most declared rows fire at least once (install's rows can't, from a Mac set up).
   const ids = new Set(ROWS.map((r) => r.id));
-  expect(fired.size / ids.size).toBeGreaterThan(0.8);
+  expect(fired.size / ids.size).toBeGreaterThan(0.75);
 }, 120_000);
 
 // The rows' per-round indexes and due times (engine.ts) change nothing: at every step of these walks, step fires
@@ -205,15 +221,15 @@ test.serial("the rows fire what a scan of every item fires", () => {
   expect(compared).toBe(4500);
 }, 120_000);
 
-// The same on boxes with dozens of jobs queued, asking and running in every class at once, and the steps that move
-// many of them in one go: asking turned off (W3, then W6 in the same round), a resume, a full disk, the clock
+// The same on boxes with dozens of jobs queued and running in every class at once, and the steps that move
+// many of them in one go: an offer turned back on, a resume, a full disk, the clock
 // leaping past leases, cleanup deadlines, the files' 7 days and the records' 30.
 test.serial("the rows fire what a scan of every item fires, many jobs moving at once", () => {
   let many = 0; // steps where rows fired on more than one item
   for (const seed of [5, 8, 13, 21, 34]) {
     const r = rng(seed);
     const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
-    const b = paired(installed({ ...ALL_OFFERS, ask: true }, MANY), [[MAC_B, KEY_B], [MAC_C, KEY_C]]);
+    const b = paired(installed({ ...ALL_OFFERS }, MANY), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
     const ofState = (...states: string[]) => {
       const xs = Object.values(b.m.items).filter((i) => states.includes(i.state));
       return xs.length ? pick(xs).id : "none";
@@ -230,12 +246,11 @@ test.serial("the rows fire what a scan of every item fires, many jobs moving at 
       () => ({ type: "tick" }),
       () => ({ type: "pause", by: b.me() }),
       () => ({ type: "resume", by: b.me(), generation: b.m.admission.generation }),
-      () => ({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, ask: r() < 0.5, vm: r() < 0.8 } }),
+      () => ({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, vm: r() < 0.8 } }),
       () => ({ type: "item-up", id: ofState("starting") }),
       () => ({ type: "item-up", id: ofState("starting") }),
       () => ({ type: "item-finished", id: ofState("running"), result: "exit 0" }),
       () => ({ type: "cleaned-up", id: ofState("ending") }),
-      () => ({ type: "approve", by: b.me(), id: ofState("asking") }),
       () => ({ type: "facts", facts: { failing: r() < 0.3 ? ["disk-hard"] : [] } }),
       () => ({ type: "agent-started", version: "4.0.0", alive: Object.keys(b.m.items).filter(() => r() < 0.7) }),
       () => ({ type: "woke", slept: pick([10 * M, 2 * H]) }),
@@ -254,25 +269,6 @@ test.serial("the rows fire what a scan of every item fires, many jobs moving at 
   }
   expect(many).toBeGreaterThan(200);
 }, 120_000);
-
-// An item one row moves is walked by the later rows of the same round, in its place in the order: asking turned
-// off and VM jobs on in one go, x (best class) is let through (W3) and starts (W6) before y, which was waiting all
-// along.
-test("a row walks the items an earlier row of its round moved, in their place", () => {
-  const b = paired(installed({ ...ALL_OFFERS, ask: true }, MANY));
-  // y queued, then held by VM jobs turned off; x from mac-b asks.
-  b.ok({ type: "pause", by: b.me() });
-  b.submit({ id: "y", rank: 1 });
-  b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, ask: true, vm: false } });
-  b.ok({ type: "resume", by: b.me(), generation: b.m.admission.generation });
-  b.submit({ id: "x", kind: "host", rank: 0 }, b.from());
-  expect([b.item("x").state, b.item("y").state]).toEqual(["asking", "waiting"]);
-  const e: Event = { type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS, ask: false } };
-  const m = b.m;
-  const res = b.ok(e);
-  expect(res.fired).toEqual(["B.offers", "W3(x)", "W6(x)", "W6(y)"]);
-  sameAsScanningAll(m, e, b.now, res);
-});
 
 // And one a fire moves into the states of the very row being walked, if it comes later in the order: no row does
 // that today, so a row made for this test does (a tick on items that, on y, ends x through its own row, W10): x

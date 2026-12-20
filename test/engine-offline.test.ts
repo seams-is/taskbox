@@ -4,14 +4,14 @@ import { describe, expect, test } from "bun:test";
 import { reach } from "../src/engine/observed.ts";
 import type { StatusAnswer } from "../src/engine/types.ts";
 import { view } from "../src/engine/view.ts";
-import { answer, Box, BOX, installed, KEY_B, M, MAC_B, MAC_C, paired, S } from "./engine-kit.ts";
+import { BOX, Box, KEY_B, M, MAC_B, MAC_C, NAME_B, NAME_C, S, answer, installed, paired } from "./engine-kit.ts";
 
 type Row = StatusAnswer["items"][number];
 const job = (id: string, from: string, state: Row["state"] = "running", reason?: string): Row => ({ id, state, from, kind: "linux", ...(reason ? { reason } : {}) });
 
 // A laptop (mac-c) paired with mac-b, which runs its work. Tailscale here is up and says mac-b is online.
 function laptop(): Box {
-  const lap = paired(installed(undefined, undefined, MAC_C), [[MAC_B, KEY_B]]);
+  const lap = paired(installed(undefined, undefined, NAME_C), [[NAME_B, KEY_B]]);
   lap.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [MAC_B]: true } } } });
   return lap;
 }
@@ -41,7 +41,7 @@ describe("this Mac offline", () => {
     // Back: the time it was cut off isn't held against mac-b, which gets its chance to answer first.
     turn(lap, 5 * S);
     expect(view(lap.m, lap.now).banner).toBeUndefined();
-    expect(reach(lap.m.peers[MAC_B]!, lap.m.facts, lap.now)).toBe("stale");
+    expect(reach(lap.m.machines[MAC_B]!, lap.m.facts, lap.now)).toBe("stale");
     turn(lap, 15 * S);
     expect(lost(lap)).toEqual([]);
     answer(lap, MAC_B, { items: [job("j", MAC_C)] });
@@ -71,9 +71,9 @@ describe("this Mac offline", () => {
 describe("lost contact", () => {
   test("one alarm per paired Mac, for this Mac's own work only, and none while this Mac is itself offline", () => {
     const lap = laptop();
-    answer(lap, MAC_B, { items: [job("a", MAC_C), job("b", MAC_C), job("c", MAC_C), job("theirs", BOX), job("gh", "github"), job("old", MAC_C, "done")] });
+    answer(lap, MAC_B, { items: [job("a", MAC_C), job("b", MAC_C), job("c", MAC_C), job("theirs", BOX), job("gh", MAC_B), job("old", MAC_C, "done")] });
     for (let i = 0; i < 13; i++) turn(lap, 15 * S);
-    expect(lost(lap)).toEqual([expect.objectContaining({ peer: MAC_B, text: expect.stringMatching(/^Lost contact with mac-b, which was running 3 of this Mac's jobs: /) })]);
+    expect(lost(lap)).toEqual([expect.objectContaining({ peer: NAME_B, text: expect.stringMatching(/^Lost contact with mac-b, which was running 3 of this Mac's jobs: /) })]);
     expect(view(lap.m, lap.now).peers[0]!.lostContact).toEqual(["a", "b", "c"]);
     // Then this Mac loses its own network: the alarm goes, and the banner says whose outage it is.
     turn(lap, 15 * S, false);
@@ -82,7 +82,7 @@ describe("lost contact", () => {
     expect(view(lap.m, lap.now).banner).toMatch(/^This Mac is offline/);
     // Only others' work there: nothing to alarm about.
     const other = laptop();
-    answer(other, MAC_B, { items: [job("theirs", BOX), job("gh", "github")] });
+    answer(other, MAC_B, { items: [job("theirs", BOX), job("gh", MAC_B)] });
     for (let i = 0; i < 13; i++) turn(other, 15 * S);
     expect(lost(other)).toEqual([]);
   });
@@ -109,7 +109,7 @@ describe("a job's end, told to the Mac that sent it", () => {
     expect(notices(back)).toEqual([expect.stringMatching(/^mac-b: j failed: taskbox on mac-b restarted while it ran .*: run it again$/)]);
     expect(notices(answer(lap, MAC_B, { items: [job("old", MAC_C, "done", "exit 0"), job("j", MAC_C, "failed", "interrupted")] }))).toEqual([]);
     // Kept with the pairing (stored), so a restart doesn't tell it again.
-    expect(lap.m.peers[MAC_B]!.told).toEqual(["old", "j"]);
+    expect(lap.m.machines[MAC_B]!.told).toEqual(["old", "j"]);
   });
 
   test("the box's tell says it at once, and only once: neither a second tell nor a later read repeats it", () => {
@@ -149,7 +149,7 @@ describe("a Mac that is talking to this one is there", () => {
     for (let i = 0; i < 8; i++) {
       turn(lap, 30 * S);
       lap.ok({ type: "peer-heard", peer: MAC_B });
-      expect(reach(lap.m.peers[MAC_B]!, lap.m.facts, lap.now)).toBe("fresh");
+      expect(reach(lap.m.machines[MAC_B]!, lap.m.facts, lap.now)).toBe("fresh");
     }
     expect(view(lap.m, lap.now).peers[0]!.headline!.word).not.toMatch(/Offline|Waiting for login/);
   });
@@ -161,6 +161,6 @@ describe("a Mac that is talking to this one is there", () => {
       lap.at(15 * S).ok({ type: "facts", facts: { network: { selfOnline: true, peers: {} } } });
       lap.tick();
     }
-    expect(reach(lap.m.peers[MAC_B]!, lap.m.facts, lap.now)).toBe("offline");
+    expect(reach(lap.m.machines[MAC_B]!, lap.m.facts, lap.now)).toBe("offline");
   });
 });

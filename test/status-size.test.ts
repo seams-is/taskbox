@@ -7,7 +7,7 @@ import { OPS } from "../src/shell/agent.ts";
 import { BODY_MAX, seal } from "../src/shell/wire.ts";
 import { H, installed as box, M, T0 } from "./engine-kit.ts";
 import { cliFor } from "./cli-kit.ts";
-import { confirm, FakeClock, installed, mac, Net, settle, testKey } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, mac, Net, settle, testKey, id } from "./shell-kit.ts";
 
 // As many finished jobs as a Mac keeps (B.prune).
 const MANY = KEPT_MAX;
@@ -18,7 +18,7 @@ function finished(n: number, now: number, from = "mac-b"): Record<string, Item> 
   for (let k = 0; k < n; k++) {
     const id = `job-${String(k).padStart(5, "0")}`;
     const since = now - k * M;
-    out[id] = { id, kind: "linux", shape: "job", memoryGB: 8, state: k % 3 ? "done" : "failed", holder: "the-box", from, queuedAt: since - 10 * M, since, ran: true, startedAt: since - 9 * M, ...(k % 3 ? {} : { reason: "exit 1: the build's tests failed" }) };
+    out[id] = { id, kind: "linux", shape: "job", memoryGB: 8, state: k % 3 ? "done" : "failed", from, queuedAt: since - 10 * M, since, ran: true, startedAt: since - 9 * M, ...(k % 3 ? {} : { reason: "exit 1: the build's tests failed" }) };
   }
   return out;
 }
@@ -30,13 +30,13 @@ describe("status with many closed services", () => {
     for (let k = 0; k < 45 * 30; k++) {
       const since = b.now - k * 32 * M;
       const id = `web-${k}`;
-      b.m.services[id] = { id, port: 8000, memoryGB: 2, forMs: H, exit: "cloudflare-quick", state: k % 4 ? "closed" : "failed", holder: "the-box", from: "mac-b", since, startedAt: since - H, until: since, vm: `tb-${id}`, reason: "closed by mac-b" };
+      b.m.services[id] = { id, port: 8000, memoryGB: 2, forMs: H, exit: "cloudflare-quick", state: k % 4 ? "closed" : "failed", from: "mac-b", since, startedAt: since - H, until: since, vm: `tb-${id}`, reason: "closed by mac-b" };
     }
     const s = status(b.m, b.now);
     const ids = s.services!.map((v) => v.id);
     expect(ids).toContain("web-open");
     expect(ids.length).toBe(1 + Math.min(RECENT_MAX, Math.ceil(RECENT_MS / (32 * M))));
-    const env = await seal(testKey(), { kind: "reply", from: "the-box", to: "mac-b", at: b.now, re: "x", body: { protocol: 1, ops: OPS, status: s } });
+    const env = await seal(testKey(), { kind: "reply", from: id("the-box"), to: id("mac-b"), at: b.now, re: "x", body: { protocol: 1, ops: OPS, status: s } });
     expect(env.m.length).toBeLessThan(BODY_MAX / 4);
   });
 });
@@ -48,7 +48,7 @@ describe("status with many finished items", () => {
 
   test(`${MANY} finished items: the signed answer is far under BODY_MAX`, async () => {
     const s = status(b.m, b.now);
-    const env = await seal(testKey(), { kind: "reply", from: "the-box", to: "mac-b", at: b.now, re: "x", body: { protocol: 1, ops: OPS, status: s } });
+    const env = await seal(testKey(), { kind: "reply", from: id("the-box"), to: id("mac-b"), at: b.now, re: "x", body: { protocol: 1, ops: OPS, status: s } });
     expect(env.m.length).toBeLessThan(BODY_MAX / 4);
   });
 
@@ -84,7 +84,7 @@ describe("status with many finished items", () => {
     for (;;) {
       const p = history(b.m, b.now, before ? { before } : {});
       expect(p.items.length).toBeLessThanOrEqual(PAGE_MAX);
-      const env = await seal(testKey(), { kind: "reply", from: "the-box", to: "mac-b", at: b.now, re: "x", body: p });
+      const env = await seal(testKey(), { kind: "reply", from: id("the-box"), to: id("mac-b"), at: b.now, re: "x", body: p });
       expect(env.m.length).toBeLessThan(BODY_MAX / 4);
       seen.push(...p.items.map((i) => i.id));
       if (!p.next) break;
@@ -109,6 +109,7 @@ describe("a paired Mac and a box with many finished items", () => {
     const here = mac("mac-a", { clock, net });
     const there = mac("the-box", { clock, net });
     for (const m of [here, there]) await m.agent.start({ loop: false }), installed(m.agent);
+    there.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await here.agent.pair("the-box");
     if (!r.ok) throw new Error(r.why);
     expect((await confirm(here, "the-box", there.agent.pairing()[0]!.code)).ok).toBe(true);
@@ -120,8 +121,8 @@ describe("a paired Mac and a box with many finished items", () => {
 
   test("it still reads the box, and lists the rest on demand", async () => {
     const { here } = await two();
-    expect(await here.agent.readPeer("the-box")).toBeUndefined();
-    const read = here.agent.model.peers["the-box"]!.read!.status;
+    expect(await here.agent.readPeer(id("the-box"))).toBeUndefined();
+    const read = here.agent.model.machines[id("the-box")]!.read!.status;
     expect(read.items.length).toBe(RECENT_MAX);
     expect(read.older).toBe(MANY - RECENT_MAX);
 
@@ -141,9 +142,9 @@ describe("a paired Mac and a box with many finished items", () => {
 
   test("an older box that can't list them says so, and how to update it", async () => {
     const { here } = await two();
-    await here.agent.readPeer("the-box");
-    here.agent.peers.ops.set("the-box", ["about"]);
-    const r = await here.agent.remoteOp("the-box", "items");
+    await here.agent.readPeer(id("the-box"));
+    here.agent.peers.ops.set(id("the-box"), ["about"]);
+    const r = await here.agent.remoteOp(id("the-box"), "items");
     expect(!r.ok && r.why).toMatch(/^the-box runs taskbox .*, which can't list jobs that finished more than a day ago\. Update it/);
   });
 });

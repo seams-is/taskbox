@@ -11,24 +11,25 @@ enum Person {
 
   // A person's proof for the engine (src/shell/person.ts): Touch ID or the Mac's password, then this Mac's person
   // key (PersonKey.swift) signs what the person said yes to, here.
+  // The proof names this Mac by its id, as the box it acts on too (src/shell/person.ts); me: its name, for the words.
   // reason: what macOS's Touch ID or password sheet says is being approved, when not the action and id alone.
-  @MainActor static func proof(me: String, on: String, action: String, id: String, reason: String? = nil) async -> Result<[String: Any], PersonKey.Failure> {
-    await proofs.run("\(action) \(on)", id: id) { await sign(me: me, on: on, action: action, id: id, reason: reason) }
+  @MainActor static func proof(me: String, action: String, id: String, reason: String? = nil) async -> Result<[String: Any], PersonKey.Failure> {
+    guard let mine = Feed.shared.snapshot?.id else { return .failure(PersonKey.Failure(why: Copy.appNotAnsweringYet)) }
+    return await proofs.run(action, id: id) { await sign(me: me, mine: mine, action: action, id: id, reason: reason) }
   }
 
-  private static func sign(me: String, on: String, action: String, id: String, reason: String?) async -> Result<[String: Any], PersonKey.Failure> {
+  private static func sign(me: String, mine: String, action: String, id: String, reason: String?) async -> Result<[String: Any], PersonKey.Failure> {
     let at = Int64(Date().timeIntervalSince1970 * 1000)
-    let text = "taskbox-person v1\n\(me)\n\(on)\n\(action)\n\(id)\n\(at)\n"
+    let text = "taskbox-person v1\n\(mine)\n\(mine)\n\(action)\n\(id)\n\(at)\n"
     let reason = reason ?? [
-      "approve": Copy.appSheetApprove(id: id, mac: on), "deny": Copy.appSheetDeny(id: id, mac: on), "confirm-code": Copy.appSheetPair(mac: id),
-      "set-up-again": Copy.appSheetSetUpAgain(mac: on), "remove": Copy.appSheetRemove(mac: on), "set-offers": Copy.appSheetSetOffers(mac: on),
-    ][action] ?? "\(action) \(on)"
+      "set-up-again": Copy.appSheetSetUpAgain(mac: me), "remove": Copy.appSheetRemove(mac: me), "set-offers": Copy.appSheetSetOffers(mac: me),
+    ][action] ?? "\(action) \(me)"
     let signed = await Task.detached { () -> Result<String, PersonKey.Failure> in
       do { return .success(try PersonKey.sign(text, reason: reason)) } catch let f as PersonKey.Failure { return .failure(f) } catch {
         return .failure(PersonKey.Failure(why: error.localizedDescription))
       }
     }.value
-    return signed.map { ["mac": me, "on": on, "action": action, "id": id, "at": at, "sig": $0] }
+    return signed.map { ["machine": mine, "on": mine, "action": action, "id": id, "at": at, "sig": $0] }
   }
 
   // This Mac's approval key isn't the one pinned for it: the person accepts it with Touch ID or the password, and
@@ -81,7 +82,7 @@ enum Person {
   }
 
   // The settings a set-offers yes names, as the agent reads them (offersId in src/shell/person.ts).
-  static let offerKeys = ["vm", "host", "github", "noSecrets", "ask", "private", "diagnostics"]
+  static let offerKeys = ["vm", "host", "github", "noSecrets", "private", "diagnostics"]
   static func offersId(_ offers: [String: Bool], caps: [String: Int]?) -> String {
     let on = offerKeys.filter { offers[$0] == true }.joined(separator: "+")
     let tail = caps.map { ";\($0["macos"] ?? 0),\($0["linux"] ?? 0),\($0["host"] ?? 0)" } ?? ""
@@ -104,16 +105,16 @@ enum Person {
     if let caps { event["caps"] = caps }
     let r = await Agent.send(event)
     guard !r.ok, r.code == "needs-person", let me = Feed.shared.snapshot?.name else { return r }
-    return await ask(["op": "command", "event": event], me: me, on: me, action: "set-offers", id: offersId(offers, caps: caps),
+    return await ask(["op": "command", "event": event], me: me, action: "set-offers", id: offersId(offers, caps: caps),
                      reason: offersReason(me: me, offers: offers, caps: caps))
   }
 
   // A request that needs a person: with this Mac's proof added, or why not.
   // Two asks for the same yes at once (two clicks on Remove) send it once: the second waits and takes the same reply.
-  @MainActor static func ask(_ request: [String: Any], me: String, on: String, action: String, id: String, reason: String? = nil) async -> Reply {
-    await asks.run("\(action) \(on)", id: id) {
+  @MainActor static func ask(_ request: [String: Any], me: String, action: String, id: String, reason: String? = nil) async -> Reply {
+    await asks.run(action, id: id) {
       var req = request
-      switch await proof(me: me, on: on, action: action, id: id, reason: reason) {
+      switch await proof(me: me, action: action, id: id, reason: reason) {
       case let .success(p): req["proof"] = p
       case let .failure(f): return Reply(why: f.why)
       }
@@ -164,7 +165,7 @@ enum PersonAsks {
     answered.insert(a.id)
     Task { @MainActor in
       NSApp.activate()
-      switch await Person.proof(me: s.name, on: s.name, action: yes.action, id: yes.id, reason: yes.reason) {
+      switch await Person.proof(me: s.name, action: yes.action, id: yes.id, reason: yes.reason) {
       case let .success(p): _ = await Agent.ask(["op": "answer-ask", "id": a.id, "proof": p])
       case let .failure(f): _ = await Agent.ask(["op": "answer-ask", "id": a.id, "why": f.why])
       }

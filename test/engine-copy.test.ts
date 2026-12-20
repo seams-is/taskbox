@@ -3,10 +3,10 @@
 import { expect, test } from "bun:test";
 import { copy, step, stored, storedView } from "../src/engine/index.ts";
 import { bigItems } from "./bench-kit.ts";
-import { answer, installed, MAC_B, paired } from "./engine-kit.ts";
+import { answer, installed, MAC_B, paired, NAME_B, KEY_B } from "./engine-kit.ts";
 
 const model = () => {
-  const b = paired(installed(), [[MAC_B, "key-b-1"]]);
+  const b = paired(installed(), [[NAME_B, KEY_B]]);
   Object.assign(b.m.items, bigItems(50));
   answer(b, MAC_B, { items: [] });
   return b;

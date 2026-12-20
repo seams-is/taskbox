@@ -10,14 +10,14 @@ import { BUG, CODES } from "../src/engine/index.ts";
 import { spawnSync } from "node:child_process";
 import { COPY_END, COPY_START, ROOT_BUG, ROOT_SCRIPTS, type RootScript, shBlock, shName, SWIFT_PATH, swift, swiftName, withBlock, writeSwift } from "../scripts/copy.ts";
 import { open, seal } from "../src/shell/wire.ts";
-import { FakeClock, installed, mac, Net, confirm, settle } from "./shell-kit.ts";
+import { FakeClock, installed, mac, Net, confirm, settle, id } from "./shell-kit.ts";
 
 const REPO = join(import.meta.dir, "..");
 const entries = Object.entries(COPY) as [string, Entry][];
 
 describe("the copy table", () => {
   test("say() fills each slot, and {BUG} with where to report it", () => {
-    expect(say("peer.not-paired", { peer: "mac-a", me: "mac-b" })).toBe("mac-a isn't paired with mac-b: pair again");
+    expect(say("peer.not-paired", { me: "mac-b" })).toBe("this Mac isn't paired with mac-b: pair again");
     expect(say("app.refused-no-reason")).toBe(`taskbox refused, without a reason: ${BUG}`);
     expect(say("wire.too-big")).toBe("too big");
   });
@@ -133,9 +133,9 @@ describe("codes, not words", () => {
   test("every way open() refuses a message carries a code", async () => {
     const clock = new FakeClock();
     const a = mac("mac-a", { clock, net: new Net() });
-    const env = await seal(a.key, { kind: "status", from: "mac-a", to: "mac-b", at: clock.now(), body: {} });
+    const env = await seal(a.key, { kind: "status", from: id("mac-a"), to: id("mac-b"), at: clock.now(), body: {} });
     const code = (raw: unknown, o: { key?: string; now?: number } = {}) => {
-      const r = open(raw, "mac-b", o.now ?? clock.now(), () => ("key" in o ? o.key : a.key.key));
+      const r = open(raw, id("mac-b"), o.now ?? clock.now(), () => ("key" in o ? o.key : a.key.key));
       return r.ok ? "ok" : r.code;
     };
     expect(code(env)).toBe("ok");
@@ -157,13 +157,14 @@ describe("codes, not words", () => {
     const a = mac("mac-a", { clock, net });
     const b = mac("mac-b", { clock, net });
     for (const x of [a, b]) await x.agent.start(), installed(x.agent);
+    b.agent.peers.openToPairing(); // its person has Add a Mac open
     const r = await a.agent.pair("mac-b");
     if (!r.ok) throw new Error(r.why);
     await confirm(a, "mac-b", a.agent.pairing()[0]!.code);
     await confirm(b, "mac-a", b.agent.pairing()[0]!.code);
     await settle();
-    expect(a.agent.model.peers["mac-b"]?.pairing).toBe("paired");
-    delete b.agent.model.peers["mac-a"];
+    expect(a.agent.model.machines[id("mac-b")]?.state).toBe("ready");
+    delete b.agent.model.machines[id("mac-a")];
     if (reword) {
       const receive = b.agent.receive.bind(b.agent);
       b.agent.receive = async (e, from) => {
@@ -173,8 +174,8 @@ describe("codes, not words", () => {
         return seal(b.key, m);
       };
     }
-    const why = await a.agent.readPeer("mac-b");
-    return { why, pairing: a.agent.model.peers["mac-b"]?.pairing };
+    const why = await a.agent.readPeer(id("mac-b"));
+    return { why, pairing: a.agent.model.machines[id("mac-b")]?.state };
   }
 
   test("told it isn't paired: let go, by the code", async () => {
@@ -189,8 +190,8 @@ describe("codes, not words", () => {
   });
 
   test("an older Mac without codes: its old words still count; other words don't", async () => {
-    expect((await forgotten((b) => void delete b.code)).pairing).not.toBe("paired");
-    expect((await forgotten((b) => (delete b.code, (b.refused = "something else")))).pairing).toBe("paired");
+    expect((await forgotten((b) => void delete b.code)).pairing).not.toBe("ready");
+    expect((await forgotten((b) => (delete b.code, (b.refused = "something else")))).pairing).toBe("ready");
   });
 });
 

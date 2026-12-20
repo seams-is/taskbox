@@ -194,7 +194,6 @@ export const APP = {
   "app.skew.approvals-wait": { kind: "progress", text: "Approve and Deny wait until it has restarted: until then it can't check this app's approvals.", app: true },
   "app.moved-from-v3": { kind: "label", text: "taskbox v4 replaced taskbox v3 on this Mac", app: true },
   "app.notify.title": { kind: "label", text: "taskbox", app: true },
-  "app.notify.approve": { kind: "label", text: "taskbox: approve?", app: true },
 
   // The fix a check or headline names (Actions.swift Open.fix): the steps to take on the Mac it's about.
   "app.fix.software-update": { kind: "label", text: "System Settings, General, Software Update", app: true },
@@ -271,8 +270,6 @@ export const APP = {
   "app.remove.partly": { kind: "progress", text: "taskbox is removed, except what's listed", app: true },
 
   // What macOS's Touch ID or password sheet says is being approved (Actions.swift Person.proof).
-  "app.sheet.approve": { kind: "label", text: "approve {id} on {mac}", app: true },
-  "app.sheet.deny": { kind: "label", text: "deny {id} on {mac}", app: true },
   "app.sheet.pair": { kind: "label", text: "pair with {mac}", app: true },
   "app.sheet.pair-code": { kind: "label", text: "pair with {mac}, code {code}", app: true },
   "app.sheet.set-up-again": { kind: "label", text: "set up again {mac}", app: true },

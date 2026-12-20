@@ -6,7 +6,7 @@
 // fails, or Local Network denied, Add a Mac lists nobody here and the person types an address, as before.
 // What it finds is a hint, never trust: a row is dialled like a typed address, and pairing's codes decide.
 import { isDirectAddress } from "./direct.ts";
-import type { Machine } from "./network.ts";
+import type { Node } from "./network.ts";
 import { PEER_PORT } from "./wire.ts";
 import { say } from "../copy/copy.ts";
 import { ENV } from "./run.ts";
@@ -148,8 +148,8 @@ export class Bonjour {
   // The Macs advertising now, as the direct network lists them: never this Mac (by its name or an address of its
   // own), and only at an address keep(ip) takes: one on a network this Mac is directly on, never a VM bridge.
   // Newest first: the order their hellos go in (macs.ts listMacs).
-  machines(self: string, keep: (ip: string) => boolean): Machine[] {
-    const out: Machine[] = [];
+  machines(self: string, keep: (ip: string) => boolean): Node[] {
+    const out: Node[] = [];
     for (const [name, f] of [...this.found].reverse()) {
       if (advertBase(name).toLowerCase() === self.toLowerCase()) continue;
       const ip = f.addresses.find(keep);
