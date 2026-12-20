@@ -107,14 +107,15 @@ func TestAnotherProcessByItsToken(t *testing.T) {
 		nc.Process.Kill()
 		t.Fatal(err)
 	}
-	token := PeerToken(conn)
-	conn.Close()
+	defer conn.Close()
+	token := PeerToken(conn) // conn stays open: nc exits when it closes
 	if token == nil {
 		nc.Process.Kill()
 		t.Fatal("no token")
 	}
 	path, err := CodeOf(token, "anchor apple")
 	team, teamErr := CodeOf(token, TeamRequirement)
+	conn.Close()
 	nc.Process.Kill()
 	nc.Wait()
 	if err != nil || path != "/usr/bin/nc" {
