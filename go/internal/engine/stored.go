@@ -1,6 +1,9 @@
 package engine
 
-import "slices"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // StoredModel is what the shell writes to disk: the stored dimensions only. Facts, peers' reads and items'
 // progress are left out.
@@ -88,13 +91,11 @@ func sameMachine(a, b *Machine) bool {
 	if a == b {
 		return true
 	}
-	if !eqp(a.CodeSince, b.CodeSince) || !slices.Equal(a.Told, b.Told) || (a.Told == nil) != (b.Told == nil) {
-		return false
-	}
 	x, y := *a, *b
-	x.CodeSince, x.Told, x.Read = nil, nil, nil
-	y.CodeSince, y.Told, y.Read = nil, nil, nil
-	return x == y
+	x.Read, y.Read = nil, nil
+	p, _ := json.Marshal(&x)
+	q, _ := json.Marshal(&y)
+	return bytes.Equal(p, q) && (a.Told == nil) == (b.Told == nil)
 }
 
 func sameInstall(a, b *InstallRec) bool {

@@ -163,6 +163,7 @@ jobs:
           bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
           export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
           cd go
+          "$bin/go" test -count=1 -run '^$' -gcflags=-e ./...
           "$bin/go" vet ./...
           bad=$("$bin/gofmt" -l .)
           [ -z "$bad" ] || { "$bin/gofmt" -d .; echo "::error::not gofmt'd: $bad"; exit 1; }
