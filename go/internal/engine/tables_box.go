@@ -70,7 +70,7 @@ func told(c *Ctx, p *Machine) {
 		if i.Reason != "" {
 			c.push(Effect{Do: "notify", Text: say("item.ended-there", "mac", p.Name, "id", i.ID, "state", i.State, "reason", ReasonText(i.Reason, p.Name, p.Name))})
 		} else {
-			c.push(Effect{Do: "notify", Text: say("item.ended-there-plain", "mac", p.Name, "id", i.ID, "state", i.State, "reason", "")})
+			c.push(Effect{Do: "notify", Text: say("item.ended-there-plain", "mac", p.Name, "id", i.ID, "state", i.State)})
 		}
 	}
 	if len(fresh) > 0 {

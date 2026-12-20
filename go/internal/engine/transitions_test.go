@@ -82,15 +82,15 @@ func installedBox(t *testing.T) *box {
 	return b
 }
 
-func (b *box) submit(id string) {
+// submit sends a job: it starts in the same step when it can (W6 runs in the tick rounds every step ends with).
+func (b *box) submit(id string, rows ...string) Result {
 	b.t.Helper()
-	b.ok(Event{Type: "submit", By: b.me(), Item: &ItemSpec{ID: id, Kind: "linux", Shape: "job", MemoryGB: 8}}, "W2")
+	return b.ok(Event{Type: "submit", By: b.me(), Item: &ItemSpec{ID: id, Kind: "linux", Shape: "job", MemoryGB: 8}}, append([]string{"W2"}, rows...)...)
 }
 
 func TestAJobRunsToDone(t *testing.T) {
 	b := installedBox(t)
-	b.submit("job-1")
-	r := b.tick(0, "W6")
+	r := b.submit("job-1", "W6")
 	if r.Effects[0].Do != "start-item" || b.m.Items.At("job-1").VM != "tb-job-1" {
 		t.Fatalf("W6 asked %+v", r.Effects)
 	}
@@ -110,13 +110,14 @@ func TestAJobRunsToDone(t *testing.T) {
 
 func TestWaitingCancelledAndStartFailed(t *testing.T) {
 	b := installedBox(t)
+	b.ok(Event{Type: "pause", By: b.me()}, "A1")
 	b.submit("a")
 	b.ok(Event{Type: "cancel", By: b.me(), ID: "a"}, "W7")
 	if b.m.Items.At("a").State != "cancelled" {
 		t.Fatal("not cancelled")
 	}
-	b.submit("b")
-	b.tick(0, "W6")
+	b.ok(Event{Type: "resume", By: b.me(), Generation: ptr(b.m.Admission.Generation)}, "A4")
+	b.submit("b", "W6")
 	b.ok(Event{Type: "item-start-failed", ID: "b", Reason: "vm", Why: ptr("no image")}, "W9")
 	b.ok(Event{Type: "cleaned-up", ID: "b"}, "W12")
 	if it := b.m.Items.At("b"); it.State != "failed" || it.Reason != "no image" {
@@ -126,8 +127,7 @@ func TestWaitingCancelledAndStartFailed(t *testing.T) {
 
 func TestSilenceIsNeverSuccess(t *testing.T) {
 	b := installedBox(t)
-	b.submit("quiet")
-	b.tick(0, "W6")
+	b.submit("quiet", "W6")
 	b.tick(START_MS+1, "W9")
 	if e := b.m.Items.At("quiet").Ending; e == nil || e.To != "failed" || e.Reason != "prestart" {
 		t.Fatalf("ending %+v", e)
@@ -147,8 +147,7 @@ func TestAPausedMacStartsNothing(t *testing.T) {
 	if b.m.Items.At("held").State != "waiting" {
 		t.Fatal("a paused Mac started work")
 	}
-	b.ok(Event{Type: "resume", By: b.me()}, "A4")
-	b.tick(0, "W6")
+	b.ok(Event{Type: "resume", By: b.me(), Generation: ptr(b.m.Admission.Generation)}, "A4", "W6")
 }
 
 func TestOnlyAPairedMacMaySend(t *testing.T) {
