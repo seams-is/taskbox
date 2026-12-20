@@ -215,7 +215,7 @@ describe("taskbox exec", () => {
     expect(await box.cli(["offer", "vm,host"])).toBe(0);
     here.out.length = 0;
     expect(await cli(fm, here, ["exec", "box", "--", "echo", "hi"])).toBe(0);
-    expect(box.logs).toContainEqual(expect.stringMatching(/^a host job from mac-a runs here: task_[0-9a-f]+$/));
+    expect(box.logs).toContainEqual(expect.stringMatching(/^notice: a host job from mac-a runs here: task_[0-9a-f]+$/));
     expect(box.logs.join("\n")).not.toContain("echo hi");
   }, 30_000);
 });

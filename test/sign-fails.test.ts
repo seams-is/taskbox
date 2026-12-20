@@ -50,7 +50,7 @@ describe("a sign that fails", () => {
 
   test("a sent message is unsent, with the key's words", async () => {
     const { a, log } = await failingSigns();
-    expect(await a.agent.send("the-box", "status", {})).toEqual({ ok: false, unsent: true, why: DIDNT });
+    expect(await a.agent.send(id("the-box"), "status", {})).toEqual({ ok: false, unsent: true, why: DIDNT });
     closeLog(log);
   });
 

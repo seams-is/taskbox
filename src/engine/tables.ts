@@ -660,7 +660,7 @@ const itemRows: Row[] = [
       // Told to stop already (GitHub jobs off, Quit, a pause): the job GitHub handed it in the meantime isn't taken.
       const unwanted = w.ending ?? warmUnwanted(c.m);
       if (unwanted) return unwanted;
-      if (c.m.settings.offers.noSecrets && e.repoUsesSecrets) return say("item.warm-no-secrets");
+      if (c.m.settings.offers.noSecrets && (e.repoUsesSecrets || e.item.secrets)) return say("item.warm-no-secrets");
       return ID.test(e.item.id) ? undefined : say("item.warm-bad-id");
     },
     run: (c) => {

@@ -497,6 +497,9 @@ describe("Item", () => {
     const ns = installed({ ...ALL_OFFERS, noSecrets: true });
     ns.ok({ type: "warm-wanted", vm: "warm-1", kind: "linux", memoryGB: 8 });
     expect(ns.ok({ type: "warm-took-job", vm: "warm-1", repoUsesSecrets: true, item: { id: "gh-4", kind: "linux", shape: "job", memoryGB: 0 } }).fired).toEqual(["W16.x(gh-4)"]);
+    // A job that says it uses secrets isn't taken either, whatever the repository says (the random walk found it).
+    ns.ok({ type: "warm-wanted", vm: "warm-2", kind: "linux", memoryGB: 8 });
+    expect(ns.ok({ type: "warm-took-job", vm: "warm-2", repoUsesSecrets: false, item: { id: "gh-5", kind: "linux", shape: "job", memoryGB: 0, secrets: true } }).fired).toEqual(["W16.x(gh-5)"]);
   });
 
   test("W16.x: a job handed to a warm VM told to stop, or under an id already here, isn't taken", () => {
