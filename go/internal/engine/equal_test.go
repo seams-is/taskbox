@@ -74,6 +74,23 @@ func TestEqualToTypeScript(t *testing.T) {
 		count[r.Fn]++
 		want := r.Out
 		got, gotModel, err := replay(r, model)
+		if _, undecodable := err.(badEvent); undecodable && r.Fn == "step" {
+			// An event Go can't read at all is refused where it's read (stage 2's boundary): TypeScript must
+			// have refused it too, and kept the model.
+			var o struct {
+				Refused *Refusal        `json:"refused"`
+				Model   json.RawMessage `json:"model"`
+			}
+			json.Unmarshal(want, &o)
+			_, in := model(r.Args[0])
+			_, kept := model(o.Model)
+			if o.Refused == nil || differ(in, kept) != "" {
+				t.Errorf("line %d: Go can't read the event %.300s, which TypeScript took", line, r.Args[1])
+				bad[r.Fn]++
+			}
+			count["step (unreadable, refused)"]++
+			continue
+		}
 		if err != nil {
 			t.Errorf("line %d %s: %v", line, r.Fn, err)
 			bad[r.Fn]++
@@ -153,6 +170,9 @@ func arg[T any](raw json.RawMessage) T {
 	return v
 }
 
+// badEvent: an event that isn't one Go can read.
+type badEvent struct{ error }
+
 type stepContext struct {
 	Prev    json.RawMessage `json:"prev"`
 	Now     int64           `json:"now"`
@@ -173,7 +193,10 @@ func replay(r record, model func(json.RawMessage) (*Model, json.RawMessage)) (ou
 	switch r.Fn {
 	case "step":
 		in, _ := model(a[0])
-		e := arg[Event](a[1])
+		var e Event
+		if err := json.Unmarshal(a[1], &e); err != nil {
+			return nil, nil, badEvent{err}
+		}
 		res := Step(in, &e, arg[int64](a[2]))
 		m, _ = json.Marshal(res.Model)
 		v = res
@@ -325,7 +348,7 @@ func tablesNow() any {
 	return map[string]any{"rows": rows, "reach": REACH_TRANSITIONS, "capacity": CAPACITY_TRANSITIONS, "health": HEALTH_TRANSITIONS, "invariants": invs, "codes": CODES}
 }
 
-// differ says where two JSON values differ, or "". Members whose value is null, false or "" count as missing
+// differ says where two JSON values differ, or "". Members whose value is null, false, "" or {} count as missing
 // (TypeScript leaves out what Go writes as its zero), numbers compare as numbers, and the order of a model's items,
 // services, warm VMs and machines must match.
 func differ(want, got json.RawMessage) string {
@@ -355,6 +378,9 @@ func norm(v any) any {
 			} else {
 				x[k] = n
 			}
+		}
+		if len(x) == 0 {
+			return nil
 		}
 		return x
 	case []any:

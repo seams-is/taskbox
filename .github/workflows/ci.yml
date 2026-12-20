@@ -171,9 +171,10 @@ jobs:
           third=$("$bin/go" list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^github.com/seams-is/taskbox/go' || true)
           echo "dependencies: $((modules - 1)) modules beside taskbox's own, $("$bin/go" list -deps -f '{{if .Standard}}x{{end}}' ./... | grep -c x) std packages"
           [ "$modules" = 1 ] && [ -z "$third" ] || { echo "::error::taskbox's Go takes the standard library only: $third"; exit 1; }
-          "$bin/go" test -race -count=1 -v ./...
-          # The hot paths without the race detector, beside Bun's on the same models and runner.
-          "$bin/go" test -count=1 -v -run TestBenchStepTick ./internal/engine | grep 'bench:'
+          "$bin/go" test -race -count=1 -v -skip 'TestEqualToTypeScript|TestBench' ./...
+          # The engine runs one step at a time, so its equality and hot paths run without the race detector: the
+          # bench beside Bun's, on the same models and runner.
+          "$bin/go" test -count=1 -v -run 'TestEqualToTypeScript|TestBench' ./internal/engine
       - name: Built twice, from two places with empty caches, the same bytes
         shell: bash
         run: |

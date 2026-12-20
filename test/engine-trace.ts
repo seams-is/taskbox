@@ -132,6 +132,7 @@ function trace(file: string): void {
       return t;
     };
     const { small, big } = models;
+    depth++; // nothing the engine calls inside is recorded while it is timed
     const tick = { type: "tick" } as const;
     const bun = {
       tick200: best(() => orig.step!(small.model, tick, small.now)),
@@ -140,6 +141,7 @@ function trace(file: string): void {
       view2000: best(() => orig.view!(big.model, big.now)),
       stored2000: best(() => JSON.stringify(orig.stored!(big.model))),
     };
+    depth--;
     writeFileSync(`${file}.bench.json`, JSON.stringify({ ...models, bun }));
   });
 }
