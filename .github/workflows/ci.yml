@@ -203,8 +203,15 @@ jobs:
         run: |
           set -euo pipefail
           files=$(cat test/go-agent-files.txt | sed 's|^|test/|; s|$|.test.ts|')
-          TASKBOX_GO_AGENT="$RUNNER_TEMP/taskbox-testhooks" bun test --timeout 60000 --preload ./test/setup.ts --preload ./test/go-agent.ts $files 2>&1 | tee "$RUNNER_TEMP/go-agent.txt"
+          count="$RUNNER_TEMP/go-agent-count.jsonl"
+          : > "$count"
+          TASKBOX_GO_AGENT="$RUNNER_TEMP/taskbox-testhooks" TASKBOX_GO_AGENT_COUNT="$count" bun test --timeout 60000 --preload ./test/setup.ts --preload ./test/go-agent.ts $files 2>&1 | tee "$RUNNER_TEMP/go-agent.txt"
           ! grep -Eq '^ *[1-9][0-9]* skip' "$RUNNER_TEMP/go-agent.txt" || { echo "::error::agent tests skipped under the Go agent"; exit 1; }
+          # The whole background process (service.ts startShell, the e2e tests) keeps the TypeScript agent until
+          # service.ts is ported; every other agent a test makes is a Go one.
+          read -r go bun < <(bun -e 'let g=0,b=0;for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const c=JSON.parse(l);g+=c.go;b+=c.bun}console.log(g,b)' "$count")
+          echo "parity: $(echo "$files" | wc -w | tr -d ' ') test files made $go Go agents; $bun agents made by service.ts stayed TypeScript"
+          [ "$go" -ge 200 ] || { echo "::error::the agent's tests made only $go Go agents: test/go-agent.ts isn't in Agent's place"; exit 1; }
       # A Go Mac and a TypeScript Mac on the two ends of the peer protocol, both ways (test/go-peer.test.ts): the Go
       # side is go/cmd/peertest, which signs with an in-memory key and is never shipped.
       - name: A Go Mac and a TypeScript Mac talk, both ways

@@ -40,6 +40,5 @@ sign-fails
 telemetry
 status-size
 space
-work-real
 work
 pair-grants

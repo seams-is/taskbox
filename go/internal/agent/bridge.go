@@ -4,6 +4,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -755,6 +757,20 @@ func (b *bridge) dispatch(fn string, args []json.RawMessage) (v any, err error) 
 		}
 		a.Model = &m
 		return nil, nil
+	case "set-model-at":
+		var m engine.Model
+		if err := setAt(a.Model, &m, args); err != nil {
+			return nil, err
+		}
+		a.Model = &m
+		return nil, nil
+	case "set-shell-at":
+		var sh ShellRecord
+		if err := setAt(a.Shell, &sh, args); err != nil {
+			return nil, err
+		}
+		a.Shell = &sh
+		return nil, nil
 	case "shell":
 		return a.Shell, nil
 	case "set-shell":
@@ -1112,4 +1128,160 @@ func sentObj(s Sent) js.Obj {
 		}
 	}
 	return o
+}
+
+// setAt is a test's write into the model or shell record, by path: the value at path set (or deleted), the rest as
+// it was.
+func setAt(from any, into any, args []json.RawMessage) error {
+	root, err := orderedTree(js.Marshal(from))
+	if err != nil {
+		return err
+	}
+	path := arg[[]string](args, 0)
+	var v any
+	if r := rawArg(args, 1); r != nil {
+		if v, err = orderedTree(r); err != nil {
+			return err
+		}
+	}
+	del := arg[bool](args, 2)
+	if len(path) == 0 {
+		return errors.New("go-agent: a write with no path")
+	}
+	if root, err = writeAt(root, path, v, del); err != nil {
+		return err
+	}
+	b, err := json.Marshal(root)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, into)
+}
+
+// writeAt gives node with the value at path set or deleted; an array grows by one at its end, and its length is
+// what its items make it.
+func writeAt(node any, path []string, v any, del bool) (any, error) {
+	k := path[0]
+	switch c := node.(type) {
+	case *oObj:
+		if len(path) == 1 {
+			if del {
+				c.del(k)
+			} else {
+				c.set(k, v)
+			}
+			return c, nil
+		}
+		next, err := writeAt(c.vals[k], path[1:], v, del)
+		c.set(k, next)
+		return c, err
+	case []any:
+		if k == "length" && len(path) == 1 {
+			if n, ok := v.(json.Number); ok {
+				if i, err := n.Int64(); err == nil && int(i) <= len(c) {
+					return c[:int(i)], nil
+				}
+			}
+			return c, nil
+		}
+		i, err := strconv.Atoi(k)
+		if err != nil || i < 0 || i > len(c) {
+			return c, fmt.Errorf("go-agent: no %s in the path %v", k, path)
+		}
+		if i == len(c) {
+			c = append(c, nil)
+		}
+		if len(path) == 1 {
+			if del {
+				c[i] = nil
+			} else {
+				c[i] = v
+			}
+			return c, nil
+		}
+		next, err := writeAt(c[i], path[1:], v, del)
+		c[i] = next
+		return c, err
+	}
+	return node, fmt.Errorf("go-agent: no %s to write under", k)
+}
+
+// oObj is a JSON object that keeps its keys' order, as the model's maps do (a test's write mustn't reorder them).
+type oObj struct {
+	keys []string
+	vals map[string]any
+}
+
+func (o *oObj) set(k string, v any) {
+	if _, ok := o.vals[k]; !ok {
+		o.keys = append(o.keys, k)
+	}
+	o.vals[k] = v
+}
+
+func (o *oObj) del(k string) {
+	if _, ok := o.vals[k]; ok {
+		delete(o.vals, k)
+		o.keys = slices.DeleteFunc(o.keys, func(x string) bool { return x == k })
+	}
+}
+
+func (o *oObj) MarshalJSON() ([]byte, error) {
+	var b []byte
+	b = append(b, '{')
+	for i, k := range o.keys {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		kb, _ := json.Marshal(k)
+		vb, err := json.Marshal(o.vals[k])
+		if err != nil {
+			return nil, err
+		}
+		b = append(append(append(b, kb...), ':'), vb...)
+	}
+	return append(b, '}'), nil
+}
+
+// orderedTree reads JSON with each object's keys kept in order.
+func orderedTree(raw []byte) (any, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var read func() (any, error)
+	read = func() (any, error) {
+		t, err := d.Token()
+		if err != nil {
+			return nil, err
+		}
+		switch t {
+		case json.Delim('{'):
+			o := &oObj{vals: map[string]any{}}
+			for d.More() {
+				kt, err := d.Token()
+				if err != nil {
+					return nil, err
+				}
+				v, err := read()
+				if err != nil {
+					return nil, err
+				}
+				o.set(kt.(string), v)
+			}
+			_, err := d.Token()
+			return o, err
+		case json.Delim('['):
+			a := []any{}
+			for d.More() {
+				v, err := read()
+				if err != nil {
+					return nil, err
+				}
+				a = append(a, v)
+			}
+			_, err := d.Token()
+			return a, err
+		}
+		return t, nil
+	}
+	return read()
 }

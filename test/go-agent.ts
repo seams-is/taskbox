@@ -7,7 +7,7 @@
 // test's world stands still while the Go agent works, and goes on once the agent's loop is quiet: what settle() gives
 // a TypeScript agent. So the same tests, with the same expectations, pass for both.
 import { afterAll, mock } from "bun:test";
-import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import * as real from "../src/shell/agent.ts";
 import type { AgentDeps } from "../src/shell/agent.ts";
@@ -16,6 +16,7 @@ import { onLog } from "../src/shell/work/folder.ts";
 
 const bin = process.env.TASKBOX_GO_AGENT;
 const live = new Set<Proc>();
+const counts = { go: 0, bun: 0 };
 // TASKBOX_GO_AGENT_ERRS: a folder for each Go agent's stderr (a hang's dump goes there on SIGUSR1)
 const errs = process.env.TASKBOX_GO_AGENT_ERRS;
 let procs = 0;
@@ -24,6 +25,7 @@ if (bin) {
   mock.module(join(import.meta.dir, "..", "src", "shell", "agent.ts"), () => ({ ...real, Agent: GoAgent }));
   afterAll(() => {
     for (const p of live) p.close();
+    if (process.env.TASKBOX_GO_AGENT_COUNT) appendFileSync(process.env.TASKBOX_GO_AGENT_COUNT, `${JSON.stringify(counts)}\n`);
   });
 }
 
@@ -197,41 +199,70 @@ class Proc {
 const targets = new WeakMap<object, object>();
 if (bin) {
   const clone = globalThis.structuredClone;
-  globalThis.structuredClone = ((v: unknown, o?: StructuredSerializeOptions) => clone(v && typeof v === "object" ? (targets.get(v) ?? v) : v, o)) as typeof clone;
+  // Deep: a test's own object may hold a part of the model (a spread of it, say).
+  const plain = (v: unknown, seen = new Map<object, unknown>()): unknown => {
+    if (!v || typeof v !== "object") return v;
+    const t = targets.get(v) ?? v;
+    if (seen.has(t)) return seen.get(t);
+    if (Array.isArray(t)) {
+      const out: unknown[] = [];
+      seen.set(t, out);
+      for (const x of t) out.push(plain(x, seen));
+      return out;
+    }
+    if (Object.getPrototypeOf(t) !== Object.prototype) return t;
+    const out: Record<string, unknown> = {};
+    seen.set(t, out);
+    for (const [k, x] of Object.entries(t)) out[k] = plain(x, seen);
+    return out;
+  };
+  globalThis.structuredClone = ((v: unknown, o?: StructuredSerializeOptions) => clone(plain(v), o)) as typeof clone;
 }
-function writable<T extends object>(root: T, save: (v: T) => void): T {
-  const wrap = (o: object): object => {
+// Each write goes back as its path and value alone, so a part read before another write doesn't put back what
+// that write changed.
+function writable<T extends object>(root: T, set: (path: string[], v: unknown, del: boolean) => void): T {
+  const wrap = (o: object, path: string[]): object => {
     const p = new Proxy(o, {
       get(t, k) {
         const v = Reflect.get(t, k);
-        return v && typeof v === "object" ? wrap(v) : v;
+        return v && typeof v === "object" && typeof k === "string" ? wrap(v, [...path, k]) : v;
       },
       set(t, k, v) {
         Reflect.set(t, k, v);
-        save(root);
+        set([...path, String(k)], plainOf(v), false);
         return true;
       },
       deleteProperty(t, k) {
         Reflect.deleteProperty(t, k);
-        save(root);
+        set([...path, String(k)], null, true);
         return true;
       },
     });
     targets.set(p, o);
     return p;
   };
-  return wrap(root) as T;
+  return wrap(root, []) as T;
 }
+const plainOf = (v: unknown) => (v && typeof v === "object" ? JSON.parse(JSON.stringify(targets.get(v) ?? v)) : v);
 
 // The Go agent, as the tests see an Agent.
 export class GoAgent {
-  readonly p: Proc;
+  readonly p!: Proc;
   private timers = new Map<number, () => void>();
   private nextTimer = 0;
   private watchers = new Map<number, () => void>();
-  readonly ctx: ExecutorCtx;
+  readonly ctx!: ExecutorCtx;
 
   constructor(readonly d: AgentDeps) {
+    // The whole background process (service.ts startShell, the e2e tests) needs the agent's ticker and peer hooks
+    // in this process: it keeps the TypeScript agent until service.ts is ported too, and the count says so. Only
+    // startShell gives an agent update (its Sparkle check); no test's own agent has one.
+    if (d.update !== undefined) {
+      counts.bun++;
+      // biome-ignore lint/correctness/noConstructorReturn: the TypeScript agent in this one's place
+      return new real.Agent(d) as unknown as GoAgent;
+    }
+    counts.go++;
     this.p = new Proc(this);
     this.ctx = {
       now: () => this.p.call("ctx.now") as number,
@@ -245,7 +276,7 @@ export class GoAgent {
       log: (l, level, attrs) => void this.p.call("ctx.log", l, level ?? "info", attrs ?? null),
     } as ExecutorCtx;
     this.p.call("new", {
-      paths: d.paths, self: d.self, pid: d.pid ?? process.pid, version: d.version, key: d.key.key, now: d.clock.now(), has: this.has(),
+      paths: d.paths, self: d.self, pid: process.pid, version: d.version, key: d.key.key, now: d.clock.now(), has: this.has(),
       executors: d.executors.map((x) => ({ name: x.name, handles: [...x.handles] })),
     });
   }
@@ -260,20 +291,20 @@ export class GoAgent {
 
   syncFn(fn: string, args: unknown[]): unknown {
     const d = this.d;
-    const a = args as never[];
+    const a = (i: number) => args[i] as never;
     switch (fn) {
       case "after": {
         const id = ++this.nextTimer;
-        this.timers.set(id, d.clock.after(a[0], () => (this.timers.delete(id), this.p.fire(id))));
+        this.timers.set(id, d.clock.after(a(0), () => (this.timers.delete(id), this.p.fire(id))));
         return id;
       }
       case "cancel":
-        this.timers.get(a[0])?.();
-        return void this.timers.delete(a[0]);
+        this.timers.get(a(0))?.();
+        return void this.timers.delete(a(0));
       case "log":
-        return a.length > 2 ? d.log(a[0], a[1], a[2]) : d.log(a[0], a[1]);
+        return args.length > 2 ? d.log(a(0), a(1), a(2)) : d.log(a(0), a(1));
       case "notify":
-        return d.notify(a[0]);
+        return d.notify(a(0));
       case "person":
         return d.person?.() ?? null;
       case "handover":
@@ -281,53 +312,53 @@ export class GoAgent {
       case "stats":
         return d.stats!();
       case "appStats":
-        return d.appStats!(a[0]) ?? null;
+        return d.appStats!(a(0)) ?? null;
       case "restartDue":
         return d.restartDue?.() ?? "";
       case "restart":
         return d.restart!();
       case "tls":
-        return d.transport.tls?.(a[0]) === true;
+        return d.transport.tls?.(a(0)) === true;
       case "exec.takes": {
-        const x = d.executors[a[0]]!;
-        return x.takes ? x.takes(a[1], this.ctx) : true;
+        const x = d.executors[a(0)]!;
+        return x.takes ? x.takes(a(1), this.ctx) : true;
       }
       case "onLog":
         // The lines are written here (folder.ts appendLog): the Go agent hears each, as an Agent's onLog would.
-        return void onLog(a[0], () => queueMicrotask(() => this.p.closed || this.p.call("logWritten", a[0])));
+        return void onLog(a(0), () => queueMicrotask(() => this.p.closed || this.p.call("logWritten", a(0))));
       case "watched":
-        return this.watchers.get(a[0])?.();
+        return this.watchers.get(a(0))?.();
     }
     throw new Error(`go-agent: the Go agent asked for ${fn} at once, which this harness doesn't serve`);
   }
 
   async asyncFn(fn: string, args: unknown[]): Promise<unknown> {
     const d = this.d;
-    const a = args as never[];
-    const exec = (): Executor => d.executors[a[0]]!;
+    const a = (i: number) => args[i] as never;
+    const exec = (): Executor => d.executors[a(0)]!;
     const report = (f: unknown) => void this.p.call("apply-later", f);
     switch (fn) {
       case "sign":
-        return d.key.sign(a[0], a[1]);
+        return d.key.sign(a(0), a(1));
       case "facts":
         return d.host.facts();
       case "boot":
         return d.host.boot();
       case "post":
-        return d.transport.post(a[0], a[1], a[2], a[3] ?? undefined);
+        return d.transport.post(a(0), a(1), a(2), a(3) ?? undefined);
       case "hello": {
         let saw: (string | null)[] | undefined;
-        const v = await d.transport.hello(a[0], a[1], (cert, at) => void (saw = [cert ?? null, at]));
+        const v = await d.transport.hello(a(0), a(1), (cert, at) => void (saw = [cert ?? null, at]));
         return { v, ...(saw ? { saw } : {}) };
       }
       case "upload":
-        return d.transport.upload(a[0], a[1], a[2], a[3], a[4] ?? undefined);
+        return d.transport.upload(a(0), a(1), a(2), a(3), a(4) ?? undefined);
       case "download":
-        return d.transport.download(a[0], a[1], a[2], a[3], a[4] ?? undefined);
+        return d.transport.download(a(0), a(1), a(2), a(3), a(4) ?? undefined);
       case "probe":
-        return d.transport.probe ? d.transport.probe(a[0], a[1]) : "open";
+        return d.transport.probe ? d.transport.probe(a(0), a(1)) : "open";
       case "exec.handle":
-        return exec().handle(a[1], this.ctx);
+        return exec().handle(a(1), this.ctx);
       case "exec.alive":
         return exec().alive(this.ctx);
       case "exec.halt":
@@ -337,11 +368,11 @@ export class GoAgent {
       case "exec.vms":
         return exec().vms ? exec().vms!() : [];
       case "lifecycle.handle":
-        return d.lifecycle.handle(a[0], report);
+        return d.lifecycle.handle(a(0), report);
       case "lifecycle.plan":
         return d.lifecycle.plan ? d.lifecycle.plan() : null;
       case "connect":
-        return d.connect!(a[0], report);
+        return d.connect!(a(0), report);
       case "update":
         return d.update!();
       case "about":
@@ -349,14 +380,14 @@ export class GoAgent {
       case "otlpFetch": {
         const f = d.otlpFetch ?? (fetch as unknown as NonNullable<AgentDeps["otlpFetch"]>);
         try {
-          const r = await f(a[0], { method: "POST", headers: { "Content-Type": "application/json" }, body: a[1], signal: new AbortController().signal, redirect: "error" });
+          const r = await f(a(0), { method: "POST", headers: { "Content-Type": "application/json" }, body: a(1), signal: new AbortController().signal, redirect: "error" });
           return { status: r.status, retryAfter: r.headers.get("Retry-After") ?? "", body: (await r.text()).slice(0, 64 * 1024) };
         } catch (x) {
           return { err: (x as Error).message };
         }
       }
       case "panicked":
-        throw new Error(`go-agent: the Go agent hit a bug: ${a[0]}`);
+        throw new Error(`go-agent: the Go agent hit a bug: ${a(0)}`);
     }
     throw new Error(`go-agent: the Go agent asked for ${fn}, which this harness doesn't serve`);
   }
@@ -367,13 +398,13 @@ export class GoAgent {
     return this.d.clock.now();
   }
   get model(): real.Agent["model"] {
-    return writable(this.p.call("model") as real.Agent["model"], (m) => void this.p.call("set-model", m));
+    return writable(this.p.call("model") as real.Agent["model"], (path, v, del) => void this.p.call("set-model-at", path, v, del));
   }
   set model(m: real.Agent["model"]) {
     this.p.call("set-model", m);
   }
   get shell(): real.Agent["shell"] {
-    return writable(this.p.call("shell") as real.Agent["shell"], (s) => void this.p.call("set-shell", s));
+    return writable(this.p.call("shell") as real.Agent["shell"], (path, v, del) => void this.p.call("set-shell-at", path, v, del));
   }
   set shell(s: real.Agent["shell"]) {
     this.p.call("set-shell", s);
