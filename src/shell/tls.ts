@@ -1,5 +1,5 @@
 // TLS on the direct path (direct.ts): this machine's TLS key, a self-signed certificate for it, and the statement
-// that binds the certificate to the device key. Plain TLS 1.2+ with a P-256 key and SSHSIG, so any OS can do the same.
+// that binds the certificate to the device key. TLS 1.3 with a P-256 key and SSHSIG, so any OS can do the same.
 //
 // The TLS key is software, in a 0600 file beside the device key: the TLS stack can't use a hardware key. What makes it
 // this machine's is the device key's signature over a statement naming the certificate, sent in /v1/hello and in a
@@ -19,6 +19,15 @@ import { signatureKey, signsInProcess, SK } from "./sshsig.ts";
 export const TLS_NS = "taskbox-tls";
 export const TLS_FILE = "tls.pem"; // in the device key's folder (store.ts paths.key)
 export const CERT_MAX = 4096; // a certificate's DER bytes: this one is about 400
+
+// The key exchange, on both sides: TLS 1.3 with only the hybrid post-quantum group X25519MLKEM768, so a recorded
+// session can't be opened later by a quantum computer. Both ends are taskbox on the same Bun, so there is no
+// classical fallback: a client offering only X25519 is refused. Bun hands ecdhCurve to BoringSSL's
+// SSL_CTX_set1_groups_list (bun-usockets openssl.c); its own tls options take the version as a number, node:tls
+// (peek) as a name.
+export const GROUP = "X25519MLKEM768";
+const KEX = { ecdhCurve: GROUP, minVersion: 0x0304 };
+export const serverTls = (id: TlsIdentity) => ({ key: id.key, cert: id.cert, ...KEX });
 
 export interface TlsIdentity {
   key: string; // PEM, PKCS#8
@@ -169,7 +178,7 @@ const raw = (c: PeerCertificate | undefined): Buffer | undefined => (c && Buffer
 // whose statement then binds it to a device key before anything is sent that matters.
 export function peek(ip: string, port: number, signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
-    const s = connect({ host: ip, port, rejectUnauthorized: false });
+    const s = connect({ host: ip, port, rejectUnauthorized: false, ecdhCurve: GROUP, minVersion: "TLSv1.3" });
     const done = (f: () => void) => {
       signal.removeEventListener("abort", stop);
       s.destroy();
@@ -199,6 +208,7 @@ export function pinnedSession(ca: string, want: string): Session {
   const w = Buffer.from(want, "base64");
   return new FetchSession({
     tls: {
+      ...KEX,
       ca: pemOf(ca),
       // Replaces the name check (the certificate names no host): only the pinned certificate passes.
       checkServerIdentity: (_host, cert) => (raw(cert)?.equals(w) ? undefined : new Error(say("tls.not-pinned"))),

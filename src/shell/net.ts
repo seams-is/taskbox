@@ -12,7 +12,7 @@ import type { Clock } from "./clock.ts";
 import type { Agent, Transport } from "./agent.ts";
 import { BODY_MAX, type Envelope, PEER_PORT } from "./wire.ts";
 import { OUTPUTS_MAX, sizeText, SOURCE_MAX } from "./limits.ts";
-import { peek, Pinned, type TlsIdentity } from "./tls.ts";
+import { peek, Pinned, serverTls, type TlsIdentity } from "./tls.ts";
 
 // A signed message that travels beside bytes rides in this header, as base64url JSON.
 export const ENVELOPE_HEADER = "x-taskbox-envelope";
@@ -137,7 +137,7 @@ export function serve(agent: Agent, o: { hostname: string; port?: number; allow:
   return Bun.serve({
     port: o.port ?? PEER_PORT,
     hostname: o.hostname,
-    ...(o.tls ? { tls: { key: o.tls.key, cert: o.tls.cert } } : {}),
+    ...(o.tls ? { tls: serverTls(o.tls) } : {}),
     // A job's code can be large; every other body is read with BODY_MAX (textOf), and code only after its
     // signed message checks (agent.receiveUpload).
     maxRequestBodySize: SOURCE_MAX + BODY_MAX,
