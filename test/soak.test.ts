@@ -10,19 +10,25 @@ import { join } from "node:path";
 
 const LONG = process.env.TASKBOX_SOAK === "1";
 // The heap grows for about the first 35 turns (warm-up), then holds: samples after WARM count.
-const TURNS = LONG ? 1000 : 60;
+const TURNS = LONG ? 1000 : 100;
 const WARM = LONG ? 200 : 40;
 const SAMPLE = LONG ? 10 : 1;
-// The heap is a sawtooth, rising 10-20 KB a turn for tens of turns before a drop, so the short soak's 20 turns
-// hold it only to a loose slope and catch a big leak (100 items kept a watch line); the long soak holds it to
-// 2 KB a turn and catches three items a watch line. Today, short: the slope 4-9 KB a turn, the leak 170-275 KB.
-// Long (1,000 turns): the heap 9 MB, its slope 110-120 B a turn, the leak's 7.3-7.7 KB; resident 55-90 MB from
-// sample to sample, its halves' medians 3 MB down to 5 MB up (the short soak's within 3.4 MB when quiet), the leak's 9-17 MB.
-const HEAP_SLOPE = LONG ? 2_000 : 50_000;
-const LEAK = LONG ? 3 : 100;
-// Resident memory is checked only in the long soak. In the short one, with its 20 samples, CI's runner (all test files
-// at once, memory compressed and paged) showed it up 10.7 and 11.6 MB with the heap flat (slope -23 KB a turn): that
-// is the machine, not the agent, and the heap's slope already fails a leak (170-275 KB a turn against 50 KB).
+// The heap's growth a turn: the median over every pair of samples LAG turns apart. LAG spans the agent's timers
+// (its 15 s peer read and 20 s observe; in the long soak its 60 s heartbeat too), so a leak that grows only on one
+// of them still moves every pair. After warm-up the heap (after a full collection) is flat but for steps of up to
+// 1.6 MB, up or down, at a random turn, and now and then a climb of about 300 KB a turn for eight turns before a
+// drop. Those move only the pairs across them; the medians of each half, the check before, moved by up to 150 KB a
+// turn in the short soak and 3.7 KB in the long one, failing clean runs. The short soak's 60 samples (20 before)
+// keep a climb to a minority of pairs.
+// Measured on taskbox's own test VMs, under full CPU load: short (100 turns, 60 runs), clean 0.5-4.5 KB a turn,
+// the leak (100 items kept a watch line) 239-240 KB; long (17 runs), clean 0-250 B a turn, one item kept a watch
+// line 3.1-3.2 KB, three 7.5-7.8 KB. In CI's long soak resident memory's halves' medians moved 5.6 MB down to
+// 4.2 MB up, clean or leaking.
+const LAG = LONG ? 20 : 4;
+const HEAP_SLOPE = LONG ? 1_000 : 50_000;
+const LEAK = LONG ? 1 : 100;
+// Resident memory is checked only in the long soak. In the short one CI's runner (all test files at once, memory
+// compressed and paged) showed it up 10.7 and 11.6 MB with the heap flat: that is the machine, not the agent.
 const RSS_RISE = LONG ? 10e6 : Infinity;
 // Today a job's start-item comes about 60 ms after its submit in CI (median; 300-500 ms at most), in the same turn:
 // the engine's steps over the 5,000-item model and the saves, with no structuredClone since #214 (67 ms with it).
@@ -48,13 +54,9 @@ const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length % 2 ? s[s.length >> 1]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2;
 };
-// The heap's growth a turn, from its medians in the second half and the first of the samples (and the turns they
-// sit at): the heap also climbs about 1.3 MB over three or four samples and drops again, at a different turn on each
-// run, and a few samples caught in that move neither median, where they moved every pair's slope (Theil-Sen).
 const slope = (s: Sample[]) => {
-  const half = s.length >> 1;
-  const [a, b] = [s.slice(0, half), s.slice(half)];
-  return (median(b.map((x) => x.heap)) - median(a.map((x) => x.heap))) / (median(b.map((x) => x.turn)) - median(a.map((x) => x.turn)));
+  const k = LAG / SAMPLE;
+  return median(s.slice(k).map((b, i) => (b.heap - s[i]!.heap) / (b.turn - s[i]!.turn)));
 };
 
 // After warm-up: the heap's slope in bytes a turn, and how far resident memory rose from the first half to the second.
