@@ -51,7 +51,7 @@ check_caller() { # BIN ARCH: the caller check run on itself, as the signature sa
     if out=$(arch "-$2" "$1" self-test caller team 2>&1); then fail "an ad hoc build met taskbox's team requirement: $out"; fi
     grep -q 'OSStatus -67050' <<<"$out" || fail "the team requirement was refused, but not as errSecCSReqFailed: $out"
     echo "refused as it should be: $out"
-    arch "-$2" "$1" self-test caller "=identifier \"$(codesign --display "$1" 2>&1 | sed -n 's/^Identifier=//p')\""
+    arch "-$2" "$1" self-test caller "=identifier \"$(codesign --display --verbose=1 "$1" 2>&1 | sed -n 's/^Identifier=//p')\""
   fi
 }
 for a in "${archs[@]}"; do
