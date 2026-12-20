@@ -25,7 +25,7 @@ const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:lates
     const procs = realProcs(realClock);
     const root = tmp("serve-real-");
     const tartConfig = { bin: BIN, home, softnet: null, tartHome: join(home, ".tart") };
-    const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, state: join(root, "state"), noSecrets: () => false });
+    const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, hostClient: "/nonexistent/taskbox-host", state: join(root, "state"), noSecrets: () => false });
     const id = `svc-real-${realClock.now().toString(36)}`;
     const vm = `tb-${id}`;
     const marker = `hello from a taskbox service ${id}`;

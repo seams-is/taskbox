@@ -9,10 +9,10 @@ import { DISK_FLOOR_GB, KEPT_OUTPUT_MAX, LOG_MAX, OUTPUTS_MAX, SOURCE_MAX, STAGE
 import { realRun } from "../src/shell/run.ts";
 import { unpackInto } from "../src/shell/source.ts";
 import { Incoming, stagingProblem } from "../src/shell/upload.ts";
-import { appendLog, folderIn, NOTE, packOutputs } from "../src/shell/work/folder.ts";
+import { appendLog, folderIn, NOTE } from "../src/shell/work/folder.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { DEFAULT_IMAGES, IMAGES, oldImage, serveFolderProblem } from "../src/shell/work/order.ts";
-import { copyCapped, Kept, type Procs } from "../src/shell/work/proc.ts";
+import { copyCapped, Kept } from "../src/shell/work/proc.ts";
 import { Pulls } from "../src/shell/work/pull.ts";
 import { serveOrderOf } from "../src/shell/work/serve.ts";
 import { Tart } from "../src/shell/work/tart.ts";
@@ -136,12 +136,16 @@ describe("what a job prints and leaves", () => {
   });
 
   test("a host job's outputs past the limit are dropped, with the same words", async () => {
-    const dir = tmp("bounds-");
-    const f = folderIn(dir);
-    mkdirSync(join(f.src, "out"), { recursive: true });
-    const p = { run: async () => (writeFileSync(f.outputs, ""), truncateSync(f.outputs, OUTPUTS_MAX + 1), { exit: { code: 0 }, ok: true, stdout: "", stderr: "" }) } as unknown as Procs;
-    expect(await packOutputs(p, f, ["out"])).toBe("the outputs passed 2 GB, taskbox's limit, so none came back: leave less in out/, or compress it there first");
-    expect(existsSync(f.outputs)).toBe(false);
+    const r = rig();
+    r.items.set("h1", item("h1", { memoryGB: 1 }));
+    r.orders.set("h1", { command: ["make"], outputs: ["out"] });
+    r.mac.outputsBytes = OUTPUTS_MAX + 1;
+    const started = r.work.handle({ do: "start-item", id: "h1" });
+    await r.mac.advance(1_000);
+    await started;
+    await r.work.handle({ do: "clean-up", id: "h1" });
+    expect(r.work.outputs("h1")).toBeUndefined();
+    expect(readFileSync(r.work.logOf("h1"), "utf8")).toContain("taskbox: the outputs passed 2 GB, taskbox's limit, so none came back: leave less in out/, or compress it there first");
   });
 
   test("an item's log stops at its limit with one note saying so", () => {

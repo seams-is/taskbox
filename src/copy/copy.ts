@@ -94,8 +94,6 @@ export const COPY = {
   "person.declined": { kind: "fix", text: "not changed: {why}" },
   "person.no-reason": { kind: "label", text: "Taskbox said no" },
   "person.asking": { kind: "progress", text: "This needs you: Taskbox on {mac} asks for Touch ID or the Mac's password. Waiting for your answer there…" },
-  // A host job's own folders (work/folder.ts hostFolders).
-  "job.folder-not-private": { kind: "fix", text: "taskbox's folder {path} for this job isn't a folder only this account can open, so the job didn't start. Delete it, then run the job again." },
   // Setup's order (SETUP_AFTER): a step starts only after the ones before it.
   "setup.out-of-order": { kind: "bug", text: "setup tried its {step} step before {before} was finished. This is {BUG}." },
   // Setup's steps, by name, in the app and on the command line alike.

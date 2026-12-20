@@ -1,7 +1,7 @@
 // The work executors against a fake Mac: host jobs, VM jobs and sandboxes, warm runner VMs, the shared guard,
 // and what they report to the engine. test/work-real.test.ts runs one real Linux VM, by choice.
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installed } from "./engine-kit.ts";
 import { FakeClock, FakeHost, fakeStats, installed as installShell, Net, personDep, testKey } from "./shell-kit.ts";
@@ -17,7 +17,8 @@ import { netArgs, PUBLIC_DNS } from "../src/shell/work/tart.ts";
 import { LINUX_DNS, MACOS_DNS } from "../src/shell/work/vm.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync } from "node:fs";
-import { FakeVm, item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
+import { FakeVm, HOST_CLIENT, HOST_HOME, item, of, rig, SOFTNET, TART, types, UID } from "./work-fake.ts";
+import { EMPTY, PACK, PREPARE, WIPE } from "../src/shell/work/host.ts";
 import { tmp } from "./tmpclean.ts";
 
 // The code's archive as the submitting Mac sent it: in the item's own folder, with its size and hash.
@@ -28,7 +29,11 @@ const sent = (root: string, id: string, bytes = "tar") => {
 };
 
 describe("host jobs", () => {
-  test("a host job: code in, command as the box's user, logs streamed, exit as the result, outputs back", async () => {
+  // The job's own command, as the helper's client runs it; and each step that goes through the client.
+  const job = (r: ReturnType<typeof rig>) => r.mac.children.find((c) => c.o.argv[0] === HOST_CLIENT && c.o.argv[2] === "/bin/zsh");
+  const steps = (r: ReturnType<typeof rig>) => r.mac.argvs.filter((a) => a[0] === HOST_CLIENT && a[1] === "run" && a[2] !== "/bin/zsh").map((a) => a.slice(2));
+
+  test("a host job runs in the host-work account: code in, command, logs streamed, exit as the result, outputs back, its folder gone", async () => {
     const r = rig();
     r.items.set("h1", item("h1"));
     r.orders.set("h1", { source: sent(r.root, "h1"), command: ["render", "-b"], outputs: ["out/frame.png"], env: { SCENE: "a" } });
@@ -42,29 +47,35 @@ describe("host jobs", () => {
     expect(types(r)).toEqual(["item-up", "item-beat", "item-finished"]);
     expect(of(r, "item-finished")[0]!.result).toBe("exit 3");
     expect(r.lines).toEqual([["h1", "frame 1 done"]]);
-    const zsh = r.mac.argvs.find((a) => a[0] === "/bin/zsh")!;
-    expect(zsh.slice(0, 3)).toEqual(["/bin/zsh", "-l", "-c"]);
-    expect(zsh.slice(4)).toEqual(["taskbox", "render", "-b"]);
-    const child = r.mac.children.find((c) => c.o.argv[0] === "/bin/zsh")!;
-    expect(child.o.group).toBe(true);
-    expect(child.o.stdin).toContain("export SCENE='a'");
-    expect(r.mac.argvs).toContainEqual(["/usr/bin/tar", "-xf", join(r.root, "items", "h1", SOURCE_FILE), "-C", join(r.root, "items", "h1", "src")]);
-    mkdirSync(join(r.root, "items", "h1", "src", "out"), { recursive: true });
-    writeFileSync(join(r.root, "items", "h1", "src", "out", "frame.png"), "png");
+    const c = job(r)!;
+    expect(c.o.argv.slice(0, 5)).toEqual([HOST_CLIENT, "run", "/bin/zsh", "-l", "-c"]);
+    expect(c.o.argv.slice(6)).toEqual(["taskbox", "render", "-b"]);
+    expect([c.o.group, c.o.cwd]).toEqual([true, undefined]);
+    expect(c.o.stdin).toContain("export SCENE='a'");
+    expect(c.o.stdin).toContain(`export TASKBOX_WORK='${HOST_HOME}/jobs/h1/src'`);
+    expect(c.o.stdin).toContain(`export TMPDIR='${HOST_HOME}/jobs/h1/tmp/'`);
+    // Nothing of the job's is in taskbox's own folder: the code went in through the helper, as a stream.
+    const tar = r.mac.children.find((x) => x.o.argv[2] === "/usr/bin/tar")!;
+    expect(tar.o.argv.slice(2)).toEqual(["/usr/bin/tar", "-xf", "-", "-C", "jobs/h1/src"]);
+    expect(tar.o.stdin).toEqual({ file: join(r.root, "items", "h1", SOURCE_FILE) });
+    expect(existsSync(join(r.root, "items", "h1", "src"))).toBe(false);
     await r.work.handle({ do: "clean-up", id: "h1" });
     expect(types(r).at(-1)).toBe("cleaned-up");
     expect(r.work.outputs("h1")).toBe(join(r.root, "items", "h1", "outputs.tar"));
-    expect(existsSync(join(r.root, "items", "h1", "src"))).toBe(false);
+    expect(steps(r).map((a) => (a[0] === "/bin/sh" ? [a[1], a[2] === PREPARE ? "PREPARE" : a[2] === PACK ? "PACK" : a[2] === WIPE ? "WIPE" : a[2] === EMPTY ? "EMPTY" : a[2], ...a.slice(3)] : a))).toEqual([
+      ["-c", "PREPARE", "sh", "jobs/h1"],
+      ["/usr/bin/tar", "-xf", "-", "-C", "jobs/h1/src"],
+      ["-c", "PACK", "sh", "jobs/h1/src", "out/frame.png"],
+      ["-c", "WIPE", "sh", "jobs/h1"],
+      // The last host job ended: every host-work process goes, and its home is emptied.
+      ["/bin/kill", "-9", "-1"],
+      ["-c", "EMPTY"],
+    ]);
     expect(readFileSync(r.work.logOf("h1"), "utf8")).toContain("frame 1 done");
   });
 
-  test("host jobs that run at once each get their own working folder and TMPDIR, made fresh, and both go when it ends", async () => {
+  test("host jobs that run at once each get their own folder and TMPDIR; the home is emptied only once both end", async () => {
     const r = rig();
-    // A link planted where a job's tmp/ goes is replaced, never followed.
-    const elsewhere = tmp("elsewhere-");
-    writeFileSync(join(elsewhere, "keep"), "x");
-    mkdirSync(join(r.root, "items", "j2"), { recursive: true, mode: 0o700 });
-    symlinkSync(elsewhere, join(r.root, "items", "j2", "tmp"));
     for (const id of ["j1", "j2"]) {
       r.items.set(id, item(id));
       r.orders.set(id, { source: sent(r.root, id), command: ["build"] });
@@ -73,18 +84,12 @@ describe("host jobs", () => {
     await r.work.handle({ do: "start-item", id: "j1" });
     await r.work.handle({ do: "start-item", id: "j2" });
     await r.mac.advance(0);
-    const kids = r.mac.children.filter((c) => c.o.argv[0] === "/bin/zsh");
-    expect(kids).toHaveLength(2);
-    const where = kids.map((c) => ({ cwd: c.o.cwd, tmp: c.o.env?.TMPDIR, work: /TASKBOX_WORK='([^']+)'/.exec(String(c.o.stdin))?.[1] }));
-    expect(where).toEqual(["j1", "j2"].map((id) => ({ cwd: join(r.root, "items", id, "src"), tmp: join(r.root, "items", id, "tmp"), work: join(r.root, "items", id, "src") })));
-    for (const w of where) {
-      const st = lstatSync(w.tmp!);
-      expect([st.isDirectory(), st.isSymbolicLink(), (st.mode & 0o777).toString(8)]).toEqual([true, false, "700"]);
-    }
-    expect(readFileSync(join(elsewhere, "keep"), "utf8")).toBe("x");
-    for (const id of ["j1", "j2"]) await r.work.handle({ do: "clean-up", id });
-    for (const w of where) expect([existsSync(w.cwd!), existsSync(w.tmp!)]).toEqual([false, false]);
-    rmSync(elsewhere, { recursive: true, force: true });
+    const kids = r.mac.children.filter((c) => c.o.argv[2] === "/bin/zsh");
+    expect(kids.map((c) => [/TASKBOX_WORK='([^']+)'/.exec(String(c.o.stdin))?.[1], /TMPDIR='([^']+)'/.exec(String(c.o.stdin))?.[1]])).toEqual(["j1", "j2"].map((id) => [`${HOST_HOME}/jobs/${id}/src`, `${HOST_HOME}/jobs/${id}/tmp/`]));
+    await r.work.handle({ do: "clean-up", id: "j1" });
+    expect(steps(r).some((a) => a[0] === "/bin/kill")).toBe(false);
+    await r.work.handle({ do: "clean-up", id: "j2" });
+    expect(steps(r).filter((a) => a[0] === "/bin/kill")).toHaveLength(1);
   });
 
   test("a job that leaves no outputs says nothing about them: only asking for them says there are none", async () => {
@@ -92,12 +97,34 @@ describe("host jobs", () => {
     r.items.set("h3", item("h3"));
     r.orders.set("h3", { source: sent(r.root, "h3"), command: ["uname"], outputs: ["out"] });
     r.mac.commands.set("uname", (_a, c) => (c.line(STARTED), c.exit({ code: 0 })));
+    r.mac.hostOutputs = false;
     await r.work.handle({ do: "start-item", id: "h3" });
     await r.mac.advance(0);
     await r.work.handle({ do: "clean-up", id: "h3" });
     expect(readFileSync(r.work.logOf("h3"), "utf8")).not.toContain("out");
-    expect(r.logs.join("\n")).not.toContain("not made");
     expect(r.work.outputs("h3")).toBeUndefined();
+  });
+
+  test("with the helper not allowed in Login Items, or refusing, a host job fails before anything runs, saying what to do", async () => {
+    const r = rig();
+    r.items.set("a", item("a"));
+    r.orders.set("a", { command: ["x"] });
+    r.mac.helper = "unreachable";
+    await r.work.handle({ do: "start-item", id: "a" });
+    expect(of(r, "item-start-failed")).toEqual([{ type: "item-start-failed", id: "a", reason: "prestart" }]);
+    expect(readFileSync(r.work.logOf("a"), "utf8")).toContain(say("hostwork.unreachable"));
+    r.items.set("b", item("b"));
+    r.orders.set("b", { command: ["x"] });
+    r.mac.helper = { refused: "name-taken the-box-host" };
+    await r.work.handle({ do: "start-item", id: "b" });
+    expect(readFileSync(r.work.logOf("b"), "utf8")).toContain(say("hostwork.name-taken", { name: "the-box-host" }));
+    r.items.set("c", item("c"));
+    r.orders.set("c", { command: ["x"] });
+    r.mac.helper = "ok";
+    r.openHomes = ["/Users/someone"];
+    await r.work.handle({ do: "start-item", id: "c" });
+    expect(readFileSync(r.work.logOf("c"), "utf8")).toContain(say("hostwork.home-open", { path: "/Users/someone" }));
+    expect(job(r)).toBeUndefined();
   });
 
   test("a command that never starts is a failed launch, never Done, even with exit 0", async () => {
@@ -125,7 +152,7 @@ describe("host jobs", () => {
     r.orders.set("d", { command: ["x"], comand: ["y"] } as never);
     for (const id of ["a", "b", "c", "d"]) await r.work.handle({ do: "start-item", id });
     expect(of(r, "item-start-failed").map((e) => e.id)).toEqual(["a", "b", "c", "d"]);
-    expect(r.mac.argvs.some((a) => a[0] === "/bin/zsh")).toBe(false);
+    expect(r.mac.argvs.some((a) => a[0] === HOST_CLIENT)).toBe(false);
   });
 
   test("secrets reach the command on stdin, never its arguments, unless the box takes none", async () => {
@@ -133,7 +160,7 @@ describe("host jobs", () => {
     r.items.set("s", item("s"));
     r.orders.set("s", { command: ["x"], secrets: { TOKEN: "s3cret" } });
     await r.work.handle({ do: "start-item", id: "s" });
-    const c = r.mac.children.find((x) => x.o.argv[0] === "/bin/zsh")!;
+    const c = job(r)!;
     expect(c.o.stdin).toContain("TOKEN='s3cret'");
     expect(c.o.argv.join(" ")).not.toContain("s3cret");
     const n = rig();
@@ -157,8 +184,7 @@ describe("host jobs", () => {
     await r.mac.advance(15_000);
     expect(of(r, "item-over-limit")).toEqual([{ type: "item-over-limit", id: "m", reason: "memory" }]);
     await r.work.handle({ do: "clean-up", id: "m" });
-    const c = r.mac.children.find((x) => x.o.argv[0] === "/bin/zsh")!;
-    expect(c.killed[0]).toBe("TERM");
+    expect(job(r)!.killed[0]).toBe("TERM");
     expect(types(r)).not.toContain("item-finished");
     expect(types(r).at(-1)).toBe("cleaned-up");
   });
@@ -169,7 +195,7 @@ describe("host jobs", () => {
     r.orders.set("k", { command: ["long"] });
     r.mac.commands.set("long", (_a, c) => c.line(STARTED));
     await r.work.handle({ do: "start-item", id: "k" });
-    r.mac.children.find((x) => x.o.argv[0] === "/bin/zsh")!.exit({ signal: "KILL" });
+    job(r)!.exit({ signal: "KILL" });
     await r.mac.advance(0);
     expect(of(r, "item-lost")).toEqual([{ type: "item-lost", id: "k", reason: "process" }]);
     expect(types(r)).not.toContain("item-finished");
@@ -187,41 +213,42 @@ describe("host jobs", () => {
     expect(Math.max(...beats.map((b) => b.until))).toBe(1_800_000_000_000 + 3 * 60_000);
   });
 
-  test("a whole-Mac workspace with no command is up at once, and cleanup ends it", async () => {
+  test("a whole-Mac workspace with no command is up at once, needs no helper, and cleanup ends it", async () => {
     const r = rig();
+    r.mac.helper = "unreachable";
     r.items.set("ws", item("ws", { shape: "workspace", wholeMac: true }));
     r.orders.set("ws", { command: [] });
     await r.work.handle({ do: "start-item", id: "ws" });
     expect(types(r)).toEqual(["item-up", "item-beat"]);
     await r.work.handle({ do: "clean-up", id: "ws" });
     expect(types(r).at(-1)).toBe("cleaned-up");
+    expect(r.mac.argvs.some((a) => a[0] === HOST_CLIENT && a[1] === "run")).toBe(false);
   });
 
-  test("halt kills a running command's group, reports nothing, and leaves no record for recovery", async () => {
+  test("halt kills a running command's client, so the helper ends its group, and reports nothing", async () => {
     const r = rig();
     r.items.set("h3", item("h3"));
     r.orders.set("h3", { command: ["long"] });
     r.mac.commands.set("long", (_a, c) => c.line(STARTED));
     await r.work.handle({ do: "start-item", id: "h3" });
     await r.mac.advance(0);
-    const child = r.mac.children.find((c) => c.o.argv[0] === "/bin/zsh")!;
     const before = r.events.length;
     await r.work.host.halt();
     await r.mac.advance(0);
-    expect(child.killed).toEqual(["KILL"]);
+    expect(job(r)!.killed).toEqual(["KILL"]);
     expect(r.events.length).toBe(before);
-    expect(existsSync(join(r.root, "state", "host-pids", "h3.json"))).toBe(false);
   });
 
-  test("recovery ends a host command a crashed agent left running, checked by its start time", async () => {
+  test("after a restart, the first ask ends every host-work process and empties its home; with no helper, nothing", async () => {
     const r = rig();
-    const pids = join(r.root, "state", "host-pids");
-    mkdirSync(pids, { recursive: true });
-    writeFileSync(join(pids, "old.json"), JSON.stringify({ pid: 4321, lstart: "Fri Dec  4 10:00:00 2026" }));
-    writeFileSync(join(pids, "reused.json"), JSON.stringify({ pid: 4322, lstart: "Thu Dec  3 09:00:00 2026" }));
     expect(await r.work.alive()).toEqual([]);
-    expect(r.mac.argvs.filter((a) => a[0] === "/bin/kill")).toEqual([["/bin/kill", "-s", "KILL", "--", "-4321"]]);
-    expect(existsSync(join(pids, "old.json"))).toBe(false);
+    expect(steps(r).map((a) => a[0] === "/bin/sh" && a[2] === EMPTY ? "EMPTY" : a.join(" "))).toEqual(["/bin/kill -9 -1", "EMPTY"]);
+    expect(await r.work.alive()).toEqual([]);
+    expect(steps(r)).toHaveLength(2);
+    const n = rig();
+    n.mac.helper = "unreachable";
+    expect(await n.work.alive()).toEqual([]);
+    expect(steps(n)).toEqual([]);
   });
 });
 

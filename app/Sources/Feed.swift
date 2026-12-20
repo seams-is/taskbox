@@ -50,6 +50,7 @@ final class Feed {
     PairPopups.update(s)
     PersonAsks.update(s)
     PersonHandover.update(s)
+    HostHelper.update(s)
   }
 
   private func lost(_ p: Problem) {

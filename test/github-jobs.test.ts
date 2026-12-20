@@ -11,10 +11,11 @@ import { lifecycle } from "../src/shell/lifecycle.ts";
 import { API, PERMISSIONS } from "../src/shell/setup/github-app.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { Guard } from "../src/shell/work/guard.ts";
+import { HostWork } from "../src/shell/work/hostwork.ts";
 import { GITHUB_MAX_MINUTES, jobHasSecrets, RUNNER_POLL_MS, VmExecutor } from "../src/shell/work/vm.ts";
 import { Tart } from "../src/shell/work/tart.ts";
 import { FakeClock, FakeHost, fakeStats, installed, memoryKey, Net, OFFERS, personDep, testKey } from "./shell-kit.ts";
-import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
+import { FakeMac, HOST_CLIENT, SOFTNET, TART, UID } from "./work-fake.ts";
 import { tmp } from "./tmpclean.ts";
 
 const APP_ID = 4242;
@@ -97,7 +98,7 @@ async function box(o: { noSecrets?: boolean } = {}) {
   const hub = new GithubHub({ sys: { now: () => clock.now(), sleep: (ms) => clock.sleep(ms), timeout: (ms) => clock.timeout(ms), fetch: (u, i) => fetch(u.replace(API, g.url), i), key: memoryKey() }, support: dir, log: (l) => logs.push(l) });
   const tart = new Tart(mac, { bin: TART, home: "/Users/builder", softnet: SOFTNET });
   const offers = { ...OFFERS, github: true, noSecrets: !!o.noSecrets };
-  const vm = new VmExecutor({ procs: mac, guard: new Guard({ procs: mac, tart, uid: UID }), tart, state: join(dir, "work"), noSecrets: () => offers.noSecrets }, hub);
+  const vm = new VmExecutor({ procs: mac, guard: new Guard({ procs: mac, tart, uid: UID }), tart, host: new HostWork(mac, HOST_CLIENT), state: join(dir, "work"), noSecrets: () => offers.noSecrets }, hub);
   const paths = pathsFor(dir, join(dir, "state"));
   const host = new FakeHost();
   const agent = new Agent({

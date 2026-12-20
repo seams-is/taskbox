@@ -459,7 +459,7 @@ var INVARIANTS = []Invariant{
 		}
 		return ""
 	}},
-	{N: 22, Name: "Whole-Mac work is never in taskbox's own account", Check: func(m *Model, c *StepContext) string {
+	{N: 22, Name: "No work runs in taskbox's own account", Check: func(m *Model, c *StepContext) string {
 		w := m.Settings.WholeMac
 		if a := m.Install.Account; w != nil && (w.UID == m.Self.UID || (a != nil && w.UID == a.UID)) {
 			return say("invariant.whole-mac-own", "name", w.Name)

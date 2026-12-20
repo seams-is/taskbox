@@ -28,13 +28,27 @@ const home = userInfo().homedir;
 const BIN = process.env.TASKBOX_TART ?? join(home, ".tart/bin/tart.app/Contents/MacOS/tart");
 const IMAGE = process.env.TASKBOX_REAL_IMAGE ?? "ghcr.io/cirruslabs/ubuntu:latest";
 
+// A stand-in for the helper's client: runs as this account, in a home of its own, as the helper would as host work.
+function standIn(root: string): { client: string; home: string } {
+  const home = join(root, "host-home");
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const client = join(root, "taskbox-host");
+  writeFileSync(
+    client,
+    `#!/bin/sh\nH='${home}'\ncase "$1" in\nstatus) echo "here-host $(/usr/bin/id -u) $H 0"; exit 0 ;;\nrun) shift; printf '\\001taskbox-host pid %s\\n' $$ >&2; cd "$H" || exit 212; umask 077; exec /usr/bin/env -i HOME="$H" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 "$@" ;;\nesac\nexit 2\n`,
+    { mode: 0o755 },
+  );
+  return { client, home };
+}
+
 function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
   const procs = realProcs(realClock);
   const root = tmp("work-real-");
+  const hw = standIn(root);
   const tartConfig = { bin: BIN, home, softnet: null, tartHome: join(home, ".tart") };
   const events: Fact[] = [];
   const lines: string[] = [];
-  const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, state: join(root, "state"), noSecrets: () => false, onLine: (_i, l) => lines.push(l) });
+  const x = workExecutors({ procs, tart: tartConfig, uid: userInfo().uid, hostClient: hw.client, state: join(root, "state"), noSecrets: () => false, onLine: (_i, l) => lines.push(l) });
   const ctx: ExecutorCtx = {
     now: () => realClock.now(),
     item: (id) => items[id],
@@ -52,7 +66,7 @@ function setup(items: Record<string, Item>, orders: Record<string, WorkOrder>) {
   const until = async (id: string, types: Fact["type"][], ms: number) => {
     for (let w = 0; w < ms && !events.some((e) => "id" in e && e.id === id && types.includes(e.type)); w += 250) await realClock.sleep(250);
   };
-  return { procs, root, events, lines, ctx, until, tart: new Tart(procs, tartConfig), ...x };
+  return { procs, root, home: hw.home, events, lines, ctx, until, tart: new Tart(procs, tartConfig), ...x };
 }
 
 const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item => ({ id, kind, shape: "job", memoryGB, state: "starting", from: "here", queuedAt: 0, since: 0, ran: false, ...(vm ? { vm } : {}) });
@@ -105,7 +119,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
   }
   expect(s.events.filter((e) => e.type !== "item-beat").map((e) => `${e.type} ${"id" in e ? e.id : ""}`)).toEqual(["item-up ok", "item-finished ok", "cleaned-up ok", "item-start-failed gone", "cleaned-up gone"]);
   expect(s.events.find((e) => e.type === "item-finished")).toMatchObject({ result: "exit 4" });
-  expect(s.lines).toContain(`got it's here in ${join(s.root, "ok", "src")}`);
+  expect(s.lines).toContain(`got it's here in ${join(s.home, "jobs", "ok", "src")}`);
 });
 
 // The whole path for real: the CLI over the agent's socket places a Linux job, the background process
@@ -117,7 +131,7 @@ const it = (id: string, kind: Item["kind"], memoryGB: number, vm?: string): Item
     const dir = mkdtempSync("/tmp/tb-real-");
     const paths = pathsFor(dir, join(dir, "state"));
     const logs: string[] = [];
-    const x = workExecutors({ procs: realProcs(realClock), tart: { bin: BIN, home, softnet: null }, uid: userInfo().uid, state: join(paths.dir, "work"), noSecrets: () => false });
+    const x = workExecutors({ procs: realProcs(realClock), tart: { bin: BIN, home, softnet: null }, uid: userInfo().uid, hostClient: standIn(dir).client, state: join(paths.dir, "work"), noSecrets: () => false });
     const host = Object.assign(new FakeHost(), {
       name: async () => "real-box",
       macos: async () => 26,

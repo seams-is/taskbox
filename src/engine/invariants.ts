@@ -258,9 +258,10 @@ export const INVARIANTS: { n: number; name: string; timed?: true; check: Check }
     },
   },
   {
-    // Whole-Mac work is for a separate account the person chose here, never the one taskbox runs as; and whole-Mac
-    // work is taken only once there is one.
-    n: 22, name: "Whole-Mac work is never in taskbox's own account",
+    // No work runs in the account taskbox runs as. Host jobs run in the hidden host-work account, through the helper
+    // (src/shell/work/hostwork.ts), which the engine never sees; whole-Mac work is for a separate account the person
+    // chose here, never taskbox's, and is taken only once there is one.
+    n: 22, name: "No work runs in taskbox's own account",
     check: (m, c) => {
       const w = m.settings.wholeMac;
       if (w && (w.uid === m.self.uid || w.uid === m.install.account?.uid)) return say("invariant.whole-mac-own", { name: w.name });

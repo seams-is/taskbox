@@ -469,7 +469,7 @@ export class VmExecutor implements Executor {
   }
 
   private async fetchOutputs(run: VmRun, paths: string[]): Promise<void> {
-    // Only the paths the job made go into the archive; the rest are left out quietly (folder.ts packOutputs).
+    // Only the paths the job made go into the archive; the rest are left out quietly (as host.ts pack).
     const script = [
       'cd "$1" || exit 1',
       "shift",
