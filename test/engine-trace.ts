@@ -58,7 +58,7 @@ function trace(file: string): void {
   // Which arguments are models, and whether the answer is or holds one.
   const MODEL_ARGS: Record<string, number[]> = { step: [0], stored: [0], migrate: [1], status: [0], view: [0], waitingFor: [0], history: [0], offerRows: [0], capacity: [0], health: [0], checkInvariants: [0], checkLoaded: [0], quitEnds: [0], place: [0], warmUnwanted: [0] };
   const MODEL_OUT: Record<string, "self" | "model"> = { step: "model", create: "self", migrate: "self" };
-  const FNS = [...Object.keys(MODEL_ARGS), "create", "headline", "peerHeadline", "peerOffers", "progressText", "reach", "checkTables", "pairingGrant", "spaced", "unpairEnds", "machineId", "personId", "exportProblem", "progressProblem", "reasonText", "computedTransition"];
+  const FNS = [...Object.keys(MODEL_ARGS), "create", "headline", "peerHeadline", "peerOffers", "progressText", "reach", "checkTables", "pairingGrant", "spaced", "unpairEnds", "machineId", "personId", "exportProblem", "stuckText", "progressProblem", "reasonText", "computedTransition"];
 
   let depth = 0;
   const record = (fn: string, args: unknown[], out: unknown) => {

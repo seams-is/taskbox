@@ -151,6 +151,12 @@ func loweredText(mac string, low []Lowered) string {
 
 const EXPORT_URL_MAX = 2048
 
+// ExportProblem is exportProblem, for the CLI, which checks an endpoint before it sends it.
+func ExportProblem(endpoint string) string { return exportProblem(endpoint) }
+
+// StuckText is what check job-stuck says of the jobs it names, for the CLI.
+func StuckText(ids []string) string { return stuckText(ids) }
+
 // exportProblem is why an OTLP endpoint isn't one taskbox sends to, or "": an http or https base URL only, with no
 // name, password, query or fragment.
 func exportProblem(endpoint string) string {
