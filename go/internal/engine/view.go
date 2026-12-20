@@ -138,7 +138,10 @@ const (
 	PAGE_MAX   = 200
 )
 
-func newest[T interface{ since() int64; id() string }](a, b T) int {
+func newest[T interface {
+	since() int64
+	id() string
+}](a, b T) int {
 	switch {
 	case a.since() != b.since():
 		return sign(float64(b.since() - a.since()))

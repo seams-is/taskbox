@@ -163,9 +163,9 @@ jobs:
           bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
           export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
           cd go
+          "$bin/go" vet ./...
           bad=$("$bin/gofmt" -l .)
           [ -z "$bad" ] || { "$bin/gofmt" -d .; echo "::error::not gofmt'd: $bad"; exit 1; }
-          "$bin/go" vet ./...
           modules=$("$bin/go" list -m all | wc -l | tr -d ' ')
           third=$("$bin/go" list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^github.com/seams-is/taskbox/go' || true)
           echo "dependencies: $((modules - 1)) modules beside taskbox's own, $("$bin/go" list -deps -f '{{if .Standard}}x{{end}}' ./... | grep -c x) std packages"

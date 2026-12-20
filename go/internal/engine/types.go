@@ -28,26 +28,26 @@ var (
 	CONNECTING  = []string{"waiting-for-browser", "created"}
 	OFFER_TYPES = []string{"vm", "host", "github"}
 	// The states an offer may be in.
-	OFFER_STATES   = []string{"waiting-for-setup", "active", "error", "paused"}
-	WORK_KINDS     = []string{"macos", "linux", "host"}
+	OFFER_STATES    = []string{"waiting-for-setup", "active", "error", "paused"}
+	WORK_KINDS      = []string{"macos", "linux", "host"}
 	JOB_STEP_STATES = []string{"doing", "done", "failed", "skipped", "stopped"}
-	SERVICE_EXITS  = []string{"cloudflare-quick", "cloudflare-named"}
-	CHECKS         = []string{"tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck", "tls-key"}
+	SERVICE_EXITS   = []string{"cloudflare-quick", "cloudflare-named"}
+	CHECKS          = []string{"tailscale", "github", "softnet", "disk", "disk-hard", "memory", "macos", "clock", "person-key", "person-handover", "taskbox-memory", "app-memory", "job-stuck", "tls-key"}
 	// The steps each setup step comes after (row SU, invariant 21).
 	SETUP_AFTER = map[string][]string{"installer": {}, "offers": {"installer"}, "account": {"offers"}, "whole-mac": {"account"}, "checks": {"whole-mac"}, "tailscale": {"checks"}, "agent": {"tailscale"}, "pair": {"agent"}}
 	EFFECTS     = []string{"open-setup", "announce", "unregister-agent", "delete-own-files", "run-removal", "notify", "tell", "start-item", "clean-up", "start-service", "close-service", "force-stop", "stop-vm", "start-warm", "delete-stale-runners", "show-code", "remove-folder", "connect-github", "log", "log-bug"}
 )
 
 const (
-	STEPS_MAX       = 100
-	STEP_NAME_MAX   = 80
-	QUEUED_MAX      = 100
+	STEPS_MAX        = 100
+	STEP_NAME_MAX    = 80
+	QUEUED_MAX       = 100
 	VM_MEMORY_MIN_GB = 1
 )
 
-func IsFinal(s string) bool       { return s == "done" || s == "failed" || s == "cancelled" }
-func IsActive(s string) bool      { return s == "starting" || s == "running" || s == "ending" }
-func IsOpenService(s string) bool { return s != "closed" && s != "failed" }
+func IsFinal(s string) bool          { return s == "done" || s == "failed" || s == "cancelled" }
+func IsActive(s string) bool         { return s == "starting" || s == "running" || s == "ending" }
+func IsOpenService(s string) bool    { return s != "closed" && s != "failed" }
 func has(xs []string, x string) bool { return slices.Contains(xs, x) }
 
 // SENDERS: who may send each command, the one list may() checks. owner: only this machine; trusted: the owner or
@@ -334,16 +334,16 @@ type Warm struct {
 }
 
 type StatusItem struct {
-	ID      string `json:"id"`
-	State   string `json:"state"`
-	From    string `json:"from"`
-	Kind    string `json:"kind"`
-	Reason  string `json:"reason,omitempty"`
-	Step    string `json:"step,omitempty"`
-	N       *int64 `json:"n,omitempty"`
+	ID      string   `json:"id"`
+	State   string   `json:"state"`
+	From    string   `json:"from"`
+	Kind    string   `json:"kind"`
+	Reason  string   `json:"reason,omitempty"`
+	Step    string   `json:"step,omitempty"`
+	N       *int64   `json:"n,omitempty"`
 	Percent *float64 `json:"percent,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Private bool   `json:"private,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Private bool     `json:"private,omitempty"`
 }
 
 type StatusService struct {
@@ -499,21 +499,21 @@ type Facts struct {
 
 // FactsPatch is a facts event's part of Facts: each field given replaces this Mac's.
 type FactsPatch struct {
-	VMs        *[]VM      `json:"vms,omitempty"`
-	RamGB      *float64   `json:"ramGB,omitempty"`
-	Failing    *[]string  `json:"failing,omitempty"`
-	Stuck      *[]string  `json:"stuck,omitempty"`
-	Beat       *Beat      `json:"beat,omitempty"`
-	Restarts   *Restarts  `json:"restarts,omitempty"`
-	Network    *Network   `json:"network,omitempty"`
-	Cut        *Cut       `json:"cut,omitempty"`
-	CutOff     *[]Sleep   `json:"cutOff,omitempty"`
-	Sleeps     *bool      `json:"sleeps,omitempty"`
-	FileVault  *bool      `json:"fileVault,omitempty"`
-	Disk       *Disk      `json:"disk,omitempty"`
-	Quitting   *bool      `json:"quitting,omitempty"`
-	Restarting *bool      `json:"restarting,omitempty"`
-	Slept      *[]Sleep   `json:"slept,omitempty"`
+	VMs        *[]VM     `json:"vms,omitempty"`
+	RamGB      *float64  `json:"ramGB,omitempty"`
+	Failing    *[]string `json:"failing,omitempty"`
+	Stuck      *[]string `json:"stuck,omitempty"`
+	Beat       *Beat     `json:"beat,omitempty"`
+	Restarts   *Restarts `json:"restarts,omitempty"`
+	Network    *Network  `json:"network,omitempty"`
+	Cut        *Cut      `json:"cut,omitempty"`
+	CutOff     *[]Sleep  `json:"cutOff,omitempty"`
+	Sleeps     *bool     `json:"sleeps,omitempty"`
+	FileVault  *bool     `json:"fileVault,omitempty"`
+	Disk       *Disk     `json:"disk,omitempty"`
+	Quitting   *bool     `json:"quitting,omitempty"`
+	Restarting *bool     `json:"restarting,omitempty"`
+	Slept      *[]Sleep  `json:"slept,omitempty"`
 }
 
 func (f Facts) apply(p *FactsPatch) Facts {
@@ -571,15 +571,15 @@ func (f Facts) apply(p *FactsPatch) Facts {
 
 // Model is one machine's whole state. Facts are observed and never stored.
 type Model struct {
-	Self      Self              `json:"self"`
-	Install   InstallRec        `json:"install"`
-	Admission AdmissionRec      `json:"admission"`
-	Items     Map[*Item]        `json:"items"`
-	Services  Map[*Service]     `json:"services"`
-	Warm      Map[*Warm]        `json:"warm"`
-	Machines  Map[*Machine]     `json:"machines"`
-	Settings  Settings          `json:"settings"`
-	Facts     Facts             `json:"facts"`
+	Self      Self          `json:"self"`
+	Install   InstallRec    `json:"install"`
+	Admission AdmissionRec  `json:"admission"`
+	Items     Map[*Item]    `json:"items"`
+	Services  Map[*Service] `json:"services"`
+	Warm      Map[*Warm]    `json:"warm"`
+	Machines  Map[*Machine] `json:"machines"`
+	Settings  Settings      `json:"settings"`
+	Facts     Facts         `json:"facts"`
 	// extra: keys a model read from JSON had beside these (invariant 1 names them).
 	extra []string
 }

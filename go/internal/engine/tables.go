@@ -48,7 +48,7 @@ type Ctx struct {
 	s    *stepper
 }
 
-func (c *Ctx) push(fx ...Effect)                    { c.s.out = append(c.s.out, fx...) }
+func (c *Ctx) push(fx ...Effect)                     { c.s.out = append(c.s.out, fx...) }
 func (c *Ctx) cascade(id, key string, data *Cascade) { c.s.cascade(id, key, data) }
 
 type Row struct {
@@ -56,9 +56,9 @@ type Row struct {
 	Dim     string
 	On      []string
 	From    []string
-	To      string             // a state, or KEEP; "" when ToFn works it out
+	To      string              // a state, or KEEP; "" when ToFn works it out
 	ToFn    func(c *Ctx) string // the state, worked out as the row fires
-	Reaches []string           // every state ToFn may give
+	Reaches []string            // every state ToFn may give
 	Guard   func(c *Ctx) *Why
 	Run     func(c *Ctx)
 	// Idle: a row on time alone, which up to this time fires on no instance of the model a step was given.
@@ -222,7 +222,9 @@ func freshSetup() Setup {
 	return s
 }
 
-func freshNeeds() Needs { return Needs{Tools: NeedRec{State: "pending"}, Github: NeedRec{State: "pending"}} }
+func freshNeeds() Needs {
+	return Needs{Tools: NeedRec{State: "pending"}, Github: NeedRec{State: "pending"}}
+}
 
 // --- Install ---------------------------------------------------------------------------------------------
 
