@@ -221,7 +221,7 @@ describe("taskbox check MAC", () => {
     const { here, box } = await twoMacs(fm);
     const read = spyOn(here.agent, "readPeer");
     expect(await cli(fm, here, ["check", "box"])).toBe(0);
-    expect(read).toHaveBeenCalledWith("box");
+    expect(read).toHaveBeenCalledWith(box.agent.model.self.id);
     expect(here.out.at(-1)).toBe("box: every check passes.");
     box.stop();
     expect(await cli(fm, here, ["check", "box"])).toBe(1);

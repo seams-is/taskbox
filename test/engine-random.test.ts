@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { checkInvariants, type Event, type ItemSpec, type Model, type Result, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, stepScanningAll, stored, view, WORDS } from "../src/engine/index.ts";
 import { type Ctx, KEEP, type Row } from "../src/engine/tables.ts";
-import { ACCOUNT, ALL_OFFERS, BOX, H, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, S, installed, paired, KEY_BOX } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, BOX, H, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, S, installed, paired, KEY_BOX, WHOLE_MAC } from "./engine-kit.ts";
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -141,6 +141,16 @@ function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model,
     () => ({ type: "confirm-code", by: by(), peer: pick([MAC_B, MAC_C]), code: pick(["123456", "123456", "999999"]) }),
     () => ({ type: pick(["cancel-pairing", "unpair"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),
+    () => ({ type: "peer-told", peer: pick([MAC_B, MAC_C]), id: pick(ids), text: "exit 0" }),
+    () => ({ type: pick(["handover-due", "handover-taken"] as const), peer: pick([MAC_B, MAC_C]) }),
+    () => ({ type: "set-whole-mac", by: by(), ...(r() < 0.8 ? { account: WHOLE_MAC } : {}) }),
+    // Unpaired Macs pair again, so the walk keeps work coming from them.
+    () => ({ type: "pair-asked", ...machine(), code: "123456" }),
+    () => ({ type: "confirm-code", by: { machine: BOX, at: now, person: true }, peer: pick([MAC_B, MAC_C]), code: "123456" }),
+    // The box's own person starts most services, so they live long enough to be extended, closed and timed out.
+    () => ({ type: "serve", by: { machine: BOX, at: now, person: true }, service: serviceSpec() }),
+    () => ({ type: "serve", by: { machine: BOX, at: now, person: true }, service: serviceSpec() }),
+    () => ({ type: pick(["close", "extend"] as const), by: { machine: BOX, at: now, person: true }, id: svcIn("starting", "live"), forMs: pick([M, 30 * M, 2 * H]) }),
     () => ({ type: "peer-answered", peer: pick([MAC_B, MAC_C]), protocol: pick([1, 2, 2, 4]), status: { name: NAME_B, account: "x", version: "4.0.0", protocol: 2, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [], capacity: "busy", fullKinds: [], outsideVms: 0, items: [{ id: pick(ids), state: pick(["running", "done", "waiting"] as const), from: BOX, kind: "linux" }] } }),
     () => ({ type: "peer-heard", peer: pick([MAC_B, MAC_C]) }),
   ];
@@ -187,9 +197,9 @@ test.serial("random events never break an invariant", () => {
     expect(taken).toBeGreaterThan(300);
     expect(refused).toBeGreaterThan(0);
   }
-  // The walk reaches deep: most declared rows fire at least once.
+  // The walk reaches deep: most declared rows fire at least once (install's rows can't, from a Mac set up).
   const ids = new Set(ROWS.map((r) => r.id));
-  expect(fired.size / ids.size).toBeGreaterThan(0.8);
+  expect(fired.size / ids.size).toBeGreaterThan(0.75);
 }, 120_000);
 
 // The rows' per-round indexes and due times (engine.ts) change nothing: at every step of these walks, step fires

@@ -65,7 +65,7 @@ describe("Share health and logs", () => {
     fm.commands.set("says", (_a, c) => (c.err(STARTED), c.line("its own job's line"), c.exit({ code: 0 })));
     here.out.length = 0;
     expect(await cli(fm, here, ["exec", "box", "--", "says"])).toBe(0);
-    const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("exec-"))!;
+    const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("task_"))!;
     here.out.length = 0;
     expect(await cli(fm, here, ["job", "logs", id, "box"])).toBe(0);
     expect(here.out).toContain("its own job's line");
@@ -80,7 +80,7 @@ describe("Share health and logs", () => {
     expect(await cli(fm, box, ["offer", "vm,host,diagnostics"])).toBe(0);
     expect(box.agent.model.settings.offers.diagnostics).toBe(true);
     // Its status says so, and this Mac says it beside what box offers.
-    await here.agent.readPeer("box");
+    await here.agent.readPeer(box.agent.model.self.id);
     expect(here.agent.model.machines[box.agent.model.self.id]?.read?.status.diagnostics).toBe(true);
     expect(here.agent.view().peers.find((p) => p.name === "box")?.offers).toContain("Shares health and logs");
     box.out.length = 0;

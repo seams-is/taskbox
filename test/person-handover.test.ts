@@ -106,7 +106,7 @@ describe("the person key's handover", () => {
     const { b, c, old } = await updated((o, n) => signed(o, o.key, n.key));
     const mine = personKey();
     const r = await c.agent.remote(id("the-box"), { type: "hand-over", peer: id("mac-a"), old: old.key, new: mine.key, sig: old.signNow(handoverText(old.key, mine.key)) } as never);
-    expect(!r.ok && r.why).toBe(say("pair.handover-not-own", { mac: "mac-c", peer: id("mac-a") }));
+    expect(!r.ok && r.why).toBe(say("pair.handover-not-own", { mac: "mac-c", peer: "mac-a" }));
     expect(b.agent.model.machines[id("mac-a")]!.personKey).toBe(old.key);
   });
 
@@ -145,7 +145,7 @@ describe("the person key's handover", () => {
     expect(t.b.agent.model.machines[id("mac-a")]!.personKey).toBe(t.next.key);
 
     const u = await updated(() => ({ state: "due" }));
-    for (const p of ["the-box", "mac-c"]) u.a.agent.apply({ type: "peer-removed", peer: p });
+    for (const p of ["the-box", "mac-c"]) u.a.agent.apply({ type: "peer-removed", peer: id(p) });
     await u.a.agent.readPeers();
     expect(kept(u.dir)).toEqual([]);
   });

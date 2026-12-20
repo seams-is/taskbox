@@ -49,7 +49,7 @@ describe("lowering a safety setting needs the person here", () => {
       const caps = { ...a.agent.model.settings.caps, host: 4 };
       expect(await ask(sock, { op: "command", event: { type: "set-offers", offers: SAFE, caps } })).toMatchObject({ ok: false, code: "needs-person", why: expect.stringMatching(/^Raising host jobs at once to 4/) });
       // A caller's word that a person was there counts for nothing.
-      expect(await ask(sock, { op: "command", person: true, event: { type: "set-offers", by: { machine: id("box"), at: a.agent.now, person: true }, offers: { ...SAFE } } })).toMatchObject({ ok: false, code: "needs-person" });
+      expect(await ask(sock, { op: "command", person: true, event: { type: "set-offers", by: { machine: id("box"), at: a.agent.now, person: true }, offers: { ...SAFE, host: true } } })).toMatchObject({ ok: false, code: "needs-person" });
       expect(a.agent.model.settings.offers).toEqual(SAFE);
       expect(a.agent.model.settings.caps.host).toBe(1);
     });

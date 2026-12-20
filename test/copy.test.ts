@@ -135,7 +135,7 @@ describe("codes, not words", () => {
     const a = mac("mac-a", { clock, net: new Net() });
     const env = await seal(a.key, { kind: "status", from: id("mac-a"), to: id("mac-b"), at: clock.now(), body: {} });
     const code = (raw: unknown, o: { key?: string; now?: number } = {}) => {
-      const r = open(raw, "mac-b", o.now ?? clock.now(), () => ("key" in o ? o.key : a.key.key));
+      const r = open(raw, id("mac-b"), o.now ?? clock.now(), () => ("key" in o ? o.key : a.key.key));
       return r.ok ? "ok" : r.code;
     };
     expect(code(env)).toBe("ok");

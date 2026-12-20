@@ -3,7 +3,8 @@
 // person's yes, and takes nothing without it. Exit 0 when it does.
 import { readFileSync } from "node:fs";
 import { proofText } from "../src/shell/person.ts";
-import { FakeClock, id, installed, mac } from "../test/shell-kit.ts";
+import { machineId } from "../src/engine/index.ts";
+import { FakeClock, installed, mac } from "../test/shell-kit.ts";
 
 const [what, atText, pub, sigFile] = process.argv.slice(2);
 const at = Number(atText);
@@ -11,7 +12,8 @@ const clock = new FakeClock();
 // A fixed device key, so the text and the check name the same machine; this agent sends no message.
 const DEVICE = "taskbox-selftest-device";
 const m = mac("vm", { clock, key: { key: DEVICE, sign: async () => "" }, person: { key: pub ?? "", sign: async () => "" } });
-const p = { machine: id("vm"), on: id("vm"), action: "remove" as const, id: id("vm"), at };
+const vm = machineId(DEVICE);
+const p = { machine: vm, on: vm, action: "remove" as const, id: vm, at };
 if (what === "text") {
   process.stdout.write(proofText(p));
   process.exit(0);

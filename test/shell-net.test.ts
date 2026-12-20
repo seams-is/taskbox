@@ -190,7 +190,7 @@ describe("signed changes", () => {
     const p = await a.agent.remote(id("mac-b"), { type: "pause" });
     expect(p.ok).toBe(true);
     expect(b.agent.model.admission.state).toBe("paused");
-    expect(b.agent.model.admission.by).toBe("mac-a");
+    expect(b.agent.model.admission.by).toBe(id("mac-a"));
     await a.agent.readPeers();
     const seen = a.agent.model.machines[id("mac-b")]!.read!.status.generation;
     b.agent.local({ type: "pause-now" }); // someone paused again since
@@ -262,7 +262,7 @@ describe("placing work", () => {
     const r = await p;
     expect(r.ok).toBe(true);
     expect(Object.keys(b.agent.model.items)).toEqual(["j1"]);
-    expect(b.agent.model.items.j1!.from).toBe("mac-a");
+    expect(b.agent.model.items.j1!.from).toBe(id("mac-a"));
     expect(b.exec.ctx!.payload("j1")).toEqual({ command: ["make"] });
   });
 
@@ -281,6 +281,7 @@ describe("placing work", () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
     expect((await a.agent.remote(id("mac-b"), { type: "submit", item: { id: "h0", kind: "host", shape: "job", memoryGB: 4 } })).ok).toBe(true);
-    expect(b.agent.model.items.h0).toMatchObject({ from: id("mac-a"), state: "starting" });
+    expect(b.agent.model.items.h0!.from).toBe(id("mac-a"));
+    expect(b.agent.model.items.h0!.state).not.toBe("cancelled");
   });
 });

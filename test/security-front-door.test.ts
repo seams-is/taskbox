@@ -1,7 +1,7 @@
 // The front door between Macs (src/shell/peer.ts): what a device that isn't paired can make this Mac do, and
 // pairing's edges (an ask per address, Tailscale's name, a nonce that ran out, an offline Mac, a moved address).
 import { describe, expect, test } from "bun:test";
-import { confirm, FakeClock, installed, mac, Net, personKey, replyOf, settle, testKey, type Mac, id } from "./shell-kit.ts";
+import { confirm, FakeClock, installed, keyFor, mac, Net, personKey, replyOf, settle, testKey, type Mac, id } from "./shell-kit.ts";
 import { commit, seal, Seen } from "../src/shell/wire.ts";
 import { BUCKET_EVERY_MS, BUCKET_SIZE, Buckets, SignCap } from "../src/shell/peer.ts";
 import type { DeviceKey } from "../src/shell/keys.ts";
@@ -9,7 +9,7 @@ import { machineId } from "../src/engine/index.ts";
 
 // A device key that counts what it signs.
 function counting(): DeviceKey & { signs: number } {
-  const k = testKey();
+  const k = keyFor("the-box");
   const c = { key: k.key, signs: 0, sign: (m: string) => (c.signs++, k.sign(m)) };
   return c;
 }
