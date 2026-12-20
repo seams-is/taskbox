@@ -195,6 +195,16 @@ jobs:
           commands=$(bun -e 'const s=new Set();for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const a=JSON.parse(l).argv.filter((w)=>!w.startsWith("-"));const sub={vm:["list","stop"],job:["list","show","logs","wait","outputs","cancel","end"],pair:["cancel","confirm"],tls:["reset"]}[a[0]];s.add(a.slice(0,sub?.includes(a[1])?2:1).join(" ")||"(none)")}console.log([...s].sort().join(", "))' "$log")
           echo "parity: $(echo "$files" | wc -w | tr -d ' ') test files ran the Go CLI $runs times; commands: $commands"
           [ "$runs" -ge 200 ] || { echo "::error::the CLI's tests ran the Go CLI only $runs times: test/go-cli.ts isn't in main()'s place"; exit 1; }
+      # A Go Mac and a TypeScript Mac on the two ends of the peer protocol, both ways (test/go-peer.test.ts): the Go
+      # side is go/cmd/peertest, which signs with an in-memory key and is never shipped.
+      - name: A Go Mac and a TypeScript Mac talk, both ways
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
+          GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly "$bin/go" build -C go -o "$RUNNER_TEMP/peertest" ./cmd/peertest
+          TASKBOX_GO_PEERTEST="$RUNNER_TEMP/peertest" bun test --timeout 60000 test/go-peer.test.ts 2>&1 | tee "$RUNNER_TEMP/go-peer.txt"
+          ! grep -Eq '^ *[1-9][0-9]* skip' "$RUNNER_TEMP/go-peer.txt" || { echo "::error::test/go-peer.test.ts skipped tests: the Go side wasn't there"; exit 1; }
       - name: Built twice, from two places with empty caches, the same bytes
         shell: bash
         run: |
