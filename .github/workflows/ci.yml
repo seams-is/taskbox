@@ -142,28 +142,37 @@ jobs:
   # Developer ID and notarization half runs in the release run (release.yml, Go stage 0).
   go:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
+      # The Go engine must answer as the TypeScript one does: the engine's tests record every call they make of
+      # it (test/engine-trace.ts), and go/internal/engine/equal_test.go replays them all.
+      - uses: ./.github/actions/bun
+      - run: bun install --frozen-lockfile
+      - name: Record the TypeScript engine's answers to its own tests
+        run: TASKBOX_ENGINE_TRACE="$RUNNER_TEMP/engine-trace.jsonl" bun test --preload ./test/engine-trace.ts test/engine-*.test.ts
       - name: gofmt, vet, no dependencies, and the tests with the race detector
         shell: bash
         env:
           TASKBOX_REAL_SECURITY: "1"
         run: |
+          export TASKBOX_ENGINE_TRACE="$RUNNER_TEMP/engine-trace.jsonl"
           set -euo pipefail
           bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
           export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
           cd go
           bad=$("$bin/gofmt" -l .)
-          [ -z "$bad" ] || { echo "::error::not gofmt'd: $bad"; exit 1; }
+          [ -z "$bad" ] || { "$bin/gofmt" -d .; echo "::error::not gofmt'd: $bad"; exit 1; }
           "$bin/go" vet ./...
           modules=$("$bin/go" list -m all | wc -l | tr -d ' ')
           third=$("$bin/go" list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^github.com/seams-is/taskbox/go' || true)
           echo "dependencies: $((modules - 1)) modules beside taskbox's own, $("$bin/go" list -deps -f '{{if .Standard}}x{{end}}' ./... | grep -c x) std packages"
           [ "$modules" = 1 ] && [ -z "$third" ] || { echo "::error::taskbox's Go takes the standard library only: $third"; exit 1; }
           "$bin/go" test -race -count=1 -v ./...
+          # The hot paths without the race detector, beside Bun's on the same models and runner.
+          "$bin/go" test -count=1 -v -run TestBenchStepTick ./internal/engine | grep 'bench:'
       - name: Built twice, from two places with empty caches, the same bytes
         shell: bash
         run: |

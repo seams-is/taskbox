@@ -184,14 +184,14 @@ type Args<I extends Id> = [Slots<I>] extends [never] ? [] : [Record<Slots<I>, st
 const SLOT = /\{([A-Za-z]+)\}/g;
 
 // A request's event name as a person says it, for the refusals that name one in {type}.
-const PLAIN_VERB: Record<string, string> = {
+export const PLAIN_VERB: Record<string, string> = {
   "pause-now": "pause now",
   "set-offers": "change what this Mac offers",
   "set-whole-mac": "change the whole-Mac account",
   "set-export": "change where this Mac sends its health and log",
   "confirm-code": "confirm a pairing",
 };
-const VERB_SLOT = new Set<string>(["engine.here-only", "engine.cant-while", "engine.cant-while-pairing", "item.only-sender", "service.only-starter", "service.only-starter-or"]);
+export const VERB_SLOT = new Set<string>(["engine.here-only", "engine.cant-while", "engine.cant-while-pairing", "item.only-sender", "service.only-starter", "service.only-starter-or"]);
 const plainVerb = (type: string): string => PLAIN_VERB[type] ?? type.replace(/-/g, " ");
 
 // An entry's own "this is {BUG}", with what leads into it: dropped when a slot already says where to report
