@@ -18,6 +18,7 @@ e2e("two Macs pair over the CLI; a VM job placed on the box runs there and its r
 
   // Pairing: this Mac asks, both show one code, and each side's person types the code the other shows, in the app.
   const boxShows = async () => ((await ask(box.agent.d.paths.socket, { op: "view" })).pairing as { name: string; code: string }[]).find((p) => p.name === "mac-a")!.code;
+  await ask(box.agent.d.paths.socket, { op: "macs" }); // the box's person opens Add a Mac there
   expect(await here.cli(["pair", `127.0.0.1:${box.port}`])).toBe(0);
   const mine = /Code (\d{3}) (\d{3})/.exec(here.out.join("\n"))!.slice(1).join("");
   expect(await boxShows()).toBe(mine);

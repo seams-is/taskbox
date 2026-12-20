@@ -20,6 +20,7 @@ test.serial("every README example works", async () => {
   const here = mac("mac-a", { clock, net, exec: new JobExecutor() });
   const box = mac("mac-b", { clock, net, exec: new JobExecutor() });
   for (const m of [here, box]) await m.agent.start({ loop: false }), installed(m.agent);
+  box.agent.peers.openToPairing(); // its person has Add a Mac open
   const code = await repo();
   mkdirSync(join(code, "site"));
   const was = process.cwd();
