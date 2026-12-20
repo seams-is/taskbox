@@ -461,6 +461,8 @@ type Network struct {
 	SelfOnline bool            `json:"selfOnline"`
 	Linked     *bool           `json:"linked,omitempty"`
 	Peers      map[string]bool `json:"peers"`
+	// Blocked is the port each machine's connects time out at, though the network lists it online (peer.ts).
+	Blocked map[string]int64 `json:"blocked,omitempty"`
 }
 
 type Cut struct {
