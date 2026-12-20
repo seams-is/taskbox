@@ -49,6 +49,20 @@ func New(flags byte) *Key {
 	if err != nil {
 		panic(err)
 	}
+	return of(priv, flags)
+}
+
+// FromSeed is the key a seed gives, the same every time: its private scalar is SHA-256 of the seed.
+func FromSeed(seed string, flags byte) *Key {
+	d := sha256.Sum256([]byte(seed))
+	priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), d[:])
+	if err != nil {
+		panic(err)
+	}
+	return of(priv, flags)
+}
+
+func of(priv *ecdsa.PrivateKey, flags byte) *Key {
 	q, err := priv.PublicKey.Bytes()
 	if err != nil {
 		panic(err)

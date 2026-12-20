@@ -344,7 +344,7 @@ func serveConn(uc *net.UnixConn, uid int, handle Handler, log Log, gate *Gate) {
 	if gate != nil {
 		c.peer = &Peer{Pid: pid, App: func() bool { return caller() == nil }, Closed: c.Closed}
 	}
-	onClose := run(handle, req, c)
+	onClose := handled(handle, req, c)
 	if !c.taken.Load() {
 		// Nothing more is read from a request but its close: bytes after it are dropped, as socket.ts drops them.
 		go func() {
@@ -358,8 +358,8 @@ func serveConn(uc *net.UnixConn, uid int, handle Handler, log Log, gate *Gate) {
 	}
 }
 
-// run calls the handler; a handler that breaks answers with the bug, as socket.ts's catch does.
-func run(handle Handler, req Req, c *Conn) (onClose func()) {
+// handled calls the handler; a handler that breaks answers with the bug, as socket.ts's catch does.
+func handled(handle Handler, req Req, c *Conn) (onClose func()) {
 	defer func() {
 		if x := recover(); x != nil {
 			c.Write(js.Obj{{K: "ok", V: false}, {K: "why", V: copy.Say("log.bug-plain", "why", fmt.Sprint(x))}})

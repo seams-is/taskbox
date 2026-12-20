@@ -118,7 +118,7 @@ func roundTrips(t *testing.T, direct bool) {
 		t.Fatal(err)
 	}
 	if string(h) != `{"ok":true,"direct":`+strconv.FormatBool(direct)+`}` || sawCert != pin || sawAt != at {
-		t.Errorf("hello %s, saw %q at %q", h, sawCert != "", sawAt)
+		t.Errorf("hello %s, saw a certificate %v at %q", h, sawCert != "", sawAt)
 	}
 	e, _ := peer.Seal(k, peer.Out{Kind: "status", From: "machine_a", To: "machine_b", At: 1})
 	r, err := tr.Post(at, e, 5*time.Second, pin)
