@@ -1623,6 +1623,9 @@ var (
 
 // OnLog tells f each time log is written, until the returned stop.
 func OnLog(log string, f func()) func() {
+	if onLogHook != nil {
+		onLogHook(log)
+	}
 	logNext++
 	k := logNext
 	if logWaiters[log] == nil {
@@ -1638,6 +1641,9 @@ func OnLog(log string, f func()) func() {
 }
 
 // LogWritten is said, holding the loop, by whatever appends to an item's log.
+// onLogHook: the tests' bridge hears of each log waited on, as the lines are written in the test's process.
+var onLogHook func(log string)
+
 func LogWritten(log string) {
 	for _, f := range logWaiters[log] {
 		f()

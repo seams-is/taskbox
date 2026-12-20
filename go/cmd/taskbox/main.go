@@ -35,6 +35,10 @@ const selfTest = `usage: taskbox self-test caller team | =REQUIREMENT
 // testIO is the tests' Io, in a build with the testhooks tag only (testio.go); nil in every other build.
 var testIO func() (cli.Io, bool)
 
+// testAgent runs one test Mac's agent over the test's pipes (test/go-agent.ts), in a build with the testhooks tag
+// only (testagent.go); nil in every other build.
+var testAgent func() bool
+
 func main() {
 	argv := os.Args[1:]
 	// Stage 0's proof of the caller check (go/stage0-proof.sh, release.yml): not a command a person types.
@@ -49,6 +53,9 @@ func main() {
 			os.Exit(1)
 		}
 	}()
+	if testAgent != nil && testAgent() {
+		return
+	}
 	if testIO != nil {
 		if io, ok := testIO(); ok {
 			os.Exit(cli.Main(argv, io))

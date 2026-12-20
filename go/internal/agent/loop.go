@@ -16,6 +16,9 @@ type Loop struct {
 	mu    sync.Mutex
 	held  bool
 	queue []chan struct{}
+	// out counts blocking calls under way off the loop (Await): the loop isn't quiet while one is, as what it
+	// waits on is this process's own work, not the outside world's.
+	out int
 	// Quiet, when set, is told each time the loop is let go with nothing waiting for it (the tests' harness:
 	// test/go-agent.ts runs the test's world only while the agent waits on it).
 	Quiet func()
@@ -49,6 +52,9 @@ func (l *Loop) let() {
 	}
 	l.held = false
 	quiet := l.Quiet
+	if l.out > 0 {
+		quiet = nil
+	}
 	l.mu.Unlock()
 	if quiet != nil {
 		quiet()
@@ -59,7 +65,7 @@ func (l *Loop) let() {
 func (l *Loop) Idle() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return !l.held && len(l.queue) == 0
+	return !l.held && len(l.queue) == 0 && l.out == 0
 }
 
 // Go runs f on the loop once everything ready before it has had its turn: queueMicrotask, or a promise not awaited.
@@ -109,18 +115,38 @@ func NewFuture[T any](l *Loop) *Future[T] { return &Future[T]{l: l} }
 func Resolved[T any](l *Loop, v T) *Future[T] { return &Future[T]{l: l, done: true, v: v} }
 
 // Resolve gives the future its value; a second Resolve changes nothing.
-func (f *Future[T]) Resolve(v T) {
-	f.l.mu.Lock()
+func (f *Future[T]) Resolve(v T) { f.resolve(v, false) }
+
+// resolve gives the value, queueing each waiter in the same hold of the lock; out: an Await's call ended with it,
+// so the loop is never seen quiet between the two.
+func (f *Future[T]) resolve(v T, out bool) {
+	l := f.l
+	l.mu.Lock()
+	if out {
+		l.out--
+	}
 	if f.done {
-		f.l.mu.Unlock()
+		l.mu.Unlock()
 		return
 	}
 	f.done, f.v = true, v
 	ws := f.waiters
 	f.waiters = nil
-	f.l.mu.Unlock()
+	var now chan struct{}
 	for _, ch := range ws {
-		f.l.take(ch)
+		if !l.held {
+			l.held, now = true, ch
+		} else {
+			l.queue = append(l.queue, ch)
+		}
+	}
+	quiet := l.Quiet
+	idle := !l.held && len(l.queue) == 0 && l.out == 0
+	l.mu.Unlock()
+	if now != nil {
+		now <- struct{}{}
+	} else if out && idle && quiet != nil {
+		quiet()
 	}
 }
 
@@ -150,7 +176,10 @@ func (f *Future[T]) Wait() T {
 // Await runs a blocking call off the loop and waits for it holding the loop: what an await of I/O is.
 func Await[T any](l *Loop, f func() T) T {
 	fut := NewFuture[T](l)
-	go func() { fut.Resolve(f()) }()
+	l.mu.Lock()
+	l.out++
+	l.mu.Unlock()
+	go func() { fut.resolve(f(), true) }()
 	return fut.Wait()
 }
 
