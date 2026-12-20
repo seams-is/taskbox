@@ -370,6 +370,9 @@ func (a *Agent) Start(loop bool) error {
 		a.sweepFolders()
 	}
 	a.observe()
+	// What the facts just started begins first, as its effects' microtasks do before observe's await returns in
+	// TypeScript: an executor counts what it began as alive.
+	a.l.Yield()
 	alive := []string{}
 	for _, x := range a.d.Executors {
 		if got, err := x.Alive(a.ctx()); err == nil {

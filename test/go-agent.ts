@@ -15,6 +15,8 @@ import type { Executor, ExecutorCtx } from "../src/shell/effects.ts";
 import { onLog } from "../src/shell/work/folder.ts";
 
 const bin = process.env.TASKBOX_GO_AGENT;
+// The TypeScript class, held before the mock puts GoAgent in its place (real.Agent is a live binding).
+const TsAgent = real.Agent;
 const live = new Set<Proc>();
 const counts = { go: 0, bun: 0 };
 // TASKBOX_GO_AGENT_ERRS: a folder for each Go agent's stderr (a hang's dump goes there on SIGUSR1)
@@ -260,7 +262,7 @@ export class GoAgent {
     if (d.update !== undefined) {
       counts.bun++;
       // biome-ignore lint/correctness/noConstructorReturn: the TypeScript agent in this one's place
-      return new real.Agent(d) as unknown as GoAgent;
+      return new TsAgent(d) as unknown as GoAgent;
     }
     counts.go++;
     this.p = new Proc(this);

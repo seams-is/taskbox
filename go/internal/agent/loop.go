@@ -61,6 +61,17 @@ func (l *Loop) let() {
 	}
 }
 
+// Yield lets everything queued on the loop before now run, then goes on, holding it again: an await of something
+// already settled. Called holding the loop.
+func (l *Loop) Yield() {
+	ch := make(chan struct{}, 1)
+	l.mu.Lock()
+	l.queue = append(l.queue, ch)
+	l.mu.Unlock()
+	l.let()
+	<-ch
+}
+
 // Idle is whether nothing holds the loop or waits for it.
 func (l *Loop) Idle() bool {
 	l.mu.Lock()
