@@ -12,7 +12,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import { ask, request } from "../src/shell/socket.ts";
 import { pathsFor } from "../src/shell/store.ts";
 import { workExecutors } from "../src/shell/work/index.ts";
-import { FakeHost, fakeApp, personKey, proof, testKey } from "./shell-kit.ts";
+import { FakeHost, fakeApp, id, keyFor, personKey, proof } from "./shell-kit.ts";
 import { FakeMac, SOFTNET, TART, UID } from "./work-fake.ts";
 
 const loopback = (ip: string) => ip === "127.0.0.1";
@@ -60,7 +60,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   const restarts: number[] = []; // each time taskbox restart ended the process, by the fake clock
   const shell = await startShell({
     // Every process here counts as Taskbox.app: the fake app below answers asks (the real check: security.ts).
-    paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: testKey(), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback, o.tls ? loopback : undefined), ...(o.tls ? { tls: makeIdentity(Date.now()) } : {}),
+    paths, clock: fm, uid: process.getuid!(), caller: () => undefined, key: keyFor(name), person: () => person.key, host, executors: work ? [x.host, x.vm] : [], transport: httpTransport(fm, loopback, o.tls ? loopback : undefined), ...(o.tls ? { tls: makeIdentity(Date.now()) } : {}),
     binding: fileBinding(join(dir, "binding.json"), join(dir, "none")), unregister: async () => {}, log: (l) => void logs.push(l), peerPort: 0, networks: [{ allows: loopback, listen: () => ["127.0.0.1"], tls: o.tls === true }],
     restart: () => void restarts.push(fm.now()),
     ...(update ? { update } : {}),
@@ -88,7 +88,7 @@ export async function macAt(name: string, fm: FakeMac, work: boolean, update?: (
   const cli = (argv: string[], prompt = async () => "") => main(argv, io(prompt), () => fm.now());
   // What Taskbox.app sends when the person types the code the other Mac shows and says yes.
   const confirm = async (peer: string, code: string) =>
-    ask(paths.socket, { op: "confirm", peer, code, proof: await proof(person, { machine: name, on: name, action: "confirm-code", id: peer, at: fm.now() }) });
+    ask(paths.socket, { op: "confirm", peer: id(peer), code, proof: await proof(person, { machine: id(name), on: id(name), action: "confirm-code", id: id(peer), at: fm.now() }) });
   // Its port as it is now: on the direct path the listener runs only while that path is in use (service.ts).
   return { name, shell, agent: shell.agent, get port() { return shell.peerPort()!; }, logs, out, err, restarts, cli, confirm, stop };
 }
@@ -109,12 +109,12 @@ type Mac = Awaited<ReturnType<typeof macAt>>;
 export async function pairUp(fm: FakeMac, here: Mac, box: Mac): Promise<void> {
   // The box's person opens Add a Mac (or taskbox pair) there: on the direct path, only then does it take an ask.
   await ask(box.agent.d.paths.socket, { op: "macs" });
-  const boxShows = async () => ((await ask(box.agent.d.paths.socket, { op: "view" })).pairing as { peer: string; code: string }[]).find((p) => p.peer === here.name)!.code;
+  const boxShows = async () => ((await ask(box.agent.d.paths.socket, { op: "view" })).pairing as { name: string; code: string }[]).find((p) => p.name === here.name)!.code;
   if ((await here.cli(["pair", `127.0.0.1:${box.port}`])) !== 0) throw new Error(`pairing didn't start: ${here.out.join("\n")}`);
   const mine = /Code (\d{3}) (\d{3})/.exec(here.out.join("\n"))!.slice(1).join("");
   if (!(await here.confirm(box.name, await boxShows())).ok || !(await box.confirm(here.name, mine)).ok) throw new Error("pairing didn't confirm");
   // The box keeps the address the other spoke from. On one loopback the two differ by port; real Macs share one.
-  box.agent.shell.addresses[here.name] = `127.0.0.1:${here.port}`;
+  box.agent.shell.addresses[id(here.name)] = `127.0.0.1:${here.port}`;
   await until(fm, "each Mac to read the other", () => here.agent.view().peers[0]?.reach === "fresh" && box.agent.view().peers[0]?.reach === "fresh");
 }
 

@@ -77,7 +77,7 @@ describe("the code", () => {
       writeFileSync(file, Buffer.alloc(3 * 1024 * 1024, 7));
       const h = await hashFile(file);
       expect(await send(sock, { op: "upload", ...h }, file)).toEqual({ ok: true, agent: "4.0.0" });
-      expect(readFileSync(join(a.dir, "state", "uploads", "mac-a", `${h.sha256}.tar`)).length).toBe(h.size);
+      expect(readFileSync(join(a.dir, "state", "uploads", id("mac-a"), `${h.sha256}.tar`)).length).toBe(h.size);
       expect(await send(sock, { op: "upload", size: h.size, sha256: "0".repeat(64) }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/sha256/) });
       expect(await send(sock, { op: "upload", size: SOURCE_MAX + 1, sha256: h.sha256 }, file)).toMatchObject({ ok: false, why: expect.stringMatching(/over taskbox's 2 GB/) });
     } finally {
@@ -130,7 +130,7 @@ describe("taskbox run", () => {
     const out = tmp("out-");
     expect(await c.go("run", "--kind", "linux", "--source", src, "--on", "the-box", "--id", "h1", "--no-secrets", "--out", out, "--", "exit-2")).toBe(2);
     expect(c.out).toContain("code: sent");
-    expect(b.agent.model.items.h1).toMatchObject({ from: "mac-a", noSecrets: true, state: "done", reason: "exit 2" });
+    expect(b.agent.model.items.h1).toMatchObject({ from: id("mac-a"), noSecrets: true, state: "done", reason: "exit 2" });
     expect(readFileSync(join(out, "result.txt"), "utf8")).toBe("h1 ran\n");
     expect((b.exec.ctx!.payload("h1") as { source: object }).source).not.toHaveProperty("commit");
     // Later, from either side.
@@ -279,7 +279,7 @@ describe("taskbox run", () => {
     // The box as taskbox reaches it: its paired tailnet address, not its name.
     const box = b.agent.model.self.name;
     net.agents.set("100.64.0.9:47821", b.agent);
-    a.agent.shell.addresses[box] = "100.64.0.9:47821";
+    a.agent.shell.addresses[b.agent.model.self.id] = "100.64.0.9:47821";
     const c = cliFor(a.agent, { cwd: "/" });
     expect(await c.go("run", "--kind", "linux", "--image", "ubuntu", "--", "true")).toBe(1);
     expect(await c.go("run", "--kind", "lasers", "--", "true")).toBe(1);

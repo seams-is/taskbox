@@ -29,27 +29,28 @@ describe("the engine", () => {
 
   test("a box that offers private makes every job it takes private, GitHub's too; a job's private never changes", () => {
     const b = installed({ ...ALL_OFFERS, private: true });
-    b.submit({ id: "job-0000000a" });
-    expect(b.m.items["job-0000000a"]!.private).toBe(true);
+    b.submit({ id: "task_0000000000000000000000000000000a" });
+    expect(b.m.items["task_0000000000000000000000000000000a"]!.private).toBe(true);
     b.ok({ type: "warm-wanted", vm: "tb-warm-1", kind: "linux", memoryGB: 4 });
     b.ok({ type: "warm-took-job", vm: "tb-warm-1", item: { id: "gh-warm-1", kind: "linux", shape: "job", memoryGB: 4, github: true } });
     expect(b.m.items["gh-warm-1"]!.private).toBe(true);
     // Turning it off later changes no job it already took.
     b.ok({ type: "set-offers", by: b.me(), offers: { ...ALL_OFFERS } });
-    expect(b.m.items["job-0000000a"]!.private).toBe(true);
+    expect(b.m.items["task_0000000000000000000000000000000a"]!.private).toBe(true);
     b.submit({ id: "j2" });
     expect(b.m.items.j2!.private).toBeUndefined();
   });
 
   test("a box that makes every job private takes only taskbox's random ids: a chosen one could say what the job is about", () => {
     const b = paired(installed({ ...ALL_OFFERS, private: true }));
-    for (const id of ["client-x-build", "job-1234", "exec-warm-1", "job-9f2c01ab9f2c01a"]) {
+    for (const id of ["client-x-build", "job-9f2c01ab9f2c01ab", "task_1234", "task_" + "9f2c01ab".repeat(4) + "0"]) {
       const r = step(b.m, { type: "submit", by: b.from(MAC_B), item: { id, kind: "linux", shape: "job", memoryGB: 4 } }, b.now);
       expect(r.refused?.why).toBe(`${b.m.self.name} makes every job private, so it takes only a random id: leave out --id and taskbox picks one`);
     }
-    // Today's ids are 8 random bytes; the 4-byte ones from before rc.6 still count.
-    for (const id of ["job-9f2c01ab9f2c01ab", "exec-00ff00ff00ff00ff", "job-9f2c01ab"]) b.submit({ id, kind: "host", memoryGB: 0 }, b.from(MAC_B));
-    expect(Object.values(b.m.items).map((i) => [i.id, i.private])).toEqual([["job-9f2c01ab9f2c01ab", true], ["exec-00ff00ff00ff00ff", true], ["job-9f2c01ab", true]]);
+    // A random id is task_ and 16 random bytes.
+    const id = "task_" + "9f2c01ab".repeat(4);
+    b.submit({ id, kind: "host", memoryGB: 0 }, b.from(MAC_B));
+    expect(Object.values(b.m.items).map((i) => [i.id, i.private])).toEqual([[id, true]]);
   });
 
   test("a private job that fails to start gives the plain reason: the executor's words stay in its log", () => {
@@ -141,7 +142,7 @@ describe("the agent", () => {
     expect(placed.ok).toBe(true);
     await settle();
     const it = box.agent.model.items["job-9f2c01ab"]!;
-    expect(it).toMatchObject({ state: "running", private: true, from: "macbook" });
+    expect(it).toMatchObject({ state: "running", private: true, from: id("macbook") });
     const dir = join(box.agent.d.paths.items, "job-9f2c01ab");
     expect(JSON.parse(readFileSync(join(dir, "payload.json"), "utf8"))).toEqual({ command: [] });
     // The box's person is told a paired Mac ran something, never what.

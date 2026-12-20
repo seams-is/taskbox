@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { checkInvariants, type Event, type ItemSpec, type Model, type Result, ROWS, type ServiceSpec, SETUP_STEPS, type StepState, step, stepScanningAll, stored, view, WORDS } from "../src/engine/index.ts";
 import { type Ctx, KEEP, type Row } from "../src/engine/tables.ts";
-import { ACCOUNT, ALL_OFFERS, BOX, H, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, S, installed, paired } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, BOX, H, KEY_B, KEY_C, M, MAC_B, MAC_C, MANY, NAME_B, NAME_C, S, installed, paired, KEY_BOX } from "./engine-kit.ts";
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -30,6 +30,11 @@ function freeze<T>(x: T): T {
 function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model, e: Event, now: number, res: Result) => void, ids = ["a", "b", "c", "d", "e"]): { taken: number; refused: number } {
   const r = rng(seed);
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+  // A machine to pair with: its id, name and key, or now and then a key that isn't its own.
+  const machine = () => {
+    const [peer, name, key] = pick([[MAC_B, NAME_B, KEY_B], [MAC_C, NAME_C, KEY_C]] as const);
+    return { peer, name, key: r() < 0.1 ? KEY_BOX : key };
+  };
   const vms = ["warm-1", "warm-2", "tb-a", "tb-b", "own"];
   // From a box set up and paired with both Macs, so the walk spends its steps on work, not on setup.
   const start = paired(installed({ ...ALL_OFFERS }, MANY), [[NAME_B, KEY_B], [NAME_C, KEY_C]]);
@@ -131,8 +136,8 @@ function walk(seed: number, steps: number, fired: Set<string>, also?: (m: Model,
     () => ({ type: "connect-made", attempt: attempt(), slug: "an-org-runners-1f2e" }),
     () => ({ type: "connect-failed", attempt: attempt(), ...pick([{ reason: "timeout" }, { reason: "refused", app: "an-app", why: "the App has a webhook" }, { reason: "wrong-account", app: "an-app", owner: "someone" }] as const) }),
     () => ({ type: "requirement", need: pick(["tools", "github"] as const), state: pick(["doing", "waiting-on-you", "failed", "done", "created"] as const) }),
-    () => ({ type: "pair", by: by(), peer: pick([MAC_B, MAC_C]), name: pick([NAME_B, NAME_C]), code: "123456", key: pick([KEY_B, KEY_B, KEY_C]) }),
-    () => ({ type: "pair-asked", peer: pick([MAC_B, MAC_C, BOX]), name: pick([NAME_B, NAME_C]), code: "123456", key: pick([KEY_B, KEY_C, KEY_C]) }),
+    () => ({ type: "pair", by: by(), ...machine(), code: "123456" }),
+    () => ({ type: "pair-asked", ...(r() < 0.1 ? { peer: BOX, name: "the-box", key: KEY_B } : machine()), code: "123456" }),
     () => ({ type: "confirm-code", by: by(), peer: pick([MAC_B, MAC_C]), code: pick(["123456", "123456", "999999"]) }),
     () => ({ type: pick(["cancel-pairing", "unpair"] as const), by: by(), peer: pick([MAC_B, MAC_C]) }),
     () => ({ type: "peer-removed", peer: pick([MAC_B, MAC_C]) }),

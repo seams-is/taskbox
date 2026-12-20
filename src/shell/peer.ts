@@ -264,7 +264,7 @@ export class Peers {
     if (plainNo) return { ok: false, unsigned: true, ...plainNo };
     const signer = signedBy(raw as Envelope);
     if (signer && machineId(signer) !== peer) return { ok: false, why: say("peer.other-machine", { peer: name, me: this.myName }) };
-    const o = open(raw, this.me, this.a.now, () => this.a.model.machines[peer]?.key);
+    const o = open(raw, this.me, this.a.now, () => this.a.model.machines[peer]?.key, (x) => this.nameOf(x));
     if (!o.ok) return { ok: false, why: say("peer.answer", { peer: name, why: o.why }) };
     if (o.m.kind !== "reply" || o.m.re !== id || o.m.from !== peer) return { ok: false, why: say("peer.wrong-answer", { peer: name }) };
     const no = refusal(o.m.body);
@@ -278,7 +278,7 @@ export class Peers {
     const plainNo = unsignedOf(raw);
     if (plainNo) return { ok: false, ...plainNo };
     const id = (JSON.parse(env.m) as Message).id;
-    const o = open(raw, this.me, this.a.now, () => this.a.model.machines[peer]?.key);
+    const o = open(raw, this.me, this.a.now, () => this.a.model.machines[peer]?.key, (x) => this.nameOf(x));
     if (!o.ok) return { ok: false, why: say("peer.answer", { peer: this.nameOf(peer), why: o.why }) };
     if (o.m.kind !== "reply" || o.m.re !== id || o.m.from !== peer) return { ok: false, why: say("peer.wrong-answer", { peer: this.nameOf(peer) }) };
     return refusal(o.m.body) ?? { ok: true, body: o.m.body };
@@ -454,7 +454,7 @@ export class Peers {
       const p = this.a.model.machines[m.from];
       return p?.state === "ready" ? p.key : p?.state === "requested" ? p.askedKey : undefined;
     };
-    const o = open(raw, me, this.a.now, keyOf);
+    const o = open(raw, me, this.a.now, keyOf, (x) => this.nameOf(x));
     const msg = (body: Record<string, unknown>, extra: Partial<Message> = {}) => ({ ...replyTo(me, peek!, this.a.now, body), ...extra });
     if (!o.ok) {
       // A reveal for a pairing whose nonce is gone here: it expired (5 min, or taskbox restarted).
@@ -495,7 +495,7 @@ export class Peers {
     const a = this.a;
     const peer = this.nameOf(m.from);
     const paired = a.model.machines[m.from]?.state === "ready";
-    const notPaired = () => reply(no(say("peer.not-paired", { peer, me }), "not-paired"));
+    const notPaired = () => reply(no(say("peer.not-paired", { me }), "not-paired"));
     // Its own log and health go to a paired Mac only while this Mac shares them (Share health and logs, off by
     // default): read again at each request, so turning it off holds from the next one.
     const shares = a.model.settings.offers.diagnostics === true;

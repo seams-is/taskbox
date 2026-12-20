@@ -174,7 +174,7 @@ describe("paired Macs", () => {
     await pair(a, b);
     const key = a.agent.model.machines[id("the-box")]!.key;
     // Another taskbox Mac, its own keys, called the-box too (shared in from another tailnet, or newly joined).
-    const other = mac("the-box", { clock, net: new Net() });
+    const other = mac("the-box", { clock, net: new Net(), key: testKey() });
     await other.agent.start({ loop: false });
     installed(other.agent);
     net.agents.set("100.64.0.9", other.agent);

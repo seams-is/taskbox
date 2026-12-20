@@ -13,7 +13,7 @@ import { checkLines } from "../src/shell/diagnose.ts";
 import { type Io, whereOf } from "../src/shell/main.ts";
 import { fileBinding, resumeSetup } from "../src/shell/setup.ts";
 import { freshShell, save } from "../src/shell/store.ts";
-import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, MAC_B, NAME_B, installed } from "./engine-kit.ts";
+import { ACCOUNT as ENGINE_ACCOUNT, ALL_OFFERS, MAC_B, NAME_B, installed, BOX_NAME, BOX } from "./engine-kit.ts";
 import { ACCOUNT, FakeClock, mac, personYes } from "./shell-kit.ts";
 import { BOTH, bothId } from "../src/shell/person.ts";
 import { tmp } from "./tmpclean.ts";
@@ -176,7 +176,7 @@ describe("setup on a Mac short on space", () => {
 describe("an rc.3 Mac stuck in setup on the old disk check", () => {
   test("after the update it comes out set up, with nothing asked of the person", async () => {
     const dir = tmp("rc3-");
-    const m = create({ id: "machine_" + "0".repeat(32), name: "box", uid: 501 }, "4.0.0-rc.3");
+    const m = create({ id: BOX, name: BOX_NAME, uid: 501 }, "4.0.0-rc.3");
     const done = { state: "done" as const };
     m.install = {
       ...m.install,
@@ -190,7 +190,7 @@ describe("an rc.3 Mac stuck in setup on the old disk check", () => {
     };
     m.settings = { ...m.settings, offers: ALL_OFFERS };
     save(join(dir, "state", "state.json"), m, freshShell());
-    const migrated = migrate(stored(m) as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: 501 }, "4.0.0-rc.4"));
+    const migrated = migrate(stored(m) as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: 501 }, "4.0.0-rc.4"));
     expect(migrated.install.setup.checks).toEqual({ state: "doing" });
 
     const x = await box(dir);

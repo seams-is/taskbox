@@ -2,7 +2,7 @@
 // pairing follows, each service shows its own state, and an rc.2 Mac stuck on them comes out set up.
 import { describe, expect, test } from "bun:test";
 import { create, migrate, type Model, NEEDS, offerRows, SETUP_STEPS, stored, view } from "../src/engine/index.ts";
-import { ACCOUNT, ALL_OFFERS, Box, MAC_B, NAME_B, WHOLE_MAC, installed } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, Box, MAC_B, NAME_B, WHOLE_MAC, installed, BOX_NAME, BOX } from "./engine-kit.ts";
 
 // Setup walked through the Mac's own steps only: Tart is downloading and GitHub isn't connected.
 function setUpWaiting(): Box {
@@ -77,7 +77,7 @@ describe("services never hold the Mac's setup", () => {
 describe("an rc.2 Mac stuck on GitHub or Tart", () => {
   // As rc.2 saved it: setup's nine steps, stopped at the first service step that waited.
   const rc2 = (setup: Record<string, { state: string; detail?: string }>) => {
-    const m = create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.2");
+    const m = create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.2");
     const s = stored(m) as unknown as Record<string, any>;
     s.install = { ...s.install, state: "setting-up", account: ACCOUNT, setup };
     s.settings = { offers: ALL_OFFERS, caps: s.settings.caps, hostPolicy: {} };
@@ -88,7 +88,7 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
 
   test("waiting for GitHub: the update brings it out set up, with nothing asked", () => {
     const s = rc2({ ...head, tools: done, agent: done, github: { state: "waiting-on-you", detail: "Connect GitHub: taskbox connect github ORG" }, pair: { state: "pending" } });
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.3")));
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     expect(Object.keys(b.m.install.setup)).toEqual([...SETUP_STEPS]);
     expect(b.m.settings.needs).toEqual({ tools: { state: "done" }, github: { state: "waiting-on-you" } });
     b.tick();
@@ -100,7 +100,7 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
 
   test("Tart failed: the agent step it held back is done, so setup finishes too", () => {
     const s = rc2({ ...head, tools: { state: "failed", detail: "download failed" }, agent: { state: "pending" }, github: { state: "pending" }, pair: { state: "pending" } });
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.3")));
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     b.tick();
     expect(b.m.install.state).toBe("installed");
     expect(b.m.settings.needs.tools.state).toBe("failed");
@@ -109,7 +109,7 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
 
   test("stuck on a Mac step (checks failed), it stays in setup: only the service steps are lifted", () => {
     const s = rc2({ ...head, checks: { state: "failed", detail: "disk low" }, tools: { state: "pending" }, agent: { state: "pending" }, github: { state: "pending" }, pair: { state: "pending" } });
-    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid }, "4.0.0-rc.3")));
+    const b = new Box(migrate(s as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0-rc.3")));
     b.tick();
     expect(b.m.install.state).toBe("setting-up");
     expect(b.m.install.setup.agent.state).toBe("pending");
@@ -117,7 +117,7 @@ describe("an rc.2 Mac stuck on GitHub or Tart", () => {
 
   test("a state saved by this version is kept as it is", () => {
     const b = installed();
-    const again = migrate(stored(b.m) as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid }));
+    const again = migrate(stored(b.m) as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }));
     expect(stored(again)).toEqual(stored(b.m));
     expect(NEEDS.every((n) => again.settings.needs[n].state === "done")).toBe(true);
   });

@@ -136,7 +136,7 @@ describe("GitHub jobs against a fake GitHub", () => {
     r.line("2026-12-04 10:00:00Z: Running job: build");
     await b.settle();
     const id = `gh-${linux.replace(/^tb-/, "")}`;
-    expect(b.agent.model.items[id]).toMatchObject({ state: "running", github: true, kind: "linux", from: "github" });
+    expect(b.agent.model.items[id]).toMatchObject({ state: "running", github: true, kind: "linux", from: b.agent.model.self.id });
     expect(b.agent.model.warm[linux]).toBeUndefined();
     expect(keepWarm(b.agent.model, b.hub).map((f) => (f as { kind: string }).kind)).toEqual(["linux"]);
 

@@ -108,12 +108,11 @@ export function paired(b: Box, macs: [string, string][] = [[NAME_B, KEY_B]]): Bo
   return b;
 }
 
-export function answer(b: Box, mac = MAC_B, over: Partial<StatusAnswer> = {}, key = KEYS[mac] ?? KEY_C, protocol = 2): Result {
+export function answer(b: Box, mac = MAC_B, over: Partial<StatusAnswer> = {}, protocol = 2): Result {
   const status: StatusAnswer = {
     name: b.m.machines[mac]?.name ?? NAMES[mac] ?? mac, account: "someone", version: "4.0.0", protocol, sleeps: false, install: "installed", admission: "open", generation: 0, health: "ok", failing: [],
     capacity: "idle", fullKinds: [], outsideVms: 0, items: [], ...over,
   };
-  void key;
   return b.ok({ type: "peer-answered", peer: mac, protocol, status });
 }
 

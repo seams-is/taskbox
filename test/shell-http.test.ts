@@ -148,7 +148,7 @@ test.serial("a job's code streams to the box over HTTP, and its log and outputs 
     (await confirm(a, "mac-b", b.agent.pairing()[0]!.code));
     (await confirm(b, "mac-a", r.code));
     const bytes = Buffer.alloc(5 * 1024 * 1024, 3);
-    const inc = a.agent.incoming("mac-a", bytes.length, sha256(bytes));
+    const inc = a.agent.incoming(id("mac-a"), bytes.length, sha256(bytes));
     if (typeof inc === "string") throw new Error(inc);
     inc.write(bytes);
     expect(inc.finish()).toBeUndefined();

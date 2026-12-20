@@ -44,8 +44,8 @@ export async function seal(k: DeviceKey, m: Omit<Message, "v" | "id"> & { id?: s
 export type Opened = { ok: true; m: Message; key: string } | { ok: false; why: string; code: Code };
 
 // Reads an envelope sent to `me`: well formed, in time, and signed by the key keyOf names for its sender (the
-// pinned key), or for a pair-ask by the key it carries; and that key's id is its sender.
-export function open(raw: unknown, me: string, now: number, keyOf: (m: Message) => string | undefined): Opened {
+// pinned key), or for a pair-ask by the key it carries; and that key's id is its sender. nameOf: for the words.
+export function open(raw: unknown, me: string, now: number, keyOf: (m: Message) => string | undefined, nameOf = (id: string) => id): Opened {
   if (!raw || typeof raw !== "object" || typeof (raw as Envelope).m !== "string" || typeof (raw as Envelope).s !== "string") return { ok: false, why: say("wire.not-taskbox"), code: "not-taskbox" };
   const e = raw as Envelope;
   if (e.m.length > BODY_MAX || e.s.length > 4000) return { ok: false, why: say("wire.too-big"), code: "too-big" };
@@ -58,8 +58,8 @@ export function open(raw: unknown, me: string, now: number, keyOf: (m: Message) 
   if (m?.v !== 1 || !KINDS.includes(m.kind) || !isMachineId(m.from) || m.to !== me || !Number.isFinite(m.at) || !ID.test(m.id) || typeof m.body !== "object" || m.body === null) return { ok: false, why: say("wire.not-for-here"), code: "not-for-here" };
   if (Math.abs(now - m.at) > SKEW_MS) return { ok: false, why: say("check.clock"), code: "clock" };
   const key = keyOf(m);
-  if (!key) return { ok: false, why: say("peer.not-paired", { peer: m.from, me }), code: "not-paired" };
-  if (machineId(key) !== m.from || !verify(key, e.m, e.s)) return { ok: false, why: say("wire.bad-signature", { peer: m.from }), code: "untrusted-key" };
+  if (!key) return { ok: false, why: say("peer.not-paired", { me: nameOf(me) }), code: "not-paired" };
+  if (machineId(key) !== m.from || !verify(key, e.m, e.s)) return { ok: false, why: say("wire.bad-signature", { peer: nameOf(m.from) }), code: "untrusted-key" };
   return { ok: true, m, key };
 }
 

@@ -11,7 +11,7 @@ import { accountsOf } from "../src/shell/host.ts";
 import { keepRunning } from "../src/shell/service.ts";
 import { JOB_MESSAGE_READ, jobHasSecrets } from "../src/shell/work/vm.ts";
 import { WORKER_GREP, WORKER_READ } from "../src/shell/work/worker-log.ts";
-import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B, paired, WHOLE_MAC } from "./engine-kit.ts";
+import { ACCOUNT, ALL_OFFERS, Box, installed, MAC_B, paired, WHOLE_MAC, BOX_NAME, BOX } from "./engine-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
 const broken = (prev: Model, next: Model, event: Event = { type: "tick" }) => checkInvariants(next, { prev, now: 0, event, effects: [] }).map((b) => b.n);
@@ -74,13 +74,13 @@ describe("the whole-Mac account", () => {
     const b = installed();
     const s = stored(b.m) as unknown as { install: { setup: Record<string, unknown> } };
     delete s.install.setup["whole-mac"];
-    const up = migrate(s as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid }));
+    const up = migrate(s as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }));
     expect(up.install.setup["whole-mac"]).toEqual({ state: "skipped", detail: say("whole.choose") });
     const early = new Box();
     early.ok({ type: "pkg-installed", version: "4.0.0", macos: 26 });
     const e = stored(early.m) as unknown as { install: { setup: Record<string, unknown> } };
     delete e.install.setup["whole-mac"];
-    expect(migrate(e as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: "box", uid: ACCOUNT.uid })).install.setup["whole-mac"]).toEqual({ state: "pending" });
+    expect(migrate(e as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid })).install.setup["whole-mac"]).toEqual({ state: "pending" });
   });
 });
 

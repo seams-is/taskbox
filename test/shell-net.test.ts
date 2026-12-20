@@ -22,8 +22,8 @@ async function pairedPair(o: { setup?: boolean } = {}) {
 async function pair(a: Mac, b: Mac) {
   const r = await a.agent.pair("mac-b");
   if (!r.ok) throw new Error(r.why);
-  const shownA = a.agent.pairing().find((p) => p.peer === "mac-b")!;
-  const shownB = b.agent.pairing().find((p) => p.peer === "mac-a")!;
+  const shownA = a.agent.pairing().find((p) => p.name === "mac-b")!;
+  const shownB = b.agent.pairing().find((p) => p.name === "mac-a")!;
   expect([shownA.code, shownB.code]).toEqual([r.code, r.code]); // both screens show the same six digits
   expect([shownA.asked, shownB.asked]).toEqual([false, true]); // mac-b's says "mac-a wants to pair"
   expect((await confirm(a, "mac-b", shownA.code)).ok).toBe(true);
@@ -61,8 +61,8 @@ describe("pairing", () => {
     const left = new Net();
     const right = new Net();
     const a = mac("mac-a", { clock, net: left });
-    const m1 = mac("mac-b", { clock, net: left });
-    const m2 = mac("mac-a", { clock, net: right });
+    const m1 = mac("mac-b", { clock, net: left, key: testKey() });
+    const m2 = mac("mac-a", { clock, net: right, key: testKey() });
     const b = mac("mac-b", { clock, net: right });
     for (const x of [a, m1, m2, b]) await x.agent.start(), installed(x.agent);
     const ra = await a.agent.pair("mac-b");
@@ -244,7 +244,7 @@ describe("signed changes", () => {
   test("a removed Mac tells its peers", async () => {
     const { a, b } = await pairedPair();
     await pair(a, b);
-    expect(b.agent.local({ type: "remove" }, await yes(b, "remove", "mac-b")).ok).toBe(true);
+    expect(b.agent.local({ type: "remove" }, await yes(b, "remove", id("mac-b"))).ok).toBe(true);
     await settle();
     await settle();
     expect(a.agent.model.machines[id("mac-b")]!.state).toBe("released");

@@ -1,6 +1,6 @@
 // The person gate on this Mac's own settings: anything at the agent's socket (the CLI, a script, malware running
-// as this user) may make the Mac safer, but lowering a safety setting (an offer turned on, No secrets, Ask first
-// or Private turned off, a cap raised) needs the person here, by a proof Taskbox.app signs after Touch ID or the
+// as this user) may make the Mac safer, but lowering a safety setting (an offer turned on, No secrets or Private
+// turned off, a cap raised) needs the person here, by a proof Taskbox.app signs after Touch ID or the
 // Mac's password. The proof names the settings, so a yes to one change is no yes to another. A paired Mac can't
 // change them at all. The command line asks Taskbox, which asks the person; it never stands for them.
 import { describe, expect, test } from "bun:test";
@@ -39,10 +39,10 @@ async function onSocket(a: Mac, f: (sock: string) => Promise<void>) {
 }
 
 describe("lowering a safety setting needs the person here", () => {
-  test("F2: Ask first, No secrets and host jobs can't be switched over the socket with no person; nothing changes", async () => {
+  test("F2: No secrets and host jobs can't be switched over the socket with no person; nothing changes", async () => {
     const { a } = await box();
     await onSocket(a, async (sock) => {
-      for (const offers of [{ ...SAFE }, { ...SAFE, noSecrets: false }, { ...SAFE, host: true }, { ...SAFE, github: true }, { vm: true, host: true, github: false, noSecrets: false }]) {
+      for (const offers of [{ ...SAFE, noSecrets: false }, { ...SAFE, host: true }, { ...SAFE, github: true }, { vm: true, host: true, github: false, noSecrets: false }]) {
         const r = await ask(sock, { op: "command", event: { type: "set-offers", offers } });
         expect([offers, r]).toEqual([offers, expect.objectContaining({ ok: false, code: "needs-person", why: expect.stringMatching(/needs a person at box: do it in Taskbox's menu there, with Touch ID or the Mac's password/) })]);
       }
@@ -73,7 +73,7 @@ describe("lowering a safety setting needs the person here", () => {
     expect(a.agent.local({ type: "set-offers", offers: want, caps }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
     expect(a.agent.local({ type: "set-offers", offers: { ...want, noSecrets: false } }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
     // Signed by another key (malware's own), or too old: refused.
-    const other = await proof(mac("x", { clock }).person!, { machine: "box", on: "box", action: "set-offers", id: offersId(want), at: clock.now() });
+    const other = await proof(mac("x", { clock }).person!, { machine: id("box"), on: id("box"), action: "set-offers", id: offersId(want), at: clock.now() });
     expect(a.agent.local({ type: "set-offers", offers: want }, other)).toMatchObject({ ok: false, why: expect.stringMatching(/doesn't check against box's approval key/) });
     clock.t += 10 * 60_000;
     expect(a.agent.local({ type: "set-offers", offers: want }, yes)).toMatchObject({ ok: false, why: expect.stringMatching(/off by more than 5 min/) });
@@ -108,7 +108,7 @@ describe("lowering a safety setting needs the person here", () => {
     const want = { ...SAFE, host: true };
     const both = personYes(a.agent, BOTH, bothId(want, "studio"))!;
     // Not for other settings, another account, or any other action.
-    expect(a.agent.local({ type: "set-offers", offers: { ...want } }, both)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
+    expect(a.agent.local({ type: "set-offers", offers: { ...want, noSecrets: false } }, both)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
     expect(a.agent.local({ type: "set-whole-mac", account: { ...studio, name: "other" } }, both)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
     expect(a.agent.local({ type: "set-whole-mac" }, both)).toMatchObject({ ok: false, why: expect.stringMatching(/for something else/) });
     expect(a.agent.local({ type: "set-up-again", account: studio, boundAccountGone: false } as never, both)).toMatchObject({ ok: false });
@@ -146,7 +146,7 @@ describe("the command line asks Taskbox for the person's yes", () => {
   test("taskbox offer host waits for Taskbox: the person says yes and it's made; host jobs at once the same way", async () => {
     const { a } = await box();
     const c = cliFor(a.agent);
-    expect(await c.go("offer", "vm,host,no-secrets,ask")).toBe(0);
+    expect(await c.go("offer", "vm,host,no-secrets")).toBe(0);
     expect(c.out.join("\n")).toMatch(/This needs you: Taskbox on box asks for Touch ID or the Mac's password/);
     expect(a.agent.model.settings.offers.host).toBe(true);
     expect(await c.go("offer", "--host-jobs", "3")).toBe(0);

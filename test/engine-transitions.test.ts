@@ -136,7 +136,7 @@ describe("Install", () => {
     const old = installed(ALL_OFFERS, MANY);
     old.submit({ id: "j1" });
     old.serve({ id: "s1" });
-    const b = new Box({ ...structuredClone(old.m), self: { id: "machine_" + "0".repeat(32), name: BOX, uid: 502 } });
+    const b = new Box({ ...structuredClone(old.m), self: { id: BOX, name: BOX_NAME, uid: 502 } });
     b.now = old.now;
     b.no({ type: "pause", by: b.me() }, /runs as builder/);
     b.no({ type: "tick" }, /runs as builder/);
@@ -151,7 +151,7 @@ describe("Install", () => {
     // The old user, still there, can't be set up over.
     const same = installed();
     same.no({ type: "set-up-again", by: same.me(), account: ACCOUNT, boundAccountGone: true }, /still on this Mac/);
-    const live = new Box({ ...structuredClone(old.m), self: { id: "machine_" + "0".repeat(32), name: BOX, uid: 502 } });
+    const live = new Box({ ...structuredClone(old.m), self: { id: BOX, name: BOX_NAME, uid: 502 } });
     live.no({ type: "set-up-again", by: live.me(), account: { uid: 502, guid: "g2", name: "other" }, boundAccountGone: false }, /still on this Mac/);
   });
 
@@ -231,7 +231,7 @@ describe("Admission", () => {
   test("A Mac that said it quit shows Stopped, not lost or asleep, until it answers again", () => {
     const b = paired(installed());
     answer(b, MAC_B, { stopped: true });
-    const word = () => view(b.m, b.now).peers.find((p) => p.name === MAC_B)!.headline;
+    const word = () => view(b.m, b.now).peers.find((p) => p.name === NAME_B)!.headline;
     expect(word()).toMatchObject({ word: "Stopped", detail: "taskbox was quit on mac-b: open Taskbox there to start it" });
     b.tick(10 * M);
     expect(word()?.word).toBe("Stopped");
@@ -748,9 +748,9 @@ describe("the computed and observed dimensions", () => {
     b.at(3 * M), note(); // R4
     online(false), note(); // R8
     answer(b), note(); // R5
-    answer(b, MAC_B, {}, KEY_B, 3), note(); // R9
+    answer(b, MAC_B, {}, 4), note(); // R9
     answer(b), note(); // R10
-    answer(b, MAC_B, {}, KEY_B, 3), note(); // R9
+    answer(b, MAC_B, {}, 4), note(); // R9
     b.at(41 * S), note(); // R11
     answer(b), note(); // R2
     b.at(41 * S), note(); // R1
@@ -765,7 +765,7 @@ describe("the computed and observed dimensions", () => {
     const dims = new Map<string, Set<string>>();
     for (const r of ROWS) for (const t of r.on) if (t !== "tick" && t !== "cascade" && t !== "agent-started" && t !== "woke") dims.set(t, new Set([...(dims.get(t) ?? []), r.dim]));
     expect([...dims].filter(([, d]) => d.size > 1)).toEqual([]);
-    expect(step(create({ id: "machine_" + "0".repeat(32), name: BOX, uid: 1 }), { type: "tick" }, 0).refused).toBeUndefined();
+    expect(step(create({ id: BOX, name: BOX_NAME, uid: 1 }), { type: "tick" }, 0).refused).toBeUndefined();
   });
 });
 
@@ -1018,7 +1018,6 @@ describe("security review fixes", () => {
       [{ ...was.offers, host: true }, undefined, /Turning on host jobs needs a person at the-box/],
       [{ ...was.offers, github: true }, undefined, /Turning on GitHub jobs/],
       [{ ...was.offers, noSecrets: false }, undefined, /Turning off No secrets/],
-      [{ ...was.offers }, undefined, /Turning off Ask first/],
       [{ ...was.offers, private: false }, undefined, /Turning off Private/],
       [was.offers, { ...was.caps, host: 2 }, /Raising host jobs at once to 2/],
       [was.offers, { ...was.caps, linux: 3 }, /Raising Linux VMs at once to 3/],
@@ -1111,12 +1110,12 @@ describe("security review fixes", () => {
   });
 
   test("new installs offer nothing, host jobs included, until the person chooses", () => {
-    const m = create({ id: "machine_" + "0".repeat(32), name: BOX, uid: ACCOUNT.uid }, "4.0.0");
+    const m = create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0");
     expect(m.settings.offers).toEqual({ vm: false, host: false, github: false, noSecrets: false });
     expect(m.settings.caps.host).toBe(1);
     // A Mac set up before keeps what it offered, host jobs and its caps included: nothing asks its person again.
     const old = installed({ vm: true, host: true, github: false, noSecrets: false }, { macos: 2, linux: 2, host: 3 });
-    const kept = migrate(stored(old.m) as Parameters<typeof migrate>[0], create({ id: "machine_" + "0".repeat(32), name: BOX, uid: ACCOUNT.uid }, "4.0.0"));
+    const kept = migrate(stored(old.m) as Parameters<typeof migrate>[0], create({ id: BOX, name: BOX_NAME, uid: ACCOUNT.uid }, "4.0.0"));
     expect(kept.settings.offers).toEqual({ vm: true, host: true, github: false, noSecrets: false });
     expect(kept.settings.caps).toEqual({ macos: 2, linux: 2, host: 3 });
   });
@@ -1372,8 +1371,11 @@ describe("Retention: W.files, B.prune", () => {
   test("migrate: a paired Mac's held cancels are dropped, and finished work older than taskbox keeps goes at the first tick", () => {
     const b = paired(installed());
     finished(b, "old");
+    // As rc.7 saved it: each Mac by its name.
     const saved = JSON.parse(JSON.stringify(b.m));
-    saved.machines[MAC_B].pendingCancels = ["x"];
+    delete saved.machines;
+    saved.self = { name: b.m.self.name, uid: b.m.self.uid };
+    saved.peers = { [NAME_B]: { name: NAME_B, pairing: "paired", key: KEY_B, pendingCancels: ["x"], watchingSince: 0 } };
     const m = migrate(saved, create(b.m.self, "4.0.0"));
     expect(m.machines[MAC_B]).not.toHaveProperty("pendingCancels");
     const r = step(m, { type: "tick" }, b.now + KEPT_MS + 1);
@@ -1395,7 +1397,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
     expect(gh(b)).toMatchObject({ state: "waiting-for-browser", org: ORG, attempt: b.now, until: b.now + CONNECT_MS, detail: say("connect.browser", { org: ORG }) });
     expect(r.effects).toEqual([{ do: "connect-github", org: ORG, attempt: b.now }]);
     // The menu says what the person does in the browser, with no button: they are already at it.
-    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX, text: `GitHub jobs: ${say("connect.browser", { org: ORG })}`, action: "" });
+    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX_NAME, text: `GitHub jobs: ${say("connect.browser", { org: ORG })}`, action: "" });
     b.at(S);
     connect(b);
     expect(gh(b).attempt).toBe(b.now);
@@ -1454,7 +1456,7 @@ describe("Connect GitHub: GH1-GH6, GH.woke, RQ3, RQ4", () => {
     // Error, the failure's words, its retry, and no old read's time beside them.
     expect(row()).toMatchObject({ state: "error", detail: words, action: "Connect GitHub", needsYou: true });
     expect(row().checked).toBeUndefined();
-    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX, text: `GitHub jobs: ${words}`, action: "Connect GitHub" });
+    expect(view(b.m, b.now).needsYou).toContainEqual({ mac: BOX_NAME, text: `GitHub jobs: ${words}`, action: "Connect GitHub" });
     // The menu reads GitHub again each time it opens: that read keeps the failure (RQ4) rather than hiding it.
     const r = b.at(M).ok({ type: "requirement", need: "github", state: "waiting-on-you", detail: "GitHub isn't connected yet" });
     expect(r.fired).toEqual(["RQ4(github)"]);

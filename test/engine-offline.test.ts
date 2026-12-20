@@ -4,14 +4,14 @@ import { describe, expect, test } from "bun:test";
 import { reach } from "../src/engine/observed.ts";
 import type { StatusAnswer } from "../src/engine/types.ts";
 import { view } from "../src/engine/view.ts";
-import { BOX, Box, KEY_B, M, MAC_B, MAC_C, NAME_B, S, answer, installed, paired } from "./engine-kit.ts";
+import { BOX, Box, KEY_B, M, MAC_B, MAC_C, NAME_B, NAME_C, S, answer, installed, paired } from "./engine-kit.ts";
 
 type Row = StatusAnswer["items"][number];
 const job = (id: string, from: string, state: Row["state"] = "running", reason?: string): Row => ({ id, state, from, kind: "linux", ...(reason ? { reason } : {}) });
 
 // A laptop (mac-c) paired with mac-b, which runs its work. Tailscale here is up and says mac-b is online.
 function laptop(): Box {
-  const lap = paired(installed(undefined, undefined, MAC_C), [[NAME_B, KEY_B]]);
+  const lap = paired(installed(undefined, undefined, NAME_C), [[NAME_B, KEY_B]]);
   lap.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [MAC_B]: true } } } });
   return lap;
 }
@@ -71,9 +71,9 @@ describe("this Mac offline", () => {
 describe("lost contact", () => {
   test("one alarm per paired Mac, for this Mac's own work only, and none while this Mac is itself offline", () => {
     const lap = laptop();
-    answer(lap, MAC_B, { items: [job("a", MAC_C), job("b", MAC_C), job("c", MAC_C), job("theirs", BOX), job("gh", "github"), job("old", MAC_C, "done")] });
+    answer(lap, MAC_B, { items: [job("a", MAC_C), job("b", MAC_C), job("c", MAC_C), job("theirs", BOX), job("gh", MAC_B), job("old", MAC_C, "done")] });
     for (let i = 0; i < 13; i++) turn(lap, 15 * S);
-    expect(lost(lap)).toEqual([expect.objectContaining({ peer: MAC_B, text: expect.stringMatching(/^Lost contact with mac-b, which was running 3 of this Mac's jobs: /) })]);
+    expect(lost(lap)).toEqual([expect.objectContaining({ peer: NAME_B, text: expect.stringMatching(/^Lost contact with mac-b, which was running 3 of this Mac's jobs: /) })]);
     expect(view(lap.m, lap.now).peers[0]!.lostContact).toEqual(["a", "b", "c"]);
     // Then this Mac loses its own network: the alarm goes, and the banner says whose outage it is.
     turn(lap, 15 * S, false);
@@ -82,7 +82,7 @@ describe("lost contact", () => {
     expect(view(lap.m, lap.now).banner).toMatch(/^This Mac is offline/);
     // Only others' work there: nothing to alarm about.
     const other = laptop();
-    answer(other, MAC_B, { items: [job("theirs", BOX), job("gh", "github")] });
+    answer(other, MAC_B, { items: [job("theirs", BOX), job("gh", MAC_B)] });
     for (let i = 0; i < 13; i++) turn(other, 15 * S);
     expect(lost(other)).toEqual([]);
   });

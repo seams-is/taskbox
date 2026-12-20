@@ -14,7 +14,7 @@ import { say } from "../src/copy/copy.ts";
 async function pair(x: Mac, y: Mac) {
   const r = await x.agent.pair(y.agent.model.self.name);
   if (!r.ok) throw new Error(r.why);
-  const code = y.agent.pairing().find((p) => p.peer === x.agent.model.self.name)!.code;
+  const code = y.agent.pairing().find((p) => p.name === x.agent.model.self.name)!.code;
   expect((await confirm(x, y.agent.model.self.name, code)).ok).toBe(true);
   expect((await confirm(y, x.agent.model.self.name, r.code)).ok).toBe(true);
   await settle();

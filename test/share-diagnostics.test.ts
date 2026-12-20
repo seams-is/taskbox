@@ -81,7 +81,7 @@ describe("Share health and logs", () => {
     expect(box.agent.model.settings.offers.diagnostics).toBe(true);
     // Its status says so, and this Mac says it beside what box offers.
     await here.agent.readPeer("box");
-    expect(here.agent.model.machines.box?.read?.status.diagnostics).toBe(true);
+    expect(here.agent.model.machines[box.agent.model.self.id]?.read?.status.diagnostics).toBe(true);
     expect(here.agent.view().peers.find((p) => p.name === "box")?.offers).toContain("Shares health and logs");
     box.out.length = 0;
     expect(await cli(fm, box, ["about"])).toBe(0);

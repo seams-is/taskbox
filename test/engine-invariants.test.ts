@@ -227,7 +227,7 @@ describe("10. No secrets holds at both ends", () => {
 describe("11. One account per Mac", () => {
   test("a change while running as another account is caught; such an engine takes nothing", () => {
     const b = installed();
-    const other = { ...structuredClone(b.m), self: { id: "machine_" + "0".repeat(32), name: BOX, uid: 777 } };
+    const other = { ...structuredClone(b.m), self: { ...b.m.self, uid: 777 } };
     expect(broken(other, mutate(other, (x) => (x.admission.state = "paused")))).toEqual([11]);
     const r = step(other, { type: "submit", by: { machine: BOX, at: 0 }, item: { id: "j", kind: "linux", shape: "job", memoryGB: 1 } }, 0);
     expect(r.refused?.why).toMatch(/runs as builder/);
@@ -247,7 +247,7 @@ describe("14. Every state is visible on every paired Mac", () => {
   test("each reach shows a word, and a stale read always shows its age", () => {
     const b = paired(installed());
     const seen = new Set<string>();
-    for (const [dt, f] of [[0, () => answer(b)], [41 * S, () => {}], [3 * M, () => {}], [0, () => answer(b, MAC_B, {}, "key-b-1", 9)]] as const) {
+    for (const [dt, f] of [[0, () => answer(b)], [41 * S, () => {}], [3 * M, () => {}], [0, () => answer(b, MAC_B, {}, 9)]] as const) {
       b.at(dt);
       f();
       const p = view(b.m, b.now).peers[0]!;

@@ -1,5 +1,5 @@
 // What a person should see reaches the watch view the app draws: notices (a peer's word, a pairing code,
-// removal's last word), kept to the latest few, and approval requests in "Needs you" with their item.
+// removal's last word), kept to the latest few.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { NOTICES_KEPT } from "../src/shell/agent.ts";
@@ -8,7 +8,7 @@ import { fileBinding } from "../src/shell/setup.ts";
 import { confirm, FakeClock, installed, mac, Net, OFFERS, settle, id } from "./shell-kit.ts";
 import { tmp } from "./tmpclean.ts";
 
-test("notices and approval requests show in watch, a line each time; only the latest are kept", async () => {
+test("notices show in watch, a line each time; only the latest are kept", async () => {
   const clock = new FakeClock();
   const net = new Net();
   const a = mac("mac-a", { clock, net });
@@ -31,12 +31,7 @@ test("notices and approval requests show in watch, a line each time; only the la
   await confirm(b, "mac-a", r.code);
   await settle();
 
-  // A workspace from mac-a on a box that asks first asks there, and only there: never in mac-a's "Needs you".
   expect((await a.agent.remote(id("the-box"), { type: "submit", item: { id: "ws", kind: "host", shape: "workspace", memoryGB: 8, wholeMac: true } })).ok).toBe(true);
-  await a.agent.readPeers();
-  const needs = (lines.at(-1)!.view as { needsYou: { id?: string; mac: string }[] }).needsYou;
-  expect(needs.filter((n) => n.id === "ws")).toEqual([]);
-  expect(b.agent.view().needsYou).toContainEqual(expect.objectContaining({ mac: "the-box", id: "ws", action: "Approve or Deny" }));
 
   // A peer's word (the engine's tell) is a notice here.
   b.agent.apply({ type: "cancel", by: { machine: id("the-box"), at: clock.now() }, id: "ws" });

@@ -1,5 +1,6 @@
 // The pieces under the network and the background process: signatures, the pairing code, the socket's peer
 // check, the LaunchAgent's plist, and the state file.
+import { machineId } from "../src/engine/index.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -24,13 +25,16 @@ describe("signatures and messages", () => {
   test("open takes a message only for this Mac, in time, signed by the key named for its sender", async () => {
     const c = new FakeClock();
     const k = testKey();
-    const e = await seal(k, { kind: "status", from: id("mac-a"), to: id("mac-b"), at: c.now(), body: {} });
-    expect(open(e, "mac-b", c.now(), () => k.key).ok).toBe(true);
-    expect(open(e, "mac-c", c.now(), () => k.key).ok).toBe(false);
-    expect(open(e, "mac-b", c.now() + 5 * 60_000 + 1, () => k.key).ok).toBe(false);
-    expect(open(e, "mac-b", c.now(), () => undefined).ok).toBe(false);
-    expect(open(e, "mac-b", c.now(), () => testKey().key).ok).toBe(false);
-    expect(open({ m: "{}", s: "" }, "mac-b", c.now(), () => k.key).ok).toBe(false);
+    const e = await seal(k, { kind: "status", from: machineId(k.key), to: id("mac-b"), at: c.now(), body: {} });
+    // The sender is the id of the key that signs: another name for it is refused.
+    const named = await seal(k, { kind: "status", from: id("mac-a"), to: id("mac-b"), at: c.now(), body: {} });
+    expect(open(named, id("mac-b"), c.now(), () => k.key).ok).toBe(false);
+    expect(open(e, id("mac-b"), c.now(), () => k.key).ok).toBe(true);
+    expect(open(e, id("mac-c"), c.now(), () => k.key).ok).toBe(false);
+    expect(open(e, id("mac-b"), c.now() + 5 * 60_000 + 1, () => k.key).ok).toBe(false);
+    expect(open(e, id("mac-b"), c.now(), () => undefined).ok).toBe(false);
+    expect(open(e, id("mac-b"), c.now(), () => testKey().key).ok).toBe(false);
+    expect(open({ m: "{}", s: "" }, id("mac-b"), c.now(), () => k.key).ok).toBe(false);
   });
 });
 

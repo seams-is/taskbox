@@ -122,7 +122,7 @@ function may(m: Model, e: Command, now: number): Refusal | undefined {
   if (from === m.self.id) return taken;
   if (SENDERS[e.type] === "owner") return no(say("engine.here-only", { type: e.type, me: m.self.name }), "here-only");
   const p = m.machines[from];
-  if (p?.state !== "ready") return no(say("peer.not-paired", { peer: sender, me: m.self.name }), "not-paired");
+  if (p?.state !== "ready") return no(say("peer.not-paired", { me: m.self.name }), "not-paired");
   if (e.by.key !== p.key) return no(say("engine.untrusted-key", { mac: sender, me: m.self.name }), "untrusted-key");
   if (m.facts.failing.includes("clock") || Math.abs(now - e.by.at) > SKEW_MS) return no(say("check.clock"), "clock");
   const placed = (x: { from: string } | undefined, words: string) => (x && x.from !== from ? no(words) : undefined);

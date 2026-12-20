@@ -25,7 +25,7 @@ export const COPY = {
   ...SHELL, // the shell's words (shell.ts)
   ...ROOT, // the words of the scripts that run as root (root.ts)
   // Between Macs: a message or request one Mac can't take from another.
-  "peer.not-paired": { kind: "fix", text: "{peer} isn't paired with {me}: pair again" },
+  "peer.not-paired": { kind: "fix", text: "this Mac isn't paired with {me}: pair again" },
   "peer.not-paired-here": { kind: "fix", text: "{me} isn't paired with {peer}: taskbox pair {peer}" },
   "wire.not-taskbox": { kind: "fix", text: "not a taskbox message" },
   "wire.too-big": { kind: "fix", text: "too big" },

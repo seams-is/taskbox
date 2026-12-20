@@ -104,7 +104,7 @@ describe("failure walks", () => {
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Running", grey: true, asOf: b.now - 41 * S });
     b.at(3 * M).ok({ type: "tick" });
     expect(word(b.m, b.now, BOX)).toMatchObject({ word: "Offline", detail: "asleep, or off (sleep is on): wake the-box, or turn its sleep off in System Settings" });
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX_NAME, text: expect.stringContaining("running j:") }));
     // It boots to the login window: its Tailscale is up, taskbox isn't.
     b.ok({ type: "facts", facts: { network: { selfOnline: true, peers: { [BOX]: true } } } });
     expect(word(b.m, b.now, BOX)?.word).toBe("Waiting for login");
@@ -150,7 +150,7 @@ describe("failure walks", () => {
 
   test("network split: each side carries on; the same job placed elsewhere warns it may run twice; the box's result comes back when the split heals", () => {
     const { box, b, tick } = pair2();
-    const c = paired(installed(ALL_OFFERS, MANY, MAC_C), [[NAME_B, KEY_B]]);
+    const c = paired(installed(ALL_OFFERS, MANY, NAME_C), [[NAME_B, KEY_B]]);
     paired(b, [[NAME_C, KEY_C]]);
     box.submit({ id: "j" }, box.from(MAC_B));
     box.ok({ type: "item-up", id: "j" });
@@ -158,7 +158,7 @@ describe("failure walks", () => {
     relay(box, b);
     tick(4 * M);
     expect(box.item("j").state).toBe("running"); // the box holds it and keeps running it
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX_NAME, text: expect.stringContaining("running j:") }));
     c.submit({ id: "j" }, c.from(MAC_B));
     relay(c, b);
     expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "may-run-twice", id: "j", text: expect.stringMatching(/may run twice\. Cancel it on one: taskbox job cancel j MAC$/) }));
@@ -243,8 +243,8 @@ describe("failure walks", () => {
     // Removed: the agent goes with it. Peers see Offline and lost contact, never a rerun.
     tick(4 * M);
     expect(word(b.m, b.now, BOX)?.word).toBe("Offline");
-    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX, text: expect.stringContaining("running j:") }));
-    const next = new Box({ ...structuredClone(box.m), self: { id: "machine_" + "0".repeat(32), name: BOX, uid: 502 } });
+    expect(view(b.m, b.now).alarms).toContainEqual(expect.objectContaining({ kind: "lost-contact", peer: BOX_NAME, text: expect.stringContaining("running j:") }));
+    const next = new Box({ ...structuredClone(box.m), self: { ...box.m.self, uid: 502 } });
     next.now = box.now;
     next.no({ type: "agent-started", version: "4.0.0", alive: [] }, /runs as newname/);
     next.ok({ type: "set-up-again", by: next.me(), account: { uid: 502, guid: "g-502", name: "other" }, boundAccountGone: true });
@@ -284,7 +284,7 @@ describe("headlines of the combined states (section 6)", () => {
     s.ok({ type: "setup-step", step: "offers", state: "done" });
     s.ok({ type: "setup-step", step: "account", state: "waiting-on-you", detail: "confirm the account" });
     expect(view(s.m, s.now).self).toEqual({ word: "Setting up", detail: "step 2 of 7: waiting for confirm the account" });
-    expect(view(s.m, s.now).needsYou).toEqual([{ mac: BOX, text: "confirm the account", action: "account" }]);
+    expect(view(s.m, s.now).needsYou).toEqual([{ mac: BOX_NAME, text: "confirm the account", action: "account" }]);
   });
 
   test("whole-Mac work holds the box: Running, others waiting", () => {
@@ -297,7 +297,7 @@ describe("headlines of the combined states (section 6)", () => {
 
   test("a peer's offers, read-only from its status: each in its state, No secrets, nothing from an older Mac", () => {
     const { box, b } = pair2();
-    const offers = () => view(b.m, b.now).peers.find((p) => p.name === BOX)?.offers;
+    const offers = () => view(b.m, b.now).peers.find((p) => p.name === BOX_NAME)?.offers;
     expect(offers()).toBe("Offers: VM jobs, Host jobs, GitHub jobs");
     box.ok({ type: "set-offers", by: box.me(), offers: { ...ALL_OFFERS, host: false, noSecrets: true } });
     box.ok({ type: "requirement", need: "github", state: "waiting-on-you" });

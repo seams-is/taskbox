@@ -1,10 +1,10 @@
 // Test doubles for the shell: a clock the test moves, a device key that makes real sk-ecdsa SSH signatures in
 // process (so verification is the real code), a fake Mac, a fake executor, and an in-process network that
 // joins agents by address. Nothing here touches the machine: state lives in temp folders.
-import { createHash, generateKeyPairSync, sign as ecSign } from "node:crypto";
+import { createECDH, createHash, createPrivateKey, generateKeyPairSync, type KeyObject, sign as ecSign } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../src/shell/clock.ts";
-import { type Facts, machineId, type Offers, type WorkKind } from "../src/engine/index.ts";
+import { type Facts, isMachineId, machineId, type Offers, type WorkKind } from "../src/engine/index.ts";
 import { Agent, type AgentDeps, type Host, type Transport } from "../src/shell/agent.ts";
 import type { Executor, ExecutorCtx, WorkEffect } from "../src/shell/effects.ts";
 import { PEER_NS, type DeviceKey } from "../src/shell/keys.ts";
@@ -82,11 +82,24 @@ const mpint = (b: Buffer) => {
 };
 const SK = "sk-ecdsa-sha2-nistp256@openssh.com";
 
+// A P-256 key pair: from seed, always the same one, so a test Mac's id is known by its name alone.
+function keyPair(seed?: string): { privateKey: KeyObject; q: Buffer } {
+  if (seed === undefined) {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
+    return { privateKey, q: Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]) };
+  }
+  const ecdh = createECDH("prime256v1");
+  const d = createHash("sha256").update(`taskbox-test-key:${seed}`).digest();
+  ecdh.setPrivateKey(d);
+  const q = ecdh.getPublicKey();
+  const b64 = (b: Buffer) => b.toString("base64url");
+  return { privateKey: createPrivateKey({ key: { kty: "EC", crv: "P-256", x: b64(q.subarray(1, 33)), y: b64(q.subarray(33)), d: b64(d) }, format: "jwk" }), q };
+}
+
 // A P-256 key that signs as Apple's Secure Enclave provider does through ssh-keygen -Y sign.
-export function testKey(flags = 0, ns = PEER_NS): DeviceKey & { blob: Buffer; signNow(message: string, namespace?: string): string } {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };
-  const q = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]);
+export function testKey(flags = 0, ns = PEER_NS, seed?: string): DeviceKey & { blob: Buffer; signNow(message: string, namespace?: string): string } {
+  const { privateKey, q } = keyPair(seed);
   const app = "ssh:";
   const blob = Buffer.concat([str(SK), str("nistp256"), str(q), str(app)]);
   return {
@@ -219,15 +232,17 @@ export function personDep(k = personKey()): () => string {
 // A test agent's own figures: fixed, so a test process's real memory never raises check taskbox-memory.
 export const fakeStats = () => ({ footprint: 50e6, rss: 60e6, cpu: { user: 1.5, system: 0.5 }, uptime: 600 });
 
-// Each test Mac's id by its name: the id its device key gives, as the model knows it by.
+// A test Mac's device key unless a test gives it another, and so its id: the same for its name in every test,
+// so tests that run at once agree on it. A fresh object each time, as tests wrap its sign.
+export const keyFor = (name: string) => testKey(0, PEER_NS, name);
 const IDS = new Map<string, string>();
-export const id = (name: string): string => IDS.get(name) ?? name;
+export const id = (name: string): string => (isMachineId(name) ? name : (IDS.get(name) ?? (IDS.set(name, machineId(keyFor(name).key)), IDS.get(name)!)));
 
 // Every Mac has a person key, as Taskbox.app makes on every Mac; person: null is one whose app hasn't made it yet.
 export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string; key?: DeviceKey; exec?: FakeExecutor; host?: FakeHost; uid?: number; person?: DeviceKey | null; connect?: AgentDeps["connect"]; restartDue?: AgentDeps["restartDue"]; stats?: AgentDeps["stats"]; appStats?: AgentDeps["appStats"] } = { clock: new FakeClock() }): Mac {
   const dir = o.dir ?? tmp(`shell-${name}-`);
   const paths = pathsFor(dir, join(dir, "state"));
-  const key = o.key ?? testKey();
+  const key = o.key ?? keyFor(name);
   const host = o.host ?? new FakeHost();
   const exec = o.exec ?? new FakeExecutor();
   const notices: string[] = [];
@@ -241,7 +256,6 @@ export function mac(name: string, o: { clock: FakeClock; net?: Net; dir?: string
     lifecycle: lifecycle({ paths, unregister: async () => void logs.push("unregistered"), log, notify }), notify, log, ...(o.connect ? { connect: o.connect } : {}), ...(o.restartDue ? { restartDue: o.restartDue } : {}), stats: o.stats ?? fakeStats, ...(o.appStats ? { appStats: o.appStats } : {}),
   });
   net.agents.set(name, agent);
-  IDS.set(name, machineId(key.key));
   return { agent, host, exec, key, dir, notices, logs, ...(person ? { person } : {}) };
 }
 

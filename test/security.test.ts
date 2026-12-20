@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { confirm, FakeClock, installed, mac, Net, OFFERS, personKey, proof, replyOf, settle, testKey, id } from "./shell-kit.ts";
 import { commit, seal } from "../src/shell/wire.ts";
 import { sha256, SOURCE_FILE } from "../src/shell/work/order.ts";
-import { create, stored } from "../src/engine/index.ts";
+import { create, machineId, stored } from "../src/engine/index.ts";
 import { freshShell } from "../src/shell/store.ts";
 import { say } from "../src/copy/copy.ts";
 
@@ -162,7 +162,7 @@ describe("H2: a job's code is sent with it, never a path on the box", () => {
     expect(await a.agent.remote(id("the-box"), job("p2"), undefined, { image, command: ["true"], source })).toMatchObject({ ok: false, why: expect.stringMatching(/didn't send the code/) });
     // Other bytes under the same name: refused at the upload, nothing staged.
     const stage = (body: Buffer) => {
-      const inc = a.agent.incoming("mac-a", source.size, source.sha256);
+      const inc = a.agent.incoming(id("mac-a"), source.size, source.sha256);
       if (typeof inc === "string") throw new Error(inc);
       inc.write(body);
       return inc.finish();
@@ -193,9 +193,9 @@ describe("H2: a job's code is sent with it, never a path on the box", () => {
     expect(replyOf(await b.agent.receiveUpload(env, body(Buffer.from("forged code!!")))).body.refused).toMatch(/sha256/);
     // An unpaired Mac's upload is refused before a byte is kept.
     const evil = testKey();
-    const forged = await seal(evil, { kind: "upload", from: id("mac-c"), to: id("the-box"), at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
+    const forged = await seal(evil, { kind: "upload", from: machineId(evil.key), to: id("the-box"), at: clock.now(), body: { size: bytes.length, sha256: sha256(bytes) } });
     expect(replyOf(await b.agent.receiveUpload(forged, body(bytes))).body.refused).toMatch(/isn't paired/);
-    expect(existsSync(join(b.dir, "state", "uploads", "mac-c"))).toBe(false);
+    expect(existsSync(join(b.dir, "state", "uploads", machineId(evil.key)))).toBe(false);
   });
 });
 

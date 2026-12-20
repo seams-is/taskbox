@@ -17,7 +17,7 @@ const entries = Object.entries(COPY) as [string, Entry][];
 
 describe("the copy table", () => {
   test("say() fills each slot, and {BUG} with where to report it", () => {
-    expect(say("peer.not-paired", { peer: id("mac-a"), me: "mac-b" })).toBe("mac-a isn't paired with mac-b: pair again");
+    expect(say("peer.not-paired", { me: "mac-b" })).toBe("this Mac isn't paired with mac-b: pair again");
     expect(say("app.refused-no-reason")).toBe(`taskbox refused, without a reason: ${BUG}`);
     expect(say("wire.too-big")).toBe("too big");
   });

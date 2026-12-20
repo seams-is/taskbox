@@ -341,8 +341,11 @@ async function lan(names: Record<string, string>) {
     tls: (a) => lanDirect.allows(a),
   });
   const macs: Record<string, Mac> = {};
+  const named = new Set<string>();
   for (const [addr, name] of Object.entries(names)) {
-    const m = mac(name, { clock });
+    // A second Mac given the same name is another machine: its own key.
+    const m = mac(name, { clock, ...(named.has(name) ? { key: testKey() } : {}) });
+    named.add(name);
     (m.agent.d as { transport: unknown }).transport = transportOf(m);
     await m.agent.start({ loop: false });
     installed(m.agent);
@@ -388,7 +391,7 @@ describe("pairing asks on the direct path", () => {
     expect(b.agent.hello(true).tls).toBeDefined();
     const r = await a.agent.pair("192.168.1.40");
     if (!r.ok) throw new Error(r.why);
-    expect(b.agent.pairing()[0]).toMatchObject({ peer: id("mac-a"), asked: true, tailnet: "Asked from 192.168.1.30: check it is the other Mac's address, as Add a Mac shows it there" });
+    expect(b.agent.pairing()[0]).toMatchObject({ peer: id("mac-a"), asked: true, from: "Asked from 192.168.1.30: check it is the other Mac's address, as Add a Mac shows it there" });
     expect((await confirm(a, "mac-b", b.agent.pairing()[0]!.code)).ok).toBe(true);
     expect((await confirm(b, "mac-a", r.code)).ok).toBe(true);
     // Each keeps the address it found the other at, and the other's certificate: the direct path stays in use.
@@ -396,24 +399,6 @@ describe("pairing asks on the direct path", () => {
     expect([a.agent.shell.certs?.[id("mac-b")], b.agent.shell.certs?.[id("mac-a")]]).toEqual([ids.get(b)!.der, ids.get(a)!.der]);
     await clock.advance(PAIR_WINDOW_MS + 1);
     expect([b.agent.peers.openForPairing, b.agent.peers.directInUse()]).toEqual([false, true]);
-  });
-
-  test("another Mac asking under the same name first: neither ask is taken, and both are told", async () => {
-    const { macs } = await lan({ "192.168.1.30": "mac-a", "192.168.1.66": "mac-a", "192.168.1.40": "mac-b" });
-    const real = macs["192.168.1.30"]!;
-    const spoof = macs["192.168.1.66"]!;
-    const b = macs["192.168.1.40"]!;
-    b.agent.peers.openToPairing();
-    const first = await spoof.agent.pair("192.168.1.40");
-    expect(first.ok).toBe(true);
-    expect(b.agent.pairing()[0]).toMatchObject({ peer: id("mac-a"), tailnet: expect.stringContaining("192.168.1.66") });
-    const second = await real.agent.pair("192.168.1.40");
-    expect(second).toEqual({ ok: false, why: "another Mac asked to pair as mac-a at the same time, so neither was taken. Pair again, and check the address shown beside the code" });
-    expect(b.agent.pairing()).toEqual([]);
-    expect(b.logs.some((l) => l.includes("192.168.1.66") && l.includes("192.168.1.30"))).toBe(true);
-    // Asked again, the real one goes ahead.
-    expect((await real.agent.pair("192.168.1.40")).ok).toBe(true);
-    expect(b.agent.pairing()[0]).toMatchObject({ peer: id("mac-a"), from: expect.stringContaining("192.168.1.30") });
   });
 
   test("this Mac's own address is never answered: a job or app here can't ask it to pair", () => {
@@ -450,12 +435,12 @@ describe("pairing asks on the direct path", () => {
     await confirm(a, "mac-b", b.agent.pairing()[0]!.code);
     await confirm(b, "mac-a", r.code);
     move(a, "192.168.1.31"); // a new DHCP lease
-    expect((await a.agent.peers.send("mac-b", "status", {})).ok).toBe(true);
+    expect((await a.agent.peers.send(id("mac-b"), "status", {})).ok).toBe(true);
     for (let i = 0; i < 20 && b.agent.shell.addresses[id("mac-a")] !== "192.168.1.31"; i++) await Bun.sleep(5);
     expect(b.agent.shell.addresses[id("mac-a")]).toBe("192.168.1.31");
     expect(b.logs.some((l) => l.includes("192.168.1.31"))).toBe(true);
     // A machine at another address, under its name but with another key, moves nothing.
-    expect((await macs["192.168.1.77"]!.agent.peers.send("mac-b", "status", {}, "192.168.1.40")).ok).toBe(false);
+    expect((await macs["192.168.1.77"]!.agent.peers.send(id("mac-b"), "status", {}, "192.168.1.40")).ok).toBe(false);
     expect(b.agent.shell.addresses[id("mac-a")]).toBe("192.168.1.31");
     // An address not on the direct path is never taken this way.
     expect(direct.allows("100.64.0.9")).toBe(false);
@@ -494,15 +479,14 @@ describe("the direct path, re-checked", () => {
       expect("m" in back).toBe(false);
     }
     expect(b.agent.pairing()).toMatchObject([{ peer: id("mac-a"), from: expect.stringContaining("192.168.1.30") }]);
-    // Many asks that do prove a certificate under that name each cost a token: the warning is said once a minute.
-    const before = b.logs.length;
+    // Asks from other machines that do prove a certificate of their own, giving the same name, cancel nothing either.
     for (let i = 0; i < 5; i++) {
       const k = testKey();
       const own = makeIdentity(Date.now());
       const ask = await seal(k, { kind: "pair-ask", from: machineId(k.key), to: id("mac-b"), at: l.clock.now(), key: k.key, body: { commit: "cd".repeat(32), person: personKey().key, name: "mac-a", tls: await statementOf(k, "mac-a", own.der, 0) } });
       await b.agent.receive(ask, `192.168.1.${70 + i}`);
     }
-    expect(b.logs.slice(before).filter((x) => x.includes("two Macs asked to pair as mac-a")).length).toBe(1);
+    expect(b.agent.pairing().map((p) => p.peer)).toEqual([id("mac-a")]);
   });
 
   test("the window lapsing mid-pairing keeps the direct path up until the code is confirmed or expires", async () => {
@@ -532,7 +516,7 @@ describe("the direct path, re-checked", () => {
     // mac-a's request seen from .51, where mac-c (its own certificate) answers.
     l.from(a, "192.168.1.51");
     l.put(l.macs["192.168.1.50"]!, "192.168.1.51");
-    expect((await a.agent.peers.send("mac-b", "status", {})).ok).toBe(true);
+    expect((await a.agent.peers.send(id("mac-b"), "status", {})).ok).toBe(true);
     for (let i = 0; i < 20 && !b.logs.some((x) => x.includes("192.168.1.51")); i++) await Bun.sleep(5);
     expect(b.agent.shell.addresses[id("mac-a")]).toBe("192.168.1.30");
     expect(b.logs.some((x) => x.includes("192.168.1.51"))).toBe(true);
@@ -558,7 +542,7 @@ describe("the direct path, re-checked", () => {
     const b = l.macs["192.168.1.40"]!;
     while (b.agent.peers.strangers.take("", l.clock.now()));
     const k = testKey();
-    const env = await seal(k, { kind: "status", from: id("mac-x"), to: id("mac-b"), at: l.clock.now(), body: {} });
+    const env = await seal(k, { kind: "status", from: machineId(k.key), to: id("mac-b"), at: l.clock.now(), body: {} });
     expect("m" in (await b.agent.receive(env, "100.64.0.7"))).toBe(true); // signed "not paired", as before
     expect("m" in (await b.agent.receive(env, "192.168.1.77"))).toBe(false); // the direct path: never signed
   });

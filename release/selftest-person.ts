@@ -8,7 +8,9 @@ import { FakeClock, id, installed, mac } from "../test/shell-kit.ts";
 const [what, atText, pub, sigFile] = process.argv.slice(2);
 const at = Number(atText);
 const clock = new FakeClock();
-const m = mac("vm", { clock, person: { key: pub ?? "", sign: async () => "" } });
+// A fixed device key, so the text and the check name the same machine; this agent sends no message.
+const DEVICE = "taskbox-selftest-device";
+const m = mac("vm", { clock, key: { key: DEVICE, sign: async () => "" }, person: { key: pub ?? "", sign: async () => "" } });
 const p = { machine: id("vm"), on: id("vm"), action: "remove" as const, id: id("vm"), at };
 if (what === "text") {
   process.stdout.write(proofText(p));

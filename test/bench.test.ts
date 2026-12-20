@@ -92,7 +92,7 @@ test.serial("count: an idle tick checks 3 guards at 0, 200 or 2,000 finished ite
     return scan.checked;
   };
   expect([checked(0), checked(200), checked(2000)]).toEqual([3, 3, 3]);
-  expect(checked(2000, stepScanningAll)).toBe(20004);
+  expect(checked(2000, stepScanningAll)).toBe(16004);
 }, LONG);
 
 // Today 1,000 items save in about 2 ms.

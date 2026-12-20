@@ -456,7 +456,7 @@ const admissionRows: Row[] = [
   },
   {
     id: "A4", dim: "admission", on: ["resume"], from: ["paused"], to: "open",
-    guard: (c) => (E<"resume">(c).generation === c.m.admission.generation ? undefined : say("admission.paused-again", { by: c.m.admission.by })),
+    guard: (c) => (E<"resume">(c).generation === c.m.admission.generation ? undefined : say("admission.paused-again", { by: nameOf(c.m, c.m.admission.by) })),
     run: (c) => {
       c.m.admission = { ...c.m.admission, since: c.now, by: who(c) };
     },

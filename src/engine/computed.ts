@@ -6,7 +6,7 @@ import { BEAT_GRACE_MS, MACOS_VM_LIMIT, RESTARTS_TO_REPORT, RESTARTS_WINDOW_MS, 
 import type { CapacityState, CheckId, HealthState, ItemSpec, Model, Need, Offers, OfferState, OfferType, Settings, WorkKind } from "./types.ts";
 import { CONNECTING, isActive, isOpenService, OFFER_TYPES, WORK_KINDS } from "./types.ts";
 import { reach } from "./observed.ts";
-import { canStart } from "./tables.ts";
+import { canStart, nameOf } from "./tables.ts";
 
 export const CAPACITY_TRANSITIONS = [
   { id: "C1", from: "idle", to: "busy", trigger: "an item or warm VM starts, or a VM outside taskbox appears" },
@@ -216,7 +216,7 @@ export interface OfferRow {
 export function offerRows(m: Model): OfferRow[] {
   return OFFER_TYPES.filter((t) => m.settings.offers[t]).map((type): OfferRow => {
     const work = OFFER_WORK[type];
-    if (m.admission.state === "paused") return { type, state: "paused", detail: say("admission.by", { who: m.admission.by }), since: m.admission.since, action: "", needsYou: false };
+    if (m.admission.state === "paused") return { type, state: "paused", detail: say("admission.by", { who: nameOf(m, m.admission.by) }), since: m.admission.since, action: "", needsYou: false };
     const check = m.facts.failing.find((c) => CHECK_INFO[c].needsYou && blocksItem(CHECK_INFO[c].blocks, work));
     const info = check && CHECK_INFO[check];
     // The installer just ran and this process is the one it replaces: what it would ask of an admin is done, and it

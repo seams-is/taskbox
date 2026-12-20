@@ -9,6 +9,7 @@ import { scrub } from "../src/shell/secrets.ts";
 import { aboutLines, launchdOf, pkgOf, readMac } from "../src/shell/about.ts";
 import { STARTED } from "../src/shell/work/launch.ts";
 import { cli, e2e, macAt, twoMacs, until } from "./e2e-kit.ts";
+import { id as idOf } from "./shell-kit.ts";
 import { FakeVm } from "./work-fake.ts";
 
 
@@ -53,11 +54,11 @@ describe("taskbox about", () => {
   }, 30_000);
 
   e2e("a Mac whose version can't answer it says which version it runs, and how to update it", async (fm) => {
-    const { here } = await twoMacs(fm);
+    const { here, box } = await twoMacs(fm);
     // Its status reply carried no list of ops: an older taskbox.
-    here.agent.peers.ops.set("box", undefined);
+    here.agent.peers.ops.set(box.agent.model.self.id, undefined);
     expect(await cli(fm, here, ["about", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.machines.box!.read!.status.version}, which can't answer taskbox about. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.machines[box.agent.model.self.id]!.read!.status.version}, which can't answer taskbox about. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
     // Not read yet: it's asked, and an older Mac's refusal of a message it doesn't know reads the same way.
     here.agent.peers.ops.delete("box");
     here.agent.send = async () => ({ ok: false, why: "box's answer: not a taskbox message for this Mac" });
@@ -83,9 +84,9 @@ describe("taskbox update MAC", () => {
     expect(box.agent.notices.map((n) => n.text)).toContainEqual("mac-a asked taskbox here to update");
     expect(asked).toBe(1);
     // A box older than taskbox update MAC.
-    here.agent.peers.ops.set("box", ["about", "vm-list", "vm-stop"]);
+    here.agent.peers.ops.set(box.agent.model.self.id, ["about", "vm-list", "vm-stop"]);
     expect(await cli(fm, here, ["update", "box"])).toBe(1);
-    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.machines.box!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
+    expect(here.out.at(-1)).toBe(`box runs taskbox ${here.agent.model.machines[box.agent.model.self.id]!.read!.status.version}, which can't be updated from another Mac. Update it: taskbox update, on box (or Check for Updates… in Taskbox's menu there).`);
   }, 30_000);
 });
 
@@ -175,7 +176,7 @@ describe("taskbox exec", () => {
     expect(here.err).toContain("warned on stderr");
     expect(here.err.at(-1)).toMatch(/^taskbox: exec-[0-9a-f]+ done: exit 3$/);
     const id = Object.keys(box.agent.model.items).find((i) => i.startsWith("exec-"))!;
-    expect(box.agent.model.items[id]).toMatchObject({ kind: "host", from: "mac-a", state: "done", reason: "exit 3" });
+    expect(box.agent.model.items[id]).toMatchObject({ kind: "host", from: idOf("mac-a"), state: "done", reason: "exit 3" });
     expect(box.agent.notices.map((n) => n.text)).toContain(`a host job from mac-a runs here: ${id}`);
     // Its command is in no notice and no log line: paired Macs read the log, and reports carry it.
     expect([...box.agent.notices.map((n) => n.text), ...box.logs].join("\n")).not.toContain("fails with three");

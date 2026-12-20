@@ -15,7 +15,7 @@ import { type Command, type Fact, SENDERS, type StatusAnswer, stored } from "../
 async function pair(x: Mac, y: Mac) {
   const r = await x.agent.pair(y.agent.model.self.name);
   if (!r.ok) throw new Error(r.why);
-  const code = y.agent.pairing().find((p) => p.peer === x.agent.model.self.name)!.code;
+  const code = y.agent.pairing().find((p) => p.name === x.agent.model.self.name)!.code;
   expect((await confirm(x, y.agent.model.self.name, code)).ok).toBe(true);
   expect((await confirm(y, x.agent.model.self.name, r.code)).ok).toBe(true);
   await settle();
@@ -110,7 +110,7 @@ describe("a paired Mac sends only commands", () => {
       const r = await c.agent.remote(id("the-box"), { type, peer: id("mac-a"), id: "job-a1", org: "an-org", offers: { ...OFFERS }, code: "000000", key: testKey().key } as never);
       expect(r.ok).toBe(false);
       // A person's action is first refused for want of that person's yes, before it reaches the engine.
-      if (!["approve", "confirm-code", "deny", "remove", "set-up-again", "set-whole-mac"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, expect.stringMatching(/^to .+ on the-box, use Taskbox's menu or taskbox on the-box itself: another Mac can't ask for it$/)]);
+      if (!["confirm-code", "remove", "set-up-again", "set-whole-mac"].includes(type)) expect([type, !r.ok && r.why]).toEqual([type, expect.stringMatching(/^to .+ on the-box, use Taskbox's menu or taskbox on the-box itself: another Mac can't ask for it$/)]);
       await settle();
       expect([type, state(b)]).toEqual([type, before]);
     }
@@ -189,23 +189,4 @@ describe("the agent's socket takes only commands", () => {
       rmSync(short, { recursive: true, force: true });
     }
   });
-});
-
-describe("names taskbox keeps for itself", () => {
-  for (const name of ["github", "GitHub", "taskbox"])
-    test(`a Mac named ${name} can't pair, from either side`, async () => {
-      const clock = new FakeClock();
-      const net = new Net();
-      const g = mac(name, { clock, net });
-      const b = mac("the-box", { clock, net });
-      for (const m of [g, b]) await m.agent.start({ loop: false }), installed(m.agent, OFFERS);
-      const r = await g.agent.pair("the-box");
-      expect(!r.ok && r.why).toBe(`taskbox keeps the name ${name} for its own use, so it pairs with no Mac of that name. Give that Mac another Local hostname (System Settings > General > Sharing), then pair again`);
-      await settle();
-      expect(b.agent.model.machines[name]?.state ?? "not-paired").toBe("not-paired");
-      expect(b.agent.pairing()).toEqual([]);
-      // Asked from the box's side, the name it reads is refused the same way.
-      const back = await b.agent.pair(name);
-      expect(!back.ok && back.why).toMatch(/keeps the name .* for its own use/);
-    });
 });
