@@ -94,6 +94,26 @@ describe("the signed feed", () => {
     expect(() => fill(filled, "4.0.0-rc.7", { edSignature: sig, length: 1234 })).toThrow();
   });
 
+  test("a published item carried over, as sign_update re-serialized it (\"></enclosure>\"), is signed; the new item is filled in beside it", () => {
+    // The served feed's rc.6 item, byte for byte: sign_update writes the empty enclosure with a close tag.
+    const rc6 = `<enclosure url="https://github.com/seams-is/taskbox/releases/download/v4.0.0-rc.6/Taskbox-v4.0.0-rc.6.zip" length="41991032" type="application/octet-stream" sparkle:edSignature="Nhe6ICp/dVa+bvW+Hei3geGz92sxhzXq7IZ4shcveCvT1OdERaBzHZ2WV331whqaLxNe97QyQ3SIeFfYw0yhDA=="></enclosure>`;
+    const served = (enclosure: string) =>
+      `<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:\nIMPORTANT: signed.\n--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">\n  <channel>\n    <title>taskbox</title>\n    <link>https://releases.seams.is/taskbox/appcast.xml</link>\n    <item>\n      <title>taskbox 4.0.0-rc.6</title>\n      <link>https://github.com/seams-is/taskbox/releases/tag/v4.0.0-rc.6</link>\n      <pubDate>Fri, 11 Dec 2026 17:36:13 GMT</pubDate>\n      <sparkle:version>4.0.0.6</sparkle:version>\n      <sparkle:shortVersionString>4.0.0-rc.6</sparkle:shortVersionString>\n      <sparkle:channel>beta</sparkle:channel>\n      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>\n      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>\n      ${enclosure}\n    </item>\n  </channel>\n</rss><!-- sparkle-signatures:\nedSignature: ${sig}\nlength: 1299\n-->\n`;
+    // The release run's draft: the new item unsigned and self-closing, the published one as served.
+    const draft = appcast({ ...item("4.0.0-rc.7"), edSignature: "" }, served(rc6));
+    expect(draft).toContain(rc6);
+    expect(draft).toContain('length="1234" type="application/octet-stream" sparkle:edSignature=""/>');
+    expect(feedProblem(draft, "4.0.0-rc.7")).toBe("the item for 4.0.0-rc.7 isn't signed");
+    const filled = fill(draft, "4.0.0-rc.7", { edSignature: sig, length: 1234 });
+    expect(feedProblem(filled, "4.0.0-rc.7")).toBeUndefined();
+    // Signed and re-serialized in turn, as sign_update leaves it: still a feed to sign.
+    expect(feedProblem(filled.replaceAll('"/>', '"></enclosure>'), "4.0.0-rc.7")).toBeUndefined();
+    // Only those two forms: an unsigned close-tag item, or anything else after the signature, isn't signed.
+    for (const e of [rc6.replace(/edSignature="[^"]+"/, 'edSignature=""'), rc6.replace("></enclosure>", ">x</enclosure>"), rc6.replace("></enclosure>", ">"), rc6.replace("></enclosure>", " />")]) {
+      expect(feedProblem(fill(appcast({ ...item("4.0.0-rc.7"), edSignature: "" }, served(e)), "4.0.0-rc.7", { edSignature: sig, length: 1234 }), "4.0.0-rc.7")).toBe("the item for 4.0.0-rc.6 isn't signed");
+    }
+  });
+
   test("an older version than one already in the feed isn't the newest, so isn't signed", () => {
     expect(feedProblem(appcast(item("4.0.0-rc.6"), appcast(item("4.0.0-rc.7"))), "4.0.0-rc.6")).toContain("isn't the newest");
   });

@@ -112,6 +112,11 @@ export function fill(xml: string, version: string, s: { edSignature: string; len
   return xml.replace(item, item.replace(unsigned, unsigned.replace('sparkle:edSignature=""', `sparkle:edSignature="${s.edSignature}"`)));
 }
 
+// A signed enclosure's length and signature. Written self-closing ("/>") by itemXml, but sign_update re-serializes
+// the whole feed it signs with XMLDocument (Sparkle's addSignWarningToAppcast), which writes an empty element as
+// "></enclosure>": so a published item, carried over into the next feed, has that form. Both, and nothing else.
+export const SIGNED_ENCLOSURE = / length="([0-9]+)" type="application\/octet-stream" sparkle:edSignature="([A-Za-z0-9+/]{86}==)"(?:\/>|><\/enclosure>)/;
+
 // Each item's zip is this repo's release asset for the item's own version, every item is signed, and version is the
 // newest: what the owner signs is a feed that offers only taskbox's own releases. The problem, or undefined.
 export function feedProblem(xml: string, version: string): string | undefined {
@@ -127,7 +132,7 @@ export function feedProblem(xml: string, version: string): string | undefined {
     }
     if (want !== v) return `the item for ${short} names bundle version ${v}`;
     if (!item.includes(`<enclosure url="${zipUrl(short)}" length="`)) return `the item for ${short} doesn't download that release's zip`;
-    if (!/ sparkle:edSignature="[A-Za-z0-9+/]{86}=="\/>/.test(item)) return `the item for ${short} isn't signed`;
+    if (!SIGNED_ENCLOSURE.test(item)) return `the item for ${short} isn't signed`;
   }
   return undefined;
 }
