@@ -50,7 +50,7 @@ export const RESTART_EXIT = 75;
 const MAC_HELLO_MS = 3_000; // each listed Mac's hello: the sheet refreshes, so a slow one just shows next time
 const MACS_WAIT_MS = 4_000; // a macs read's hellos, in all
 
-export const SHELL_VERSION = "4.0.0-rc.8";
+export const SHELL_VERSION = "4.0.0-rc.9";
 
 // What the CLI may ask. Each op either sends the engine an event or reads what it shows.
 // quit: stops taskbox here (Agent.quit), after the answer is sent.
