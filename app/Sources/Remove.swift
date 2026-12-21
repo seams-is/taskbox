@@ -120,8 +120,18 @@ enum Remove {
 
   // The Secure Enclave keys taskbox made: the person key and its pin (PersonKey.swift), and the device keys by the hashes it wrote when it made them (src/shell/keys.ts).
   // The person key goes only with the person's yes: the menu's Remove deleted it already, or Touch ID or the password here.
+  // Neither waits for ever: a sheet no one answers is taken away after PersonKey.askWithin, and sc_auth is stopped
+  // after scAuthWithin; what stays is said, with what to do.
+  static let scAuthWithin: TimeInterval = 30
+
   private static func deleteKeys(_ r: inout Report) {
-    if !PersonKey.forgetAsked(reason: Copy.appSheetRemoveKey) { r.left.append(Copy.appRemovePersonKeyKept) }
+    // The sheet comes in front of whatever is open, since the engine opens this instance in the background.
+    NSApp.activate()
+    switch PersonKey.forgetAsked(reason: Copy.appSheetRemoveKey) {
+    case .yes: break
+    case .no: r.left.append(Copy.appRemovePersonKeyKept)
+    case .unanswered: r.left.append(Copy.appRemovePersonKeyUnanswered(minutes: String(Int(PersonKey.askWithin / 60))))
+    }
     let dir = support.appendingPathComponent("key")
     let made = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0 == "made" || $0.hasSuffix(".made") }
     var gone = 0
@@ -129,15 +139,31 @@ enum Remove {
       guard let hash = (try? String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
         hash.range(of: "^[0-9A-F]{40}$", options: .regularExpression) != nil
       else { continue }
-      let p = Process()
-      p.executableURL = URL(fileURLWithPath: "/usr/sbin/sc_auth")
-      p.arguments = ["delete-ctk-identity", "-h", hash]
-      p.standardOutput = FileHandle.nullDevice
-      p.standardError = FileHandle.nullDevice
-      if (try? p.run()) != nil { p.waitUntilExit() }
-      if p.terminationStatus == 0 { gone += 1 } else { r.left.append(Copy.appRemoveKeyLeft(hash: hash)) }
+      switch run("/usr/sbin/sc_auth", ["delete-ctk-identity", "-h", hash], within: scAuthWithin) {
+      case 0: gone += 1
+      case nil: r.left.append(Copy.appRemoveKeyStuck(hash: hash, seconds: String(Int(scAuthWithin))))
+      default: r.left.append(Copy.appRemoveKeyLeft(hash: hash))
+      }
     }
     if gone > 0 { r.removed.append(gone == 1 ? Copy.appRemoveKey : Copy.appRemoveKeys) }
+  }
+
+  // A tool's exit status (-1 when it couldn't start), or nil when it was still running after `within` seconds: then
+  // it is stopped.
+  private static func run(_ tool: String, _ args: [String], within: TimeInterval) -> Int32? {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: tool)
+    p.arguments = args
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    let ended = DispatchSemaphore(value: 0)
+    p.terminationHandler = { @Sendable _ in ended.signal() }
+    guard (try? p.run()) != nil else { return -1 }
+    if ended.wait(timeout: .now() + within) == .success { return p.terminationStatus }
+    p.terminate()
+    if ended.wait(timeout: .now() + 2) != .success { kill(p.processIdentifier, SIGKILL) }
+    return nil
   }
 
   private static func delete(_ url: URL, as what: String, _ r: inout Report) {

@@ -23,11 +23,42 @@ struct PersonSigner {
   let sign: (Data) throws -> Data
 }
 
+// One request to the person: what their Touch ID or password sheet says, and a way to take the sheet away
+// unanswered (cancel), which makes the signature waiting on it fail. A store that shows a sheet says how to take it
+// away (onCancel); one said after cancel runs at once.
+final class PersonSheet: @unchecked Sendable {
+  let reason: String
+  private let lock = NSLock()
+  private var cancelled = false
+  private var stops: [() -> Void] = []
+  init(_ reason: String) { self.reason = reason }
+
+  func onCancel(_ stop: @escaping () -> Void) {
+    lock.lock()
+    if cancelled {
+      lock.unlock()
+      stop()
+      return
+    }
+    stops.append(stop)
+    lock.unlock()
+  }
+
+  func cancel() {
+    lock.lock()
+    cancelled = true
+    let now = stops
+    stops = []
+    lock.unlock()
+    for stop in now { stop() }
+  }
+}
+
 protocol PersonKeyStore: Sendable {
-  // The key kept here, or nil when there is none. reason: what the person's Touch ID or password sheet says, for a
-  // real store. It throws when the keychain couldn't say (locked, or any other error): a key is made only when
-  // there is none, never because a read failed.
-  func load(asking reason: String?) throws -> PersonSigner?
+  // The key kept here, or nil when there is none. ask: what the person's Touch ID or password sheet says, for a
+  // real store, and how it is taken away. It throws when the keychain couldn't say (locked, or any other error): a
+  // key is made only when there is none, never because a read failed.
+  func load(asking ask: PersonSheet?) throws -> PersonSigner?
   func make() throws -> PersonSigner
   // The public line accepted for this Mac: set at the first key, and by the person accepting a new one. Throws as
   // load does: a pin that couldn't be read is never written over.
@@ -47,12 +78,14 @@ struct DataProtectionStore: PersonKeyStore {
     [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "taskbox-person-pin", kSecAttrAccount as String: "pin", kSecUseDataProtectionKeychain as String: true]
   }
 
-  func load(asking reason: String?) throws -> PersonSigner? {
+  func load(asking ask: PersonSheet?) throws -> PersonSigner? {
     var q = key.merging([kSecReturnRef as String: true]) { $1 }
-    if let reason {
+    if let ask {
       let c = LAContext()
-      c.localizedReason = reason
+      c.localizedReason = ask.reason
       q[kSecUseAuthenticationContext as String] = c
+      // LAContext.invalidate cancels the sheet: the signature waiting on it fails.
+      ask.onCancel { c.invalidate() }
     }
     var out: CFTypeRef?
     let status = SecItemCopyMatching(q as CFDictionary, &out)
@@ -115,10 +148,11 @@ struct DataProtectionStore: PersonKeyStore {
 struct EnclaveFileStore: PersonKeyStore {
   let handle: URL
 
-  func load(asking reason: String?) -> PersonSigner? {
-    let context = reason.map { r in
+  func load(asking ask: PersonSheet?) -> PersonSigner? {
+    let context = ask.map { a in
       let c = LAContext()
-      c.localizedReason = r
+      c.localizedReason = a.reason
+      a.onCancel { c.invalidate() }
       return c
     }
     guard let data = try? Data(contentsOf: handle),
@@ -149,7 +183,7 @@ struct StandInStore: PersonKeyStore {
   private var file: URL { dir.appendingPathComponent("person.test-key") }
   private var pinFile: URL { dir.appendingPathComponent("person.test-pin") }
 
-  func load(asking reason: String?) -> PersonSigner? {
+  func load(asking ask: PersonSheet?) -> PersonSigner? {
     guard let data = try? Data(contentsOf: file), let key = try? P256.Signing.PrivateKey(rawRepresentation: data) else { return nil }
     return PersonSigner(x963: key.publicKey.x963Representation) { try key.signature(for: $0).rawRepresentation }
   }
@@ -241,7 +275,7 @@ enum PersonKey {
   // has given it to every paired Mac.
   static func handOver(reason: String) throws {
     guard store is DataProtectionStore, !FileManager.default.fileExists(atPath: statement.path) else { return }
-    guard let old = EnclaveFileStore(handle: oldHandle).load(asking: reason) else {
+    guard let old = EnclaveFileStore(handle: oldHandle).load(asking: PersonSheet(reason)) else {
       throw Failure(why: Copy.appKeyOldUnreadable)
     }
     let new = try ensure().line
@@ -258,13 +292,52 @@ enum PersonKey {
 
   // Remove's --remove deletes the key only with the person's yes: none is asked when there is no key, or when the
   // menu's Remove, which had the person's yes, deleted it already. Else Touch ID or the password, with this key.
-  // false: the key stays (the person said no, or the keychain couldn't be read).
-  static func forgetAsked(_ store: any PersonKeyStore = store, reason: String) -> Bool {
-    let key: PersonSigner?
-    do { key = try store.load(asking: reason) } catch { return false }
-    if let key, (try? key.sign(Data("taskbox-person remove\n".utf8))) == nil { return false }
+  // The sheet waits for an answer for at most `within` seconds; then it is taken away and the key stays, so Remove
+  // never waits on a sheet no one answers. A signature that hasn't ended `grace` seconds after that is left behind.
+  enum Forgot: Equatable { case yes, no, unanswered }
+  static let askWithin: TimeInterval = 120
+
+  static func forgetAsked(_ store: any PersonKeyStore = store, reason: String, within: TimeInterval = askWithin, grace: TimeInterval = 5) -> Forgot {
+    let ask = PersonSheet(reason)
+    let answer = Answer()
+    // Signing waits on the sheet, so it runs off this thread, which keeps the time.
+    DispatchQueue.global().async {
+      let yes: Bool
+      do {
+        if let key = try store.load(asking: ask) { yes = (try? key.sign(Data("taskbox-person remove\n".utf8))) != nil } else { yes = true }
+      } catch { yes = false }
+      answer.give(yes)
+    }
+    var yes = answer.wait(within)
+    if yes == nil {
+      ask.cancel()
+      // The sheet is gone: the signature waiting on it ends with an error, or, answered just then, signs.
+      yes = answer.wait(grace)
+      if yes != true { return .unanswered }
+    }
+    guard yes == true else { return .no }
     store.forget()
-    return true
+    return .yes
+  }
+
+  // The answer from the thread that asks: nil until it comes.
+  private final class Answer: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var value: Bool?
+    func give(_ yes: Bool) {
+      lock.lock()
+      value = yes
+      lock.unlock()
+      done.signal()
+    }
+    func wait(_ seconds: TimeInterval) -> Bool? {
+      guard done.wait(timeout: .now() + seconds) == .success else { return nil }
+      done.signal() // a later wait sees it too
+      lock.lock()
+      defer { lock.unlock() }
+      return value
+    }
   }
 
   static func write(_ data: Data, to url: URL) throws {
@@ -277,7 +350,7 @@ enum PersonKey {
   // Asks the person (Touch ID, or the Mac's password where there's no Touch ID), then signs text. Blocking.
   static func sign(_ text: String, reason: String) throws -> String {
     try ensure()
-    guard let key = try store.load(asking: reason) else { throw Failure(why: Copy.appKeyUnreadable) }
+    guard let key = try store.load(asking: PersonSheet(reason)) else { throw Failure(why: Copy.appKeyUnreadable) }
     do {
       return try SSHSig.armoured(message: Data(text.utf8), namespace: namespace, x963: key.x963, application: application, flags: 0x01,
                                  counter: UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)), sign: key.sign)

@@ -93,6 +93,26 @@ describe("the scripts", () => {
     }
   });
 
+  test("the upgrade's check takes binding.json's group becoming wheel, with the same owner, mode and hash, and nothing else", () => {
+    const dir = tmp("taskbox-upgrade-diff-");
+    const H = "a".repeat(64);
+    const snap = (binding: string, more = "") => `app root:wheel\nlink /Applications/Taskbox.app/Contents/Helpers/taskbox\nbinding ${binding}\nloaded is.seams.taskbox.agent\n${more}`;
+    const diff = (before: string, after: string) => {
+      writeFileSync(join(dir, "before"), before);
+      writeFileSync(join(dir, "after"), after);
+      return spawnSync("/bin/sh", [join(REPO, "release/selftest-guest.sh"), "--upgrade-diff", join(dir, "before"), join(dir, "after")], { encoding: "utf8" });
+    };
+    expect(diff(snap(`root:wheel 644 ${H}`), snap(`root:wheel 644 ${H}`)).status).toBe(0);
+    const wheel = diff(snap(`root:admin 644 ${H}`), snap(`root:wheel 644 ${H}`));
+    expect(wheel.status).toBe(0);
+    expect(wheel.stdout).toContain("group became wheel");
+    for (const after of [`root:wheel 600 ${H}`, `root:wheel 644 ${"b".repeat(64)}`, `admin:wheel 644 ${H}`, `root:staff 644 ${H}`]) {
+      expect(diff(snap(`root:admin 644 ${H}`), snap(after)).status).toBe(1);
+    }
+    expect(diff(snap(`root:wheel 644 ${H}`), snap(`root:admin 644 ${H}`)).status).toBe(1);
+    expect(diff(snap(`root:admin 644 ${H}`), snap(`root:wheel 644 ${H}`, "something else\n")).status).toBe(1);
+  });
+
   test.serial("the guest's environment snapshot sees a changed PATH, a new file in ~/.ssh and a new ssh first on PATH", () => {
     const home = tmp("taskbox-env-");
     const snap = () => spawnSync("/bin/sh", [join(REPO, "release/selftest-guest.sh"), "--env-snapshot"], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } }).stdout;

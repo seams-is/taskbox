@@ -31,6 +31,19 @@ env_snapshot() {
   done
 }
 if [ "${1:-}" = --env-snapshot ]; then env_snapshot; exit 0; fi
+# --upgrade-diff BEFORE AFTER: the app's snapshots from before and after the upgrade (app_snapshot), compared; exit 0
+# when they match. The one change allowed: the pkg's postinstall now sets binding.json's group to wheel, where an
+# older pkg left its folder's group (admin). Its owner, mode and hash are still compared.
+upgrade_diff() {
+  was=$1
+  if /usr/bin/grep -q '^binding [^: ]*:wheel ' "$2" && ! /usr/bin/grep -q '^binding [^: ]*:wheel ' "$1"; then
+    /usr/bin/sed -E 's/^(binding [^: ]+):[^ ]+ /\1:wheel /' "$1" > "$1.wheel"
+    echo "binding.json's group became wheel, as the pkg now sets it"
+    was=$1.wheel
+  fi
+  /usr/bin/diff "$was" "$2"
+}
+if [ "${1:-}" = --upgrade-diff ]; then upgrade_diff "$2" "$3"; exit $?; fi
 
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -166,14 +179,42 @@ app_update() {
   wait_for "$CANDIDATE" || return 1
   /usr/bin/codesign --verify --deep --strict "$APP" || { echo "after the update $APP's signature doesn't hold"; return 1; }
   app_snapshot > "$LOGS/app.after"
-  /usr/bin/diff "$LOGS/app.before" "$LOGS/app.after" || { echo "the upgrade changed these (< before, > after)"; return 1; }
+  upgrade_diff "$LOGS/app.before" "$LOGS/app.after" || { echo "the upgrade changed these (< before, > after)"; return 1; }
   echo "the app's owner, the CLI link, the account record and the agent are as before the upgrade"
 }
 # Scenario 7: Remove's last part, as the engine opens it (the app with --remove), with sudo standing in for
-# macOS's admin prompt. Afterwards nothing taskbox placed is left, and the report says what went.
+# macOS's admin prompt. A signed candidate has a real approval key, so Remove asks for Touch ID or the password
+# (coreautha's sheet): the password is typed into it as a person types it. A local build's stand-in asks nothing.
+# Remove gets 5 minutes; if it is still running then, where it waits is kept (remove-waiting.txt) and it is stopped.
+# Afterwards nothing taskbox placed is left, and the report says what went.
+REMOVE_LIMIT=300
 removed_all() {
   ok=0
-  TASKBOX_SELFTEST_SUDO=1 TASKBOX_REMOVE_REPORT="$LOGS/removed.txt" "$APP/Contents/MacOS/Taskbox" --remove || { echo "Taskbox --remove ended with $?"; ok=1; }
+  person_tool || return 1
+  TASKBOX_SELFTEST_SUDO=1 TASKBOX_REMOVE_REPORT="$LOGS/removed.txt" "$APP/Contents/MacOS/Taskbox" --remove & c=$!
+  ( /bin/sleep $REMOVE_LIMIT
+    kill -0 $c 2> /dev/null || exit 0
+    { /bin/ps -axo user,pid,ppid,lstart,command; /usr/bin/sample $c 3; } > "$LOGS/remove-waiting.txt" 2>&1
+    kill $c 2> /dev/null ) & w=$!
+  t=0
+  while [ $t -lt 60 ] && kill -0 $c 2> /dev/null; do
+    if /usr/bin/pgrep -x coreautha > /dev/null; then
+      echo "Remove asked for Touch ID or the password after ${t}s: typing the password"
+      /bin/sleep 3
+      printf '%s\n' "${PASSWORD:-admin}" | "$KIT/allow" type
+      break
+    fi
+    t=$((t + 1)); /bin/sleep 1
+  done
+  wait $c; r=$?
+  { kill $w; wait $w; } 2> /dev/null
+  if [ $r -eq 143 ]; then
+    echo "Taskbox --remove was still running after ${REMOVE_LIMIT}s, so it was stopped. Where it waited:"
+    /usr/bin/grep -i -E 'coreautha|sc_auth|Taskbox' "$LOGS/remove-waiting.txt" | /usr/bin/head -n 20
+    /usr/bin/sed -n '/Call graph:/,/Total number in stack/p' "$LOGS/remove-waiting.txt" | /usr/bin/head -n 60
+    return 1
+  fi
+  [ $r -eq 0 ] || { echo "Taskbox --remove ended with $r"; ok=1; }
   /bin/cat "$LOGS/removed.txt" 2>/dev/null || { echo "no report of what was removed"; return 1; }
   for p in "$TB" "$SUPPORT" "$APP" "$HOME/Library/Application Support/taskbox" "$HOME/Library/Logs/taskbox"; do
     if [ -e "$p" ] || [ -L "$p" ]; then echo "still here after Remove: $p"; ok=1; fi
