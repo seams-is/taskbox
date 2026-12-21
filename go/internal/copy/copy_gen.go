@@ -844,7 +844,6 @@ var entryList = []struct {
 	{"lifecycle.no-handler", Entry{"bug", "no handler for {effect}. This is {BUG}.", false}},
 	{"bin.broke-off", Entry{"bug", "taskbox's answer broke off ({why}). This is {BUG}; taskbox log shows what the background process said.", false}},
 	{"bin.no-answer", Entry{"fix", "Taskbox opened, but taskbox didn't answer in 30 s. Taskbox's menu says why; its log is {log}.", false}},
-	{"bin.no-agent", Entry{"bug", "this taskbox is the command line only: it has no background process to run. This is {BUG}.", false}},
 	{"run.full-path", Entry{"bug", "a program is run by its full path. This is {BUG}.", false}},
 	{"run.setting", Entry{"bug", "a setting taskbox doesn't pass on. This is {BUG}.", false}},
 	{"fetch.too-big", Entry{"label", "too big", false}},

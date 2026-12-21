@@ -507,11 +507,8 @@ type Listener struct {
 	said   string
 }
 
-// NewListener makes one. port 0 is PeerPort; id: the direct path's, which answers over TLS.
+// NewListener makes one on port (0: any free one, as tests use); id: the direct path's, which answers over TLS.
 func NewListener(recv Receiver, addresses func() []string, port int, allow Allow, log func(string), id *Identity) *Listener {
-	if port == 0 {
-		port = PeerPort
-	}
 	return &Listener{recv: recv, addresses: addresses, port: port, allow: allow, log: log, id: id, cur: map[string]*Server{}}
 }
 

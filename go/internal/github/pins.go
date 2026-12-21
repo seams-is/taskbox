@@ -1,5 +1,7 @@
 package github
 
+import "path/filepath"
+
 // versions.json's pins that GitHub jobs use, written in: Go embeds only files inside its module. pins_test.go keeps
 // them equal to versions.json.
 
@@ -8,6 +10,14 @@ type Pin struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
 	Sha256  string `json:"sha256"`
+}
+
+// TartPin is the Tart that VM work runs (versions.json tart), at TartPath once setup fetched it.
+var TartPin = Pin{"2.41.1", "https://github.com/openai/tart/releases/download/2.41.1/tart.tar.gz", "e680a734febccfce7d4e910c1f7f13fc3b00f19a181c945e2d746de3214c32c2"}
+
+// TartPath is where setup puts the pinned Tart (setup/tart.ts tartPath).
+func TartPath(support string) string {
+	return filepath.Join(ToolsDir(support), "tart-"+TartPin.Version, "tart.app", "Contents", "MacOS", "tart")
 }
 
 // RunnerPins are the actions runner for each kind (versions.json runnerLinux and runner).

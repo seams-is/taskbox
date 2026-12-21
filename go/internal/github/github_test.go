@@ -753,6 +753,7 @@ func TestPinsMatchVersionsJSON(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "versions.json"))
 	must(t, err)
 	var v struct {
+		Tart        Pin `json:"tart"`
 		Runner      Pin `json:"runner"`
 		RunnerLinux Pin `json:"runnerLinux"`
 		Images      map[string]struct {
@@ -760,6 +761,9 @@ func TestPinsMatchVersionsJSON(t *testing.T) {
 		} `json:"images"`
 	}
 	must(t, json.Unmarshal(raw, &v))
+	if TartPin != v.Tart {
+		t.Fatalf("tart pin %+v; versions.json has %+v", TartPin, v.Tart)
+	}
 	if RunnerPins["macos"] != v.Runner || RunnerPins["linux"] != v.RunnerLinux {
 		t.Fatalf("runner pins %+v; versions.json has %+v and %+v", RunnerPins, v.Runner, v.RunnerLinux)
 	}

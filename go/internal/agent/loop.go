@@ -209,3 +209,11 @@ func All[T any](fs []*Future[T]) []T {
 	}
 	return out
 }
+
+// Outside runs a blocking call off the loop and waits for it holding the loop, as Await does, but for what waits
+// on the outside world (a socket's or a request's bytes): the loop counts as quiet meanwhile.
+func Outside[T any](l *Loop, f func() T) T {
+	fut := NewFuture[T](l)
+	go func() { fut.Resolve(f()) }()
+	return fut.Wait()
+}
