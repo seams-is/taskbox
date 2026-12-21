@@ -14,8 +14,8 @@ const PROFILE_BYTES = "profile-bytes";
 
 // The fake gh keeps one file per stored secret (its stdin), logs every call's arguments, and answers by environment:
 // FAIL_SECRET=NAME, MISSING_SECRET=NAME, NO_LOGIN=1, HAS_RULESET=1, HAS_MAIN_RULE=1, HAS_TAG_RULE=1 (the old v* rule),
-// HAS_TAG_RULESET=1 (release tags, admins only), TAG_RULESET_SET=1 (GitHub Actions too), FAIL_API=PATH-substring.
-// The GitHub Actions app's id is 4242 here: the script reads it, never assumes it.
+// HAS_TAG_RULESET=1 (release tags, creation limited as before), TAG_RULESET_SET=1 (creation not limited),
+// FAIL_API=PATH-substring (a 403), FAIL_422=PATH-substring (a 422 with GitHub's reason in the body, on stdout as gh does).
 const FAKE_GH = `#!/bin/bash
 echo "gh $*" >> "$FAKE/calls.log"
 case "$1" in
@@ -43,19 +43,23 @@ case "$1" in
     [ -z "$input" ] || cat > "$FAKE/bodies/$n-$method-\${path//\\//_}"
     if [ -n "\${READ_ERR:-}" ] && [ "$method" = GET ]; then echo "$READ_ERR" >&2; exit 1; fi
     if [ -n "\${FAIL_API:-}" ] && [[ "$path" == *"$FAIL_API"* ]] && [ "$method" != GET ]; then echo "gh: HTTP 403 (fake)" >&2; exit 1; fi
+    if [ -n "\${FAIL_422:-}" ] && [[ "$path" == *"$FAIL_422"* ]] && [ "$method" != GET ]; then
+      echo '{"message":"Validation Failed","errors":["Invalid property /bypass_actors/1: actor is not valid (fake)"],"status":"422"}'
+      echo "gh: Validation Failed (HTTP 422)" >&2; exit 1
+    fi
     case "$method $path" in
       "GET repos/seams-is/taskbox/environments/"*/deployment-branch-policies)
         id=""; [[ "$all" == *"(.id)"* ]] && id="1 "
         [ -z "\${HAS_MAIN_RULE:-}" ] || echo "\${id/1/42}branch main"
         [ -z "\${HAS_TAG_RULE:-}" ] || echo "\${id/1/41}tag v*" ;;
       "GET repos/seams-is/taskbox/actions/permissions/workflow") echo "\${TOKEN_PERMS:-read false}" ;;
-      "GET /apps/github-actions") echo 4242 ;;
       "GET repos/seams-is/taskbox/rulesets")
         if [[ "$all" == *'"tag"'* ]]; then [ -z "\${HAS_TAG_RULESET:-}" ] || echo 9; else [ -z "\${HAS_RULESET:-}" ] || echo 7; fi ;;
       "GET repos/seams-is/taskbox/rulesets/9")
-        app=""; [ -z "\${TAG_RULESET_SET:-}" ] || app='{"actor_id":4242,"actor_type":"Integration","bypass_mode":"always"},'
-        if [[ "$all" == *enforcement* ]]; then echo "active creation,deletion,non_fast_forward,update \${app:+Integration:4242,}RepositoryRole:5"
-        else echo '{"id":9,"name":"release tags","target":"tag","enforcement":"active","conditions":{"ref_name":{"exclude":[],"include":["refs/tags/v*"]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"creation"},{"type":"update"}],"bypass_actors":['"$app"'{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}],"current_user_can_bypass":"always"}'; fi ;;
+        creation='{"type":"creation"},' types="creation,deletion,non_fast_forward,update"
+        [ -z "\${TAG_RULESET_SET:-}" ] || { creation="" types="deletion,non_fast_forward,update"; }
+        if [[ "$all" == *enforcement* ]]; then echo "active $types"
+        else echo '{"id":9,"name":"release tags","target":"tag","enforcement":"active","conditions":{"ref_name":{"exclude":[],"include":["refs/tags/v*"]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},'"$creation"'{"type":"update"}],"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}],"current_user_can_bypass":"always"}'; fi ;;
       "GET repos/seams-is/taskbox/rulesets/7")
         if [[ "$all" == *enforcement* ]]; then echo "active deletion,non_fast_forward,pull_request,required_status_checks app,compiled,pr-check,test,typecheck"
         elif [[ "$all" == *--jq\\ .name* ]]; then echo "Main rules"; else echo '{"ref_name":{"include":["refs/heads/main"],"exclude":[]}}'; fi ;;
@@ -148,28 +152,29 @@ describe("release/setup-github.sh", () => {
     expect(kept.calls).not.toContain("-X DELETE");
   });
 
-  test("the release tags ruleset: made when missing, given GitHub Actions when admins only, left alone when set", () => {
+  test("the release tags ruleset: made when missing, its creation rule removed when there, left alone when set", () => {
     const body = (w: ReturnType<typeof run>, k: string) => JSON.parse(Object.entries(w.bodies).find(([n]) => n.includes(k))![1]);
     const fresh = run();
     expect(fresh.r.status).toBe(0);
-    expect(fresh.calls).toContain("gh api /apps/github-actions --jq .id");
+    expect(fresh.calls).not.toContain("/apps/");
     const made = Object.entries(fresh.bodies).map(([, b]) => JSON.parse(b)).find((b) => b.target === "tag");
     expect(made).toEqual({
       name: "release tags",
       target: "tag",
       enforcement: "active",
       conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
-      rules: [{ type: "creation" }, { type: "update", parameters: { update_allows_fetch_and_merge: false } }, { type: "deletion" }, { type: "non_fast_forward" }],
-      bypass_actors: [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }, { actor_id: 4242, actor_type: "Integration", bypass_mode: "always" }],
+      rules: [{ type: "update" }, { type: "deletion" }, { type: "non_fast_forward" }],
+      bypass_actors: [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }],
     });
-    for (const step of ["looking up the GitHub Actions app's id ...", "reading the release tags ruleset ...", "creating the release tags ruleset ...", "set v* tags: made, moved or deleted only by admins and GitHub Actions"]) expect(fresh.out).toContain(step);
+    for (const step of ["reading the release tags ruleset ...", "creating the release tags ruleset ...", "set v* tags: anyone who may push makes one; only admins move or delete it"]) expect(fresh.out).toContain(step);
 
-    const adminsOnly = run({ env: { HAS_TAG_RULESET: "1" } });
-    expect(adminsOnly.r.status).toBe(0);
-    const put = body(adminsOnly, "PUT-repos_seams-is_taskbox_rulesets_9");
-    expect(put.rules).toEqual([{ type: "deletion" }, { type: "non_fast_forward" }, { type: "creation" }, { type: "update" }]);
-    expect(put.bypass_actors).toEqual([{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }, { actor_id: 4242, actor_type: "Integration", bypass_mode: "always" }]);
-    expect(adminsOnly.out).toContain("updating the release tags ruleset 9: GitHub Actions (4242) may make v* tags, beside what it had ...");
+    const limited = run({ env: { HAS_TAG_RULESET: "1" } });
+    expect(limited.r.status).toBe(0);
+    const put = body(limited, "PUT-repos_seams-is_taskbox_rulesets_9");
+    expect(put.rules).toEqual([{ type: "deletion" }, { type: "non_fast_forward" }, { type: "update" }]);
+    expect(put.bypass_actors).toEqual([{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }]);
+    expect(put.conditions).toEqual({ ref_name: { include: ["refs/tags/v*"], exclude: [] } });
+    expect(limited.out).toContain("updating the release tags ruleset 9: removing its creation rule, so release-on-merge.yml can make v* tags ...");
 
     const set = run({ env: { HAS_TAG_RULESET: "1", TAG_RULESET_SET: "1" } });
     expect(set.r.status).toBe(0);
@@ -260,6 +265,16 @@ describe("release/setup-github.sh", () => {
     }
   });
 
+  test("a 422 shows GitHub's reason from the body, not only Validation Failed, and says it is a bug to report", () => {
+    const { r, out } = run({ env: { HAS_TAG_RULESET: "1", FAIL_422: "rulesets/9" } });
+    expect(r.status).toBe(1);
+    expect(out).toContain("FAILED while updating the release tags ruleset 9");
+    expect(out).toContain("gh: Validation Failed (HTTP 422)");
+    expect(out).toContain("GitHub said: Validation Failed; Invalid property /bypass_actors/1: actor is not valid (fake)");
+    expect(out).toContain("GitHub refused what this script sent");
+    expect(out).not.toContain("STOPPED while");
+  });
+
   test("--check says which GitHub error it was, not always no access", () => {
     const cases: [string, string][] = [
       ["gh: Not Found (HTTP 404)", "not found: that setting doesn't exist or is turned off"],
@@ -293,7 +308,7 @@ describe("release/setup-github.sh", () => {
     const all = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_MAIN_RULE: "1", HAS_TAG_RULESET: "1", TAG_RULESET_SET: "1" }, answers: () => [] });
     expect(all.out).toContain("GitHub: everything the release run needs is there.");
     expect(all.r.status).toBe(0);
-    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes main only", "workflow tokens read-only", "main: PRs only, app compiled pr-check test typecheck passing", "v* tags: made, moved or deleted only by admins and GitHub Actions"]) expect(all.out).toContain(n);
+    for (const n of ["DEVELOPER_ID_P12, set 2026-12-01", "DEVELOPER_ID_PROFILE, set 2026-12-01", "NAME_SEARCH", "the release environment takes main only", "workflow tokens read-only", "main: PRs only, app compiled pr-check test typecheck passing", "v* tags: anyone who may push makes one; only admins move or delete it"]) expect(all.out).toContain(n);
     expect(all.secrets).toEqual({});
     expect(all.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);
     expect(all.calls).not.toContain("secret set");
@@ -306,10 +321,10 @@ describe("release/setup-github.sh", () => {
     expect(some.out).toContain("MISSING  read-only workflow tokens");
     expect(some.out).toContain("MISSING  the release environment's main-only rule");
     expect(some.out).toContain("MISSING  main's ruleset (none;");
-    expect(some.out).toContain("MISSING  the release tags ruleset (none; want creation, update and deletion of v* tags limited, GitHub Actions (4242) allowed)");
-    const adminsOnly = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_MAIN_RULE: "1", HAS_TAG_RULESET: "1" }, answers: () => [] });
-    expect(adminsOnly.r.status).toBe(1);
-    expect(adminsOnly.out).toContain("MISSING  the release tags ruleset (active creation,deletion,non_fast_forward,update RepositoryRole:5;");
+    expect(some.out).toContain("MISSING  the release tags ruleset (none; want active, update, deletion and non_fast_forward of v* tags limited, creation not)");
+    const limited = run({ args: ["--check"], env: { HAS_RULESET: "1", HAS_MAIN_RULE: "1", HAS_TAG_RULESET: "1" }, answers: () => [] });
+    expect(limited.r.status).toBe(1);
+    expect(limited.out).toContain("MISSING  the release tags ruleset (active creation,deletion,non_fast_forward,update;");
     expect(some.out).toContain("Nothing was changed.");
     expect(some.out).not.toContain("STOPPED");
     expect(some.calls).not.toMatch(/ -X (PUT|POST|DELETE|PATCH) /);

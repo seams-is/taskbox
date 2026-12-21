@@ -85,8 +85,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api -X POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" > /dev/null ||
-            { echo "::error::$TAG couldn't be made on ${SHA:0:7} (GitHub's answer is above). If the tag ruleset refused it, it must let GitHub Actions create v* tags (docs/release.md). Then run: gh workflow run release-on-merge.yml --ref main -f dry_run=false"; exit 1; }
+          # gh prints GitHub's reason (the body) on stdout, so a failure shows it.
+          out=$(gh api -X POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA") ||
+            { echo "$out"; echo "::error::$TAG couldn't be made on ${SHA:0:7} (GitHub's answer is above). If it says the reference exists, $TAG was made since the decision: nothing is built for it. Otherwise, once fixed, run: gh workflow run release-on-merge.yml --ref main -f dry_run=false"; exit 1; }
           echo "::notice::tagged ${SHA:0:7} $TAG"
 
   # The build, signed and notarized, as a draft: release.yml, in the release environment, which holds its secrets.
