@@ -203,13 +203,40 @@ sip_on() {
 # (admin by default), typed as a person types it, as selftest-person.sh does.
 # What a person does at the screen, by accessibility (selftest-allow.swift).
 person_tool() { [ -x "$KIT/allow" ] || /usr/bin/xcrun swiftc -O -o "$KIT/allow" "$KIT/selftest-allow.swift"; }
+# within SECONDS CMD...: CMD, stopped after SECONDS (exit 124), so a step that waits on something never hangs the run.
+within() {
+  t=$1; shift
+  "$@" & c=$!
+  ( /bin/sleep "$t"; kill $c 2> /dev/null ) & w=$!
+  wait $c; r=$?
+  { kill $w; wait $w; } 2> /dev/null
+  [ $r -eq 143 ] && { echo "still waiting after ${t}s: stopped"; return 124; }
+  return $r
+}
+# Host jobs need an account for whole-Mac work, never the person's own: a throwaway one, added in this VM as a
+# bare directory record (dscl, which gives it its GeneratedUID), since sysadminctl -addUser can hang in a VM once it
+# has assigned the UID.
 set_up_host() {
   person_tool || return 1
-  "$TB" setup --offer host --yes --later & s=$!
+  if ! /usr/bin/id tbwhole > /dev/null 2>&1; then
+    echo "adding the account tbwhole, for whole-Mac work"
+    u=/Users/tbwhole
+    for kv in "UniqueID 599" "PrimaryGroupID 20" "UserShell /usr/bin/false" "NFSHomeDirectory /var/empty" "RealName taskbox-whole-Mac"; do
+      # shellcheck disable=SC2086
+      within 30 /usr/bin/sudo -n /usr/bin/dscl . -create $u $kv < /dev/null || { echo "couldn't add the account tbwhole ($kv)"; return 1; }
+    done
+    /usr/bin/id tbwhole || { echo "the account tbwhole isn't there after dscl"; return 1; }
+  fi
+  echo "taskbox setup --offer host --yes --later --whole-mac-account tbwhole"
+  "$TB" setup --offer host --yes --later --whole-mac-account tbwhole < /dev/null & s=$!
   for _ in $(/usr/bin/seq 60); do /usr/bin/pgrep -x coreautha > /dev/null && break; /bin/sleep 1; done
   /bin/sleep 3
   printf '%s\n' "${PASSWORD:-admin}" | "$KIT/allow" type
-  wait $s
+  ( /bin/sleep 300; kill $s 2> /dev/null ) & w=$!
+  wait $s; r=$?
+  { kill $w; wait $w; } 2> /dev/null
+  [ $r -eq 143 ] && { echo "taskbox setup was still waiting after 5 minutes, and said nothing more (above). Its status:"; "$TB" status 2>&1; }
+  return $r
 }
 # helper_answers SECONDS: the helper's own client (a copy, so it works while the app's binary is swapped).
 # The client, given at most 20 seconds (it gives up by itself after 15, exit 213, when macOS starts nothing).
@@ -217,7 +244,7 @@ helper_status() {
   "$KIT/helper.good" status & c=$!
   ( /bin/sleep 20; kill $c 2>/dev/null ) & w=$!
   wait $c; r=$?
-  kill $w 2>/dev/null
+  { kill $w; wait $w; } 2> /dev/null
   return $r
 }
 helper_answers() {
@@ -234,7 +261,7 @@ helper_constraint() {
   elif [ "$CANDIDATE_SIGNED" = 1 ]; then echo "the candidate's helper has no Team ID"; return 1; fi
   /bin/cp "$HELPER" "$KIT/helper.good"
 }
-# As a person allows it: Login Items, the switch for the app's row (its developer's name, or the app's when unsigned).
+# As a person allows it: Login Items, the switch for the app's row (its developer's name on macOS 26; the app's on 27, or when unsigned).
 # The admin approval Login Items asks for is set to allow in this throwaway VM, as sudo installer stands in for Installer.
 helper_allow() {
   for r in $(/usr/bin/sudo -n /usr/bin/sqlite3 /var/db/auth.db "select name from rules where name like 'com.apple.ServiceManagement.%' or name like 'com.apple.backgroundtaskmanagement.%' or name = 'system.preferences'"); do
@@ -243,8 +270,13 @@ helper_allow() {
   row=$(/usr/bin/codesign -dvv "$APP" 2>&1 | /usr/bin/sed -n 's/^Authority=Developer ID Application: \(.*\) ([A-Z0-9]*)$/\1/p')
   [ -n "$row" ] || row=$(/usr/bin/basename "$APP" .app)
   person_tool || return 1
+  # Login Items shows the helper once the app has registered it.
+  t=0
+  until /usr/bin/sudo -n /usr/bin/sfltool dumpbtm 2> /dev/null | /usr/bin/grep -q "$HELPER_LABEL"; do
+    t=$((t + 2)); [ $t -le 60 ] || { echo "the app didn't register the helper within a minute of host jobs being offered"; return 1; }; /bin/sleep 2
+  done
   /usr/bin/open "x-apple.systempreferences:com.apple.LoginItems-Settings.extension" || return 1
-  "$KIT/allow" switch "$row" || return 1
+  "$KIT/allow" switch "$row" "$(/usr/bin/basename "$APP" .app)" || return 1
   helper_answers 120 || { echo "the helper didn't answer within 2 minutes of being allowed"; return 1; }
 }
 # Another binary, ad hoc signed with the helper's identifier, put where the helper was. While the helper runs, its
@@ -255,7 +287,16 @@ swapped_refused() {
   /usr/bin/clang -o "$KIT/swapped" "$KIT/swapped.c" || return 1
   /usr/bin/codesign --force --sign - --identifier "$HELPER_LABEL" --options runtime "$KIT/swapped" || return 1
   helper_answers 10 > /dev/null || { echo "the helper wasn't running before the swap"; return 1; }
-  /bin/rm -f "$HELPER" && /bin/cp "$KIT/swapped" "$HELPER" || return 1
+  # macOS's App Management (macOS 27) keeps every process, root included, from writing into a Developer ID app it
+  # has opened (deleting still works): then no other binary can take the helper's place, and the swap ends there.
+  if ! /bin/cp "$KIT/swapped" "$HELPER.swap" 2> "$KIT/swap.err"; then
+    /bin/cat "$KIT/swap.err"
+    /usr/bin/grep -q "Operation not permitted" "$KIT/swap.err" || return 1
+    : > "$KIT/swap.refused"
+    echo "macOS refused to write into the app (App Management), so no other binary can take the helper's place"
+    return 0
+  fi
+  /bin/rm -f "$HELPER.swap" && /bin/rm -f "$HELPER" && /bin/cp "$KIT/swapped" "$HELPER" || return 1
   helper_answers 10 || { echo "with another binary in its place, the running helper stopped answering"; return 1; }
   [ ! -e "$SWAPPED" ] || { echo "the running helper ran the other binary: $(/bin/cat "$SWAPPED")"; return 1; }
   echo "while it runs, the helper runs only its own copy"
@@ -358,7 +399,7 @@ helper)
   say "scenario 8: the host helper"
   if step sip "The VM must have SIP on: check selftest-sip.sh's image." sip_on && step install "$FIX_BUG" pkg_install "$CAND_PKG" && HELPER="$APP/Contents/Helpers/taskbox-host" && step agent "$FIX_BUG" agent_answers && step setup-host "$FIX_BUG" set_up_host && step constraint "$FIX_BUG The helper's plist must carry the spawn constraint app/build.sh writes." helper_constraint && step allow "$FIX_BUG" helper_allow; then
     step swapped "$FIX_BUG Another binary in the helper's place must never run as root." swapped_refused
-    step back "$FIX_BUG" helper_back
+    if [ -e "$KIT/swap.refused" ]; then say "  back: not needed, since macOS kept the helper's file from being changed"; else step back "$FIX_BUG" helper_back; fi
   else
     say "scenario 8: the swap not tried, since the helper isn't running"
   fi ;;

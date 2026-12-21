@@ -154,6 +154,9 @@ for mode in $MODES; do
   VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
   echo "$mode: cloning $from"
   "$TART" clone "$from" "$VM" || { echo "failed: Tart couldn't clone $from. Check that the Mac can pull it."; exit 1; }
+  # The image leaves under 10 GB free, where taskbox stops offering work: the clone's disk grows to DISK_GB (sparse,
+  # so only what is written takes space); macOS grows its container into it as the VM starts.
+  "$TART" set "$VM" --disk-size "${DISK_GB:-100}" || { echo "failed: Tart couldn't grow $VM's disk"; exit 1; }
   "$TART" run "$VM" --no-graphics --no-audio --no-clipboard --net-softnet > "$KIT/$mode-run.log" 2>&1 &
   RUN_PID=$!
   t=0
@@ -164,6 +167,9 @@ for mode in $MODES; do
     /bin/sleep 5
   done
   echo "done: $mode VM started"
+  free=$("$TART" exec "$VM" /bin/df -g / | /usr/bin/awk 'NR==2{print $4}')
+  [ "${free:-0}" -ge 20 ] || { echo "failed: the $mode VM has ${free:-no} GB free after its disk grew; taskbox needs 10"; exit 1; }
+  echo "done: $mode VM has $free GB free"
   CUR=$mode
   /usr/bin/tar -C "$KIT" -cf - versions app selftest-guest.sh selftest-allow.swift | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
   # In the background and waited for, so a cancel or the time limit acts at once.
