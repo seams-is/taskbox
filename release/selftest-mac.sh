@@ -1,14 +1,15 @@
 #!/bin/sh
-# The VM self-test, on the Mac: sh selftest-mac.sh IMAGE TART, from the kit's folder, as the account that
-# runs the Mac's VMs (it holds Tart and the pulled image). release/selftest.sh sends the kit and runs this
-# over ssh; nothing is installed on the Mac but the image's SIP-on copy (selftest-sip.sh), and the kit's folder
-# is removed at the end.
+# The VM self-test, on the Mac: sh selftest-mac.sh IMAGE, from the kit's folder, as a host job there (release/selftest.sh
+# sends the kit with taskbox run --kind host), so as the account that runs the Mac's VMs, with its Tart and images.
+# Nothing is installed on the Mac but the image's SIP-on copy (selftest-sip.sh). Each scenario's logs, and what its VM
+# knew about taskbox, are copied out of the VM before it is deleted, into out/ (the job's outputs). MODES picks some
+# of fresh, upgrade, helper and person (all by default); TART names a Tart other than taskbox's own.
 #
 # The slot: macOS runs two macOS VMs at once, and the Mac's jobs use them. The self-test pauses the Mac
 # (taskbox pause), so no new job starts, waits until fewer than two macOS VMs run, and resumes the Mac at
 # the end. A running job is never stopped. A Mac already paused is left alone: the self-test waits.
 #
-# The lease: each VM is named taskbox-selftest-START-PID-MODE. Every exit, ^C or dropped ssh stops and
+# The lease: each VM is named taskbox-selftest-START-PID-MODE. Every exit, cancel or time limit stops and
 # deletes it and resumes the Mac. If even that can't run (the Mac lost power), the next self-test deletes
 # any self-test VM older than LEASE_S; the pause it left is the person's to lift (taskbox resume).
 set -u
@@ -23,22 +24,29 @@ lease() {
 }
 if [ "${1:-}" = --lease-test ]; then lease "$2" "$3"; exit 0; fi
 
-IMAGE=${1:?usage: sh selftest-mac.sh IMAGE TART}
-TART=${2:?usage: sh selftest-mac.sh IMAGE TART}
-PATH="$(/usr/bin/dirname "$TART"):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+IMAGE=${1:?usage: sh selftest-mac.sh IMAGE}
+# Taskbox's own Tart (src/shell/setup/tart.ts), the newest if it keeps more than one.
+[ -n "${TART:-}" ] || TART=$(/bin/ls -d "$HOME/Library/Application Support/taskbox/tools"/tart-*/tart.app/Contents/MacOS/tart 2>/dev/null | /usr/bin/sort -V | /usr/bin/tail -n 1)
+# Tart finds Softnet on PATH, and taskbox's pkg keeps it in its own folder (src/shell/work/tart.ts does the same).
+PATH="$(/usr/bin/dirname "${TART:-/}"):/Library/Application Support/Taskbox/network:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 KIT=$(pwd -P)
-TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this account's PATH. Run the self-test as the account that runs the Mac's VMs."; exit 1; }
-[ -x "$TART" ] || { echo "failed: Tart isn't at $TART. Set TART in the self-test settings to the Mac's Tart."; exit 1; }
+OUT="$KIT/out"
+MODES=${MODES:-fresh upgrade helper person}
+TASKBOX=$(command -v taskbox) || { echo "failed: taskbox isn't on this account's PATH. Run the self-test with release/selftest.sh, as a host job on the Mac."; exit 1; }
+[ -n "$TART" ] && [ -x "$TART" ] || { echo "failed: no Tart of taskbox's on this Mac (${TART:-none found}). Run a VM job on it once, so taskbox sets Tart up."; exit 1; }
+[ -x "$(command -v softnet)" ] || { echo "failed: no Softnet on this Mac. Install taskbox's pkg on it again."; exit 1; }
 [ -x /usr/bin/jq ] || { echo "failed: this Mac has no /usr/bin/jq (macOS 15 or later has it)."; exit 1; }
 
 VM=""
+CUR=""
 RUN_PID=""
 PAUSED=0
 NAP=""
 cleanup() {
   trap - EXIT INT TERM HUP
   if [ -n "$VM" ]; then
+    [ -n "$CUR" ] && keep_logs "$CUR"
     "$TART" stop "$VM" --timeout 30 > /dev/null 2>&1
     [ -n "$RUN_PID" ] && kill "$RUN_PID" 2>/dev/null
     "$TART" delete "$VM" > /dev/null 2>&1 && echo "done: deleted the VM $VM"
@@ -48,7 +56,6 @@ cleanup() {
   fi
   [ -n "${WATCHDOG:-}" ] && kill "$WATCHDOG" 2>/dev/null
   [ -n "$NAP" ] && kill "$NAP" 2>/dev/null
-  cd / && /bin/rm -rf "$KIT"
 }
 trap cleanup EXIT
 trap 'echo "failed: stopped before the end"; exit 1' INT TERM HUP
@@ -110,17 +117,43 @@ while :; do
 done
 echo "done: a macOS VM slot is free"
 
+# keep_logs MODE: the mode's logs and what the VM knows about taskbox (selftest-guest.sh collect), into out/MODE.
+keep_logs() {
+  /bin/mkdir -p "$OUT/$1"
+  /bin/cp "$KIT/$1-run.log" "$OUT/$1/tart-run.log" 2>/dev/null
+  "$TART" exec "$VM" /bin/sh /tmp/kit/selftest-guest.sh collect "$1" > /dev/null 2>&1 &
+  wait $!
+  "$TART" exec "$VM" /usr/bin/tar -C "/tmp/kit/logs/$1" -cf - . 2>/dev/null | /usr/bin/tar -xf - -C "$OUT/$1" 2>/dev/null &
+  wait $!
+  echo "done: kept $1's logs, in out/$1"
+}
+gone() {
+  "$TART" stop "$VM" --timeout 30 > /dev/null 2>&1
+  kill "$RUN_PID" 2>/dev/null
+  "$TART" delete "$VM" > /dev/null 2>&1 && echo "done: deleted the VM $VM"
+  VM=""
+  RUN_PID=""
+}
+
 # 3. One fresh VM per mode, from the pinned image (the helper's from its SIP-on copy, selftest-sip.sh); each
-# deleted before the next.
+# deleted before the next. person makes its own (selftest-person.sh), under the same lease.
 result=0
-for mode in fresh upgrade helper; do
+for mode in $MODES; do
+  if [ $mode = person ]; then
+    VM="taskbox-selftest-$(/bin/date +%s)-$$-person"
+    /bin/mkdir -p "$OUT/person"
+    NAME=$VM OUT="$OUT/person" /bin/sh "$KIT/selftest-person.sh" "$IMAGE" "$TART" &
+    wait $! || result=1
+    VM=""
+    continue
+  fi
   from=$IMAGE
   if [ $mode = helper ]; then
     from=$(/bin/bash "$KIT/selftest-sip.sh" "$IMAGE" "$TART") || { echo "failed: the SIP-on copy of $IMAGE couldn't be made (above)"; result=1; continue; }
   fi
   VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
   echo "$mode: cloning $from"
-  "$TART" clone "$from" "$VM" || { echo "failed: Tart couldn't clone $from. Check IMAGE in the self-test settings; the Mac must have pulled it."; exit 1; }
+  "$TART" clone "$from" "$VM" || { echo "failed: Tart couldn't clone $from. Check that the Mac can pull it."; exit 1; }
   "$TART" run "$VM" --no-graphics --no-audio --no-clipboard --net-softnet > "$KIT/$mode-run.log" 2>&1 &
   RUN_PID=$!
   t=0
@@ -131,14 +164,13 @@ for mode in fresh upgrade helper; do
     /bin/sleep 5
   done
   echo "done: $mode VM started"
+  CUR=$mode
   /usr/bin/tar -C "$KIT" -cf - versions app selftest-guest.sh selftest-allow.swift | "$TART" exec -i "$VM" /bin/sh -c '/bin/rm -rf /tmp/kit && /bin/mkdir /tmp/kit && /usr/bin/tar -xf - -C /tmp/kit' || { echo "failed: the kit couldn't be copied into the VM"; exit 1; }
-  # In the background and waited for, so a ^C, a dropped ssh or the time limit acts at once.
+  # In the background and waited for, so a cancel or the time limit acts at once.
   "$TART" exec "$VM" /bin/sh /tmp/kit/selftest-guest.sh "$mode" &
   wait $! || result=1
-  "$TART" stop "$VM" --timeout 30 > /dev/null 2>&1
-  kill "$RUN_PID" 2>/dev/null
-  "$TART" delete "$VM" > /dev/null 2>&1 && echo "done: deleted the VM $VM"
-  VM=""
-  RUN_PID=""
+  keep_logs "$mode"
+  CUR=""
+  gone
 done
 exit $result

@@ -119,10 +119,12 @@ placed_right() {
   return $ok
 }
 # The agent answers once the app has registered it: the postinstall opens the app, and the CLI does if not.
+# Running: status answers with a version. Stopped, it still exits 0, saying so ({"stopped":true}).
+tb_running() { tb_view | /usr/bin/jq -e '.version // empty' > /dev/null 2>&1; }
 agent_answers() {
   end=$(($(/bin/date +%s) + 120))
-  until tb_view > /dev/null && /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1; do
-    [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox didn't answer from launchd's is.seams.taskbox.agent within 2 minutes of the install"; /bin/cat "$LOGS/agent.print"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }
+  until tb_running && /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$LOGS/agent.print" 2>&1; do
+    [ "$(/bin/date +%s)" -gt $end ] && { echo "taskbox didn't answer from launchd's is.seams.taskbox.agent within 2 minutes of the install"; tb_view; /bin/cat "$LOGS/agent.print"; /usr/bin/tail -n 40 "$HOME/Library/Logs/taskbox/agent.log" 2>/dev/null; return 1; }
     /bin/sleep 2
   done
   # SMAppService's record names the program inside the app's bundle, by bundle ID and relative path.
@@ -277,9 +279,31 @@ helper_back() {
   helper_answers 240 || { echo "the helper didn't answer within 4 minutes of installing the pkg again"; return 1; }
   echo "installed again, the helper runs"
 }
+# collect MODE: what the VM knows about taskbox, into the mode's logs, which selftest-mac.sh copies out before it
+# deletes the VM. Each part is cut short rather than let to fail the rest.
+collect() {
+  d="$LOGS/vm"
+  /bin/mkdir -p "$d"
+  { /usr/bin/id; /usr/bin/stat -f 'console: %Su' /dev/console; /usr/bin/env | /usr/bin/sort; } > "$d/who.txt" 2>&1
+  { "$TB" status --json; echo; "$TB" check; } > "$d/status.txt" 2>&1
+  /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > "$d/agent.print" 2>&1
+  /usr/bin/sudo -n /bin/launchctl print "system/$HELPER_LABEL" > "$d/helper.print" 2>&1
+  /bin/ps -axo user,pid,ppid,lstart,command | /usr/bin/grep -i '[t]askbox' > "$d/ps.txt" 2>&1
+  { /bin/ls -la "$HOME/Library/Application Support/taskbox" "$SUPPORT"; /bin/ls -lad "$APP" /usr/local/bin/taskbox; } > "$d/files.txt" 2>&1
+  [ -d "$HOME/Library/Logs/taskbox" ] && /bin/cp -R "$HOME/Library/Logs/taskbox" "$d/taskbox-logs"
+  /usr/bin/grep -i taskbox /var/log/install.log > "$d/install.log" 2>&1
+  /usr/bin/sudo -n /usr/bin/sfltool dumpbtm > "$d/btm.txt" 2>&1
+  /usr/bin/sudo -n /usr/bin/log show --last 30m --style compact --predicate 'eventMessage CONTAINS[c] "taskbox" OR process CONTAINS[c] "taskbox"' 2>&1 | /usr/bin/tail -n 3000 > "$d/system.log"
+  for r in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+    /usr/bin/find "$r" -maxdepth 1 -iname '*taskbox*' -exec /bin/cp {} "$d/" \; 2>/dev/null
+  done
+  /bin/chmod -R a+rX "$d"
+}
 MODE=${1:-}
-case "$MODE" in fresh|upgrade|helper) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade|helper"; exit 2 ;; esac
+[ "$MODE" = collect ] && MODE=collect-${2:-}
+case "$MODE" in fresh|upgrade|helper|collect-fresh|collect-upgrade|collect-helper) ;; *) echo "usage: sh selftest-guest.sh fresh|upgrade|helper, or collect MODE"; exit 2 ;; esac
 KIT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+case "$MODE" in collect-*) LOGS="$KIT/logs/${MODE#collect-}"; /bin/mkdir -p "$LOGS"; collect; exit 0 ;; esac
 LOGS="$KIT/logs/$MODE"
 /bin/mkdir -p "$LOGS"
 read -r CANDIDATE APPFROM < "$KIT/versions"
@@ -287,9 +311,13 @@ FAILED=0
 FIX_BUG="This is a bug in the release: fix it and build a new candidate."
 CAND_PKG=$(/bin/ls "$KIT"/app/candidate/Taskbox-v*.pkg)
 HELPER="$APP/Contents/Helpers/taskbox-host"
-# A release candidate's pkg is signed; SELFTEST_UNSIGNED=1 tries the scenarios with a local unsigned build.
+# A release candidate's pkg is signed; a local build's isn't (release/selftest.sh marks the kit "unsigned").
 CANDIDATE_SIGNED=1
-[ "${SELFTEST_UNSIGNED:-}" = 1 ] && CANDIDATE_SIGNED=0
+[ -e "$KIT/unsigned" ] && CANDIDATE_SIGNED=0
+candidate_trusted() {
+  if [ $CANDIDATE_SIGNED = 0 ]; then echo "a local build's pkg, unsigned: Developer ID and notarization are left to a candidate's run"; return 0; fi
+  pkg_trusted "$CAND_PKG"
+}
 /usr/bin/sudo -n /usr/bin/true || { say "selftest $MODE: failed: the image's user needs sudo without a password"; exit 1; }
 
 case "$MODE" in
@@ -297,7 +325,7 @@ fresh)
   say "selftest fresh: v$CANDIDATE's pkg on a fresh Mac"
   step env-before "This is a bug in the self-test: report it." shims_for_me || { say "selftest fresh: failed"; exit 1; }
   say "scenario 1: a fresh install from the pkg"
-  if step signed "$FIX_BUG The release run must leave a Developer ID signed, notarized pkg." pkg_trusted "$CAND_PKG" && step install "$FIX_BUG" pkg_install "$CAND_PKG" && step placed "$FIX_BUG" placed_right && step agent "$FIX_BUG" agent_answers && step setup "$FIX_BUG" set_up; then
+  if step signed "$FIX_BUG The release run must leave a Developer ID signed, notarized pkg." candidate_trusted && step install "$FIX_BUG" pkg_install "$CAND_PKG" && step placed "$FIX_BUG" placed_right && step agent "$FIX_BUG" agent_answers && step setup "$FIX_BUG" set_up; then
     say "scenario 4: the basic commands"
     step commands "$FIX_BUG" app_commands "$CANDIDATE"
     say "scenario 6: the person's environment"

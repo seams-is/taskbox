@@ -82,12 +82,15 @@ describe("the pkg's postinstall", () => {
   test("records the account, lets it alone open Softnet's folder, gives it the app, and removes the old Softnet folder", () => {
     const m = mac();
     put(join(m.dir, "softnet/softnet"), "old", 0o755); // as rc.5 left it: the account's own folder
+    chgrp(m.dir); // as a folder made in /Library/Application Support is: its group is admin, not wheel
     const x = run(m);
     expect(x.out).not.toContain("bug");
     expect(x.code).toBe(0);
     const b = join(m.dir, "binding.json");
     expect(JSON.parse(readFileSync(b, "utf8"))).toEqual({ uid: process.getuid!(), guid: GUID, name: ME });
     expect(statSync(b).mode & 0o777).toBe(0o644);
+    // Root's and wheel's, whatever the folder's group (the test's user and its own group stand in for them).
+    expect([statSync(b).uid, statSync(b).gid]).toEqual([process.getuid!(), process.getgid!()]);
     expect(acl(join(m.dir, "network"))).toContain(`user:${ME} allow search`);
     expect(statSync(join(m.dir, "network")).mode & 0o777).toBe(0o700);
     for (const f of ["", "Contents", "Contents/MacOS/Taskbox", "Contents/Info.plist"]) expect([f, gid(join(m.app, f))]).toEqual([f, STAFF]);
@@ -286,12 +289,13 @@ describe("the pkg's postinstall", () => {
     expect(y.out).toContain("no one is logged in at the screen");
   });
 
-  test("Apple's tools by full path, the test stand-ins read only when not root, and no chown outside a held app and its folder", () => {
+  test("Apple's tools by full path, the test stand-ins read only when not root, and no chown outside a held app, its folder and the new account record (to root's own)", () => {
     const s = readFileSync(SCRIPT, "utf8");
     const code = s.split("\n").filter((l) => !/^\s*#/.test(l));
     for (const l of code) expect([l, /(^|[\s;&|(!])(chown|chmod|rm|mv|stat|mktemp|find|plutil|dscl|id|pkill|pgrep|launchctl|sudo|open|awk|grep|tr|sed|head|rmdir)\s/.test(l.replace(/"[^"]*"/g, '""'))]).toEqual([l, false]);
     expect(s.indexOf("TASKBOX_POSTINSTALL_TEST:-")).toBeGreaterThan(s.indexOf('if [ "$(/usr/bin/id -u)" = 0 ]'));
     expect(code.filter((l) => l.includes("chown"))).toEqual([
+      expect.stringContaining('/usr/sbin/chown "$OWNER:$GROUP" "$tmp"'),
       expect.stringContaining('/usr/sbin/chown -R -P "$uid:staff" "$hold/Taskbox.app"'),
       expect.stringContaining('/usr/sbin/chown "$uid" "$hold" && as_user'),
     ]);
