@@ -26,7 +26,9 @@ type Net interface {
 }
 
 // Parts is everything the background process is made of (service.ts ShellParts). RunAgent passes the real ones;
-// tests pass temp folders, a test key, a fake Mac and loopback.
+// tests pass temp folders, a test key, a fake Mac and loopback. Every part is called holding the loop, as the agent
+// calls its deps: one that blocks goes off it itself (RunAgent's do, through Await), except Setup, whose calls go
+// off the loop here unless it is an OnLoop.
 type Parts struct {
 	Paths      agent.Paths
 	Clock      agent.Clock
@@ -70,7 +72,9 @@ type Running struct {
 	Agent     *agent.Agent
 	Shell     *Shell
 	listeners []*peer.Listener
-	stop      func()
+	halt      func() // holding the loop
+	close     func()
+	stopped   bool
 }
 
 // PeerPort is the first listener's port, 0 with none.
@@ -83,7 +87,20 @@ func (r *Running) PeerPort() int {
 	return 0
 }
 
-func (r *Running) Stop() { r.stop() }
+// Stop stops it: the agent's loops, then the socket and the listeners. Called off the loop.
+func (r *Running) Stop() {
+	r.Agent.Loop().Run(func() { r.StopHolding() })
+}
+
+// StopHolding is Stop, holding the loop.
+func (r *Running) StopHolding() {
+	if r.stopped {
+		return
+	}
+	r.stopped = true
+	r.halt()
+	r.close()
+}
 
 // receiver answers other Macs on the agent's loop.
 type receiver struct{ a *agent.Agent }
@@ -165,6 +182,21 @@ func (t Transport) Probe(address string, timeoutMs int64) string {
 	return s
 }
 
+// UpdateWhenOpen is taskbox update here: Taskbox checks for updates, so with it closed nothing would, and it says so
+// rather than "checking". update nil: not the installed app.
+func UpdateWhenOpen(a func() *agent.Agent, update func() js.Obj, name string) func() js.Obj {
+	return func() js.Obj {
+		if update != nil && a() != nil && a().AppOpen > 0 {
+			return update()
+		}
+		id := "update.not-installed"
+		if update != nil {
+			id = "update.app-closed"
+		}
+		return no(copy.Say(id, "mac", name), "", "")
+	}
+}
+
 // StartShell starts the agent, the CLI's socket and the listener for other Macs, which follows this Mac's address
 // on the network. Called off the loop.
 func StartShell(p Parts) (*Running, error) {
@@ -183,7 +215,7 @@ func StartShell(p Parts) (*Running, error) {
 		f, _ := agent.Sleep(l, p.Clock, n)
 		f.Wait()
 	}
-	lc := life.New(life.Deps{Paths: p.Paths, Unregister: func() error { return agent.Await(l, p.Unregister) }, Log: p.Log, Notify: notice, Data: p.Data, Wait: wait, GithubKey: p.GithubKey,
+	lc := life.New(life.Deps{Paths: p.Paths, Unregister: p.Unregister, Log: p.Log, Notify: notice, Data: p.Data, Wait: wait, GithubKey: p.GithubKey,
 		Ending: func() int {
 			if made == nil {
 				return 0
@@ -198,27 +230,19 @@ func StartShell(p Parts) (*Running, error) {
 	if p.Restarter != nil {
 		d.RestartDue = p.Restarter.RestartDue
 	}
-	// Taskbox checks for updates, so with it closed here nothing would: say so rather than "checking".
-	d.Update = func() js.Obj {
-		if p.Update != nil && made != nil && made.AppOpen > 0 {
-			return agent.Await(l, p.Update)
-		}
-		id := "update.not-installed"
-		if p.Update != nil {
-			id = "update.app-closed"
-		}
-		return no(copy.Say(id, "mac", p.Name), "", "")
-	}
+	d.Update = UpdateWhenOpen(func() *agent.Agent { return made }, p.Update, p.Name)
 	a := agent.New(d)
 	made = a
 	if p.Made != nil {
 		p.Made(a)
 	}
-	if p.Restarter != nil {
-		p.Restarter.Init()
-	}
 	var err error
-	l.Run(func() { err = a.Start(true) })
+	l.Run(func() {
+		if p.Restarter != nil {
+			p.Restarter.Init()
+		}
+		err = a.Start(true)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -262,18 +286,11 @@ func StartShell(p Parts) (*Running, error) {
 			return
 		}
 		trying = true
-		type signed struct {
-			s   peer.Statement
-			err error
-		}
-		st := agent.Await(l, func() signed {
-			s, err := peer.StatementOf(p.Key, a.Model.Self.Name, id.DER, p.Clock.Now())
-			return signed{s, err}
-		})
-		if st.err != nil {
-			p.Log(copy.Say("tls.unsigned", "why", st.err.Error()), "warn", nil)
+		st, err := peer.StatementOf(p.Key, a.Model.Self.Name, id.DER, p.Clock.Now())
+		if err != nil {
+			p.Log(copy.Say("tls.unsigned", "why", err.Error()), "warn", nil)
 		} else {
-			a.Peers.TLS = &st.s
+			a.Peers.TLS = &st
 		}
 		trying, ever, tried = false, true, p.Clock.Now()
 	}
@@ -336,13 +353,8 @@ func StartShell(p Parts) (*Running, error) {
 		})
 	})
 	p.Log(copy.Say("service.started", "version", version, "mac", p.Name), "info", nil)
-	stopped := false
-	r.stop = func() {
-		if stopped {
-			return
-		}
-		stopped = true
-		l.Run(func() { unsync(); a.Stop() })
+	r.halt = func() { unsync(); a.Stop() }
+	r.close = func() {
 		local.Stop()
 		for _, x := range r.listeners {
 			x.Stop()

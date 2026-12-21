@@ -239,10 +239,38 @@ type Server struct {
 	ln   *net.UnixListener
 	path string
 	wg   sync.WaitGroup
+
+	mu      sync.Mutex
+	open    map[*net.UnixConn]struct{}
+	stopped bool
 }
 
-// Stop stops taking connections. Those open stay until they end.
-func (s *Server) Stop() { s.ln.Close() }
+// Stop stops taking connections and closes those open, a watch's too (as Bun's server.stop(true)).
+func (s *Server) Stop() {
+	s.ln.Close()
+	s.mu.Lock()
+	s.stopped = true
+	for uc := range s.open {
+		uc.Close()
+	}
+	s.mu.Unlock()
+}
+
+// track holds uc open until it closes, or closes it now if the server stopped.
+func (s *Server) track(uc *net.UnixConn) (untrack func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		uc.Close()
+	} else {
+		s.open[uc] = struct{}{}
+	}
+	return func() {
+		s.mu.Lock()
+		delete(s.open, uc)
+		s.mu.Unlock()
+	}
+}
 
 // Listen listens at path for uid's connections. log: what it refused. gate: nil takes every request from uid.
 func Listen(path string, uid int, handle Handler, log Log, gate *Gate) (*Server, error) {
@@ -270,7 +298,7 @@ func Listen(path string, uid int, handle Handler, log Log, gate *Gate) (*Server,
 		ln.Close()
 		return nil, err
 	}
-	s := &Server{ln: ln, path: path}
+	s := &Server{ln: ln, path: path, open: map[*net.UnixConn]struct{}{}}
 	go func() {
 		for {
 			uc, err := ln.AcceptUnix()
@@ -280,7 +308,10 @@ func Listen(path string, uid int, handle Handler, log Log, gate *Gate) (*Server,
 				}
 				continue
 			}
-			go serveConn(uc, uid, handle, log, gate)
+			go func() {
+				defer s.track(uc)()
+				serveConn(uc, uid, handle, log, gate)
+			}()
 		}
 	}()
 	return s, nil

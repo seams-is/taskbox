@@ -5,7 +5,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stored } from "../src/engine/index.ts";
-import { freshShell, load } from "../src/shell/store.ts";
+import { fileBinding } from "../src/shell/setup.ts";
+import { freshShell, load, save } from "../src/shell/store.ts";
 import { tmp } from "./tmpclean.ts";
 
 const file = process.env.TASKBOX_STATE_BOTH_WAYS;
@@ -37,4 +38,33 @@ test.skipIf(!file)("TypeScript loads every state the Go engine saved as the one 
     if (!fromTs.damaged) loaded++;
   }
   console.log(`state both ways: ${lines.length} saved by Go loaded by TypeScript as its own; ${same} byte for byte the same; ${loaded} pass the loaded-state check`);
+});
+
+// The background process's own files, as Go wrote them (go/internal/service/state_test.go): the state file with its
+// shell record, and the bound account. Read with TypeScript's own readers and written again with its own writers,
+// they are the same bytes. Off unless TASKBOX_SHELL_BOTH_WAYS names Go's file (CI's go job makes it).
+const shellFile = process.env.TASKBOX_SHELL_BOTH_WAYS;
+
+test.skipIf(!shellFile)("TypeScript reads the state file and binding Go wrote, and writes them again byte for byte", () => {
+  const lines = readFileSync(shellFile!, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: "state" | "binding"; text: string });
+  expect(lines.filter((l) => l.kind === "state").length).toBeGreaterThan(2);
+  expect(lines.filter((l) => l.kind === "binding").length).toBeGreaterThan(1);
+  const dir = tmp("both-ways-shell-");
+  for (const [i, { kind, text }] of lines.entries()) {
+    const from = join(dir, `${i}-go`, `${kind}.json`);
+    const to = join(dir, `${i}-ts`, `${kind}.json`);
+    mkdirSync(join(dir, `${i}-go`));
+    writeFileSync(from, text);
+    if (kind === "state") {
+      const { self, install } = (JSON.parse(text) as { model: { self: { id: string; name: string; uid: number }; install: { version: string } } }).model;
+      const r = load(from, self, install.version, 1_900_000_100_000)!;
+      expect(r.damaged).toBeUndefined();
+      save(to, r.model, r.shell);
+    } else {
+      const a = fileBinding(from, join(dir, "no-machine-binding")).read();
+      expect(a).toBeDefined();
+      fileBinding(to, join(dir, "no-machine-binding")).write(a!);
+    }
+    expect(readFileSync(to, "utf8")).toBe(text);
+  }
 });

@@ -44,18 +44,34 @@ func (a awaitHost) Facts() (agent.HostFacts, error) {
 
 func (a awaitHost) Boot() (string, error) { return a.h.Boot() }
 
+// awaitKey is the Secure Enclave's key, whose signs wait on a program: each goes off the loop.
+type awaitKey struct {
+	l *agent.Loop
+	k agent.DeviceKey
+}
+
+func (a awaitKey) Key() string { return a.k.Key() }
+func (a awaitKey) Sign(message, namespace string) (string, error) {
+	type r struct {
+		s   string
+		err error
+	}
+	x := agent.Await(a.l, func() r { s, err := a.k.Sign(message, namespace); return r{s, err} })
+	return x.s, x.err
+}
+
 // runHost is this Mac read for real, with what only the running process knows: the direct path, Bonjour, the
 // person key, GitHub's and host work's checks, and the TLS key.
 type runHost struct {
 	*host.Real
-	direct  *nets.Direct
-	lan     *nets.LocalNetwork
-	bonjour *nets.Bonjour
-	openers *nets.Openers
+	direct   *nets.Direct
+	lan      *nets.LocalNetwork
+	bonjour  *nets.Bonjour
+	openers  *nets.Openers
 	discover func()
-	extra   func() []string
-	tlsKey  func() (string, bool)
-	recheck func()
+	extra    func() []string
+	tlsKey   func() (string, bool)
+	recheck  func()
 }
 
 func (h *runHost) Facts() (agent.HostFacts, error) {
@@ -318,11 +334,17 @@ func RunAgent(exe, version string) int {
 	nameRead := base.Name()
 	selfName = nameRead
 	p := Parts{
-		Paths: paths, Clock: clock, Loop: l, Ticker: ticker, UID: uid, Caller: security.CallerCheck(appPath, dev, security.CodeOf), Key: key, Person: person, Handover: handover,
+		Paths: paths, Clock: clock, Loop: l, Ticker: ticker, UID: uid, Caller: security.CallerCheck(appPath, dev, security.CodeOf), Key: awaitKey{l, key}, Person: person, Handover: handover,
 		Host: awaitHost{l, h}, Setup: h, Name: nameRead, Networks: []Net{readsNet{tailscale}, readsNet{direct}}, TLS: id, Transport: transport,
-		Binding: FileBinding(paths.Binding, MachineBinding, 0), Unregister: func() error { life.UnregisterViaApp(run.Real, appPath, log); return nil }, Log: log,
+		Binding: FileBinding(paths.Binding, MachineBinding, 0), Unregister: func() error {
+			agent.Await(l, func() int { life.UnregisterViaApp(run.Real, appPath, log); return 0 })
+			return nil
+		}, Log: log,
 		PeerPort: peer.PeerPort, Version: version, GithubKey: forgetter{github.KeyItem(name)}, Pid: os.Getpid(),
-		Made: func(a *agent.Agent) { made = a; secrets = func() []string { var s []string; l.Run(func() { s = a.LiveSecrets() }); return s } },
+		Made: func(a *agent.Agent) {
+			made = a
+			secrets = func() []string { var s []string; l.Run(func() { s = a.LiveSecrets() }); return s }
+		},
 		Exit: func() { os.Exit(0) },
 		// A dev build is its own app, with no pkg and no CLI link: its CLI is the engine inside it.
 		About: func() (agent.MacPart, error) {
@@ -340,7 +362,7 @@ func RunAgent(exe, version string) int {
 	}
 	if restarter != nil {
 		p.Restarter = restarter
-		p.Update = func() js.Obj { return life.CheckNow(run.Real).Obj() }
+		p.Update = func() js.Obj { return agent.Await(l, func() js.Obj { return life.CheckNow(run.Real).Obj() }) }
 	}
 	// Only under launchd, which starts it again (KeepAlive); run by hand, it would only stop.
 	if os.Getenv("XPC_SERVICE_NAME") == life.Label() {

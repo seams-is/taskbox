@@ -24,13 +24,14 @@ import (
 
 // ShellRecord is the shell's own records beside the model: where each paired Mac answers, and the agent's starts.
 type ShellRecord struct {
-	Addresses map[string]string `json:"addresses"`          // machine id: host or host:port it answers at
-	Certs     map[string]string `json:"certs,omitzero"`     // machine id: its TLS certificate, pinned at pairing on the direct path
-	Starts    []int64           `json:"starts"`             // starts that followed a crash
-	Running   bool              `json:"running"`            // set while the agent runs; still set at the next start means it crashed
-	Boot      string            `json:"boot"`               // the boot it ran in (kern.boottime)
-	Handover  string            `json:"handover,omitempty"` // the person key paired Macs were marked to be handed over to, or "lost"
-	Instance  string            `json:"instance,omitempty"` // OTel's service.instance.id: a random UUID, made once
+	Addresses map[string]string `json:"addresses"` // machine id: host or host:port it answers at
+	Starts    []int64           `json:"starts"`    // starts that followed a crash
+	Running   bool              `json:"running"`   // set while the agent runs; still set at the next start means it crashed
+	Boot      string            `json:"boot"`      // the boot it ran in (kern.boottime)
+	// Set later, so after those, in the order TypeScript's object gets them (load spreads the file over a fresh one).
+	Certs    map[string]string `json:"certs,omitzero"`     // machine id: its TLS certificate, pinned at pairing on the direct path
+	Handover string            `json:"handover,omitempty"` // the person key paired Macs were marked to be handed over to, or "lost"
+	Instance string            `json:"instance,omitempty"` // OTel's service.instance.id: a random UUID, made once
 }
 
 func FreshShell() *ShellRecord {

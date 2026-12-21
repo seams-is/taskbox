@@ -317,7 +317,15 @@ func isTrue(r shell.Req, k string) bool { return string(r[k]) == "true" }
 func (s *Shell) Handler() Handler {
 	return func(req shell.Req, c Conn) func() {
 		var onClose func()
-		s.a.Loop().Run(func() { onClose = s.handle(req, c) })
+		var broke any
+		s.a.Loop().Run(func() {
+			defer func() { broke = recover() }()
+			onClose = s.handle(req, c)
+		})
+		// A request that broke is answered with the bug by the socket (shell.Listen), not left waiting.
+		if broke != nil {
+			panic(broke)
+		}
 		return onClose
 	}
 }

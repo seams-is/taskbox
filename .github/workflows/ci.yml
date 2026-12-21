@@ -158,7 +158,7 @@ jobs:
         env:
           TASKBOX_REAL_SECURITY: "1"
         run: |
-          export TASKBOX_ENGINE_TRACE="$RUNNER_TEMP/engine-trace.jsonl" TASKBOX_STATE_BOTH_WAYS="$RUNNER_TEMP/state-both-ways.jsonl"
+          export TASKBOX_ENGINE_TRACE="$RUNNER_TEMP/engine-trace.jsonl" TASKBOX_STATE_BOTH_WAYS="$RUNNER_TEMP/state-both-ways.jsonl" TASKBOX_SHELL_BOTH_WAYS="$RUNNER_TEMP/shell-both-ways.jsonl"
           set -euo pipefail
           bin="$(XDG_CACHE_HOME="$RUNNER_TEMP" scripts/fetch.sh go)/go/bin"
           export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
@@ -176,9 +176,14 @@ jobs:
           # The engine runs one step at a time, so its equality and hot paths run without the race detector: the
           # bench beside Bun's, on the same models and runner.
           "$bin/go" test -count=1 -v -run 'TestEqualToTypeScript|TestBench' ./internal/engine
-      # Saved state crosses both ways: Go read and wrote TypeScript's above (state_test.go); here TypeScript loads Go's.
+      # Saved state crosses both ways: Go read and wrote TypeScript's above (state_test.go, the model; service's
+      # state_test.go, the shell record and the binding); here TypeScript loads Go's and writes it again.
       - name: TypeScript loads the state Go saved
-        run: TASKBOX_STATE_BOTH_WAYS="$RUNNER_TEMP/state-both-ways.jsonl" bun test test/state-both-ways.test.ts
+        shell: bash
+        run: |
+          set -euo pipefail
+          TASKBOX_STATE_BOTH_WAYS="$RUNNER_TEMP/state-both-ways.jsonl" TASKBOX_SHELL_BOTH_WAYS="$RUNNER_TEMP/shell-both-ways.jsonl" bun test test/state-both-ways.test.ts 2>&1 | tee "$RUNNER_TEMP/both-ways.txt"
+          ! grep -Eq '^ *[1-9][0-9]* skip' "$RUNNER_TEMP/both-ways.txt" || { echo "::error::a both-ways test skipped: Go's file wasn't there"; exit 1; }
       # The CLI's own tests, every one that runs the CLI, run again against the Go CLI (test/go-cli.ts): the same
       # expectations, the Go binary in main()'s place, its Io served from each test's own. A build with the
       # testhooks tag, which the shipped one never has (checked below).
@@ -207,11 +212,14 @@ jobs:
           : > "$count"
           TASKBOX_GO_AGENT="$RUNNER_TEMP/taskbox-testhooks" TASKBOX_GO_AGENT_COUNT="$count" bun test --timeout 60000 --preload ./test/setup.ts --preload ./test/go-agent.ts $files 2>&1 | tee "$RUNNER_TEMP/go-agent.txt"
           ! grep -Eq '^ *[1-9][0-9]* skip' "$RUNNER_TEMP/go-agent.txt" || { echo "::error::agent tests skipped under the Go agent"; exit 1; }
-          # The whole background process (service.ts startShell, the e2e tests) keeps the TypeScript agent until
-          # service.ts is ported; every other agent a test makes is a Go one.
-          read -r go bun < <(bun -e 'let g=0,b=0;for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const c=JSON.parse(l);g+=c.go;b+=c.bun}console.log(g,b)' "$count")
-          echo "parity: $(echo "$files" | wc -w | tr -d ' ') test files made $go Go agents; $bun agents made by service.ts stayed TypeScript"
+          # Every agent a test makes is a Go one, the whole background process's too (startShell: service.go).
+          read -r go shells < <(bun -e 'let g=0,s=0;for(const l of require("fs").readFileSync(process.argv.at(-1),"utf8").split("\n").filter(Boolean)){const c=JSON.parse(l);g+=c.go;s+=c.shells}console.log(g,s)' "$count")
+          echo "parity: $(echo "$files" | wc -w | tr -d ' ') test files made $go Go agents, $shells of them whole background processes"
           [ "$go" -ge 200 ] || { echo "::error::the agent's tests made only $go Go agents: test/go-agent.ts isn't in Agent's place"; exit 1; }
+          [ "$shells" -ge 50 ] || { echo "::error::the e2e tests started only $shells Go background processes: test/go-agent.ts isn't in startShell's place"; exit 1; }
+          # A Bun Mac and a Go Mac pair and run a job on each other, both ways round.
+          TASKBOX_GO_AGENT="$RUNNER_TEMP/taskbox-testhooks" TASKBOX_GO_AGENT_MIXED=1 bun test --timeout 60000 --preload ./test/setup.ts --preload ./test/go-agent.ts test/mixed-pairing.test.ts 2>&1 | tee "$RUNNER_TEMP/mixed.txt"
+          ! grep -Eq '^ *[1-9][0-9]* skip' "$RUNNER_TEMP/mixed.txt" || { echo "::error::test/mixed-pairing.test.ts skipped: the Go build wasn't there"; exit 1; }
       # A Go Mac and a TypeScript Mac on the two ends of the peer protocol, both ways (test/go-peer.test.ts): the Go
       # side is go/cmd/peertest, which signs with an in-memory key and is never shipped.
       - name: A Go Mac and a TypeScript Mac talk, both ways
