@@ -75,8 +75,10 @@ codesign --force --options runtime "${sign[@]}" "$app"
 codesign --verify --strict --verbose=2 "$app"
 for a in "${archs[@]}"; do check_caller "$app/Contents/MacOS/taskbox" "$a"; done
 proved "the same in a minimal app around it, signed the same way"
-# The notarization check below is not vacuous: it refuses a build Apple hasn't seen.
-if codesign --verify --strict --check-notarization -R "=notarized" "$BIN" 2> /dev/null; then fail "codesign's notarization check took a build that was never notarized."; fi
+# The notarization check below is not vacuous: it refuses a build Apple hasn't seen. Asked of the app, which is
+# stapled later, never of BIN: BIN's online lookup comes once, after Apple has its ticket, so no earlier answer for
+# it can stand in for that one.
+if codesign --verify --strict --check-notarization -R "=notarized" "$app" 2> /dev/null; then fail "codesign's notarization check took a build that was never notarized."; fi
 proved "codesign --check-notarization -R=notarized refuses this build, not yet notarized"
 
 [ "$NOTARIZE" = --notarize ] || exit 0
@@ -98,7 +100,12 @@ gk=$(spctl --assess --type execute -vv "$app" 2>&1) || fail "spctl refused the a
 echo "$gk"
 grep -q "source=Notarized Developer ID" <<<"$gk" || fail "spctl took the app, but not as notarized Developer ID: $gk"
 proved "Gatekeeper: spctl accepts the stapled app ($(grep -o 'source=.*' <<<"$gk"))"
-codesign --verify --strict --check-notarization -R "=notarized" --verbose=2 "$BIN"
+# Apple's online record of a new ticket can lag its "Accepted": asked again for up to two minutes.
+for i in 1 2 3 4 5 6 7 8 9; do
+  codesign --verify --strict --check-notarization -R "=notarized" --verbose=2 "$BIN" && break
+  [ "$i" -lt 9 ] || fail "codesign's online check found no ticket for $BIN in two minutes, though Apple accepted it (above)."
+  sleep 15
+done
 proved "codesign --verify --strict --check-notarization -R=notarized takes the bare binary (ticket found online)"
 for a in "${archs[@]}"; do check_caller "$app/Contents/MacOS/taskbox" "$a"; done
 proved "caller check in the notarized, stapled app on ${archs[*]}"
