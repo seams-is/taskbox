@@ -15,14 +15,15 @@
 # Settings: the release environment runs only from main (release-on-merge.yml; no approval step: publishing the
 # draft is the step);
 # main takes changes only by PR, with CI passing, and is never force-pushed or deleted.
-# v* tags are made, moved or deleted only by the repo's admins and GitHub Actions (the release tags ruleset).
+# A v* tag, once made, is never moved or deleted but by the repo's admins (the release tags ruleset). Anyone who may
+# push may make one: a tag builds nothing, as release.yml runs only from release-on-merge.yml, on main.
 set -euo pipefail
 # The repo: release/appcast.ts REPO (test/sources.test.ts keeps them the same).
 REPO=seams-is/taskbox
 # What the release run needs, and the checks main takes changes only with: the one list of each.
 SECRETS="DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER DEVELOPER_ID_PROFILE"
 REQUIRED_CHECKS="app compiled pr-check test typecheck"
-# The tag ruleset: v* tags made, moved or deleted only by the repo's admins and GitHub Actions (release-on-merge.yml).
+# The tag ruleset: v* tags never moved or deleted but by the repo's admins; making one is not limited.
 TAG_RULESET="release tags"
 MODE=set
 case "${1:-}" in
@@ -45,9 +46,22 @@ on_exit() {
   fi
 }
 ERRF=$(/usr/bin/mktemp)
-trap 'on_exit; /bin/rm -f "$ERRF"' EXIT
-# gh_run gh ARGS...: gh as it is, its own error shown live (it never holds a secret) and kept for why_gh.
-gh_run() { local c=0; "$@" 2> "$ERRF" || c=$?; /bin/cat "$ERRF" >&2; return "$c"; }
+OUTF=$(/usr/bin/mktemp)
+trap 'on_exit; /bin/rm -f "$ERRF" "$OUTF"' EXIT
+# gh_run gh ARGS...: gh as it is, its own error shown live (it never holds a secret) and kept for why_gh. On a failed
+# call gh writes only "Validation Failed (HTTP 422)" and the like; GitHub's reason is in the body gh prints on stdout,
+# so that is shown too (its message and errors), instead of going to the caller.
+gh_run() {
+  local c=0 said
+  "$@" > "$OUTF" 2> "$ERRF" || c=$?
+  if [ "$c" -eq 0 ]; then /bin/cat "$ERRF" >&2; /bin/cat "$OUTF"; return 0; fi
+  if [ -s "$OUTF" ]; then
+    said=$(jq -r 'if type == "object" then ([.message // empty] + [(.errors // [])[] | if type == "string" then . else (.message // .code // tostring) end] | join("; ")) else tostring end' "$OUTF" 2>&1) || said=$(/bin/cat "$OUTF")
+    echo "GitHub said: $said" >> "$ERRF"
+  fi
+  /bin/cat "$ERRF" >&2
+  return "$c"
+}
 # why_gh: what gh's last error means, so the fix is the right one (a 404 is not a missing permission).
 why_gh() {
   case "$(/bin/cat "$ERRF")" in
@@ -56,6 +70,7 @@ why_gh() {
     *"HTTP 401"*|*"Bad credentials"*) echo "GitHub rejected this gh login: run gh auth login" ;;
     *"HTTP 404"*|*"Not Found"*) echo "not found: that setting doesn't exist or is turned off on $REPO, or this login can't see the repo (gh repo view $REPO)" ;;
     *"HTTP 403"*) echo "this login isn't allowed to do that: it needs admin rights on $REPO (gh auth status)" ;;
+    *"HTTP 422"*) echo "GitHub refused what this script sent, for the reason it gives above. Report this: it is a bug in release/setup-github.sh, or GitHub's rules changed" ;;
     *"error connecting"*|*"dial tcp"*|*"no such host"*|*"timeout"*) echo "gh couldn't reach GitHub: check the network" ;;
     *) echo "GitHub gave an answer this script doesn't know (above)" ;;
   esac
@@ -145,13 +160,12 @@ if [ "$MODE" = check ]; then
   got=""
   [ -z "$id" ] || got=$(read_gh api "repos/$REPO/rulesets/$id" --jq '"\(.enforcement) \([.rules[].type] | sort | join(",")) \([.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | sort | join(","))"')
   if [ "$got" = "$want" ]; then ok "main: PRs only, $REQUIRED_CHECKS passing, no force-push or deletion"; else bad "main's ruleset (${got:-none}; want $want): bash release/setup-github.sh sets it"; fi
-  step "looking up the GitHub Actions app's id"
-  app=$(read_gh api /apps/github-actions --jq .id)
   step "reading the $TAG_RULESET ruleset"
   tid=$(read_gh api "repos/$REPO/rulesets" --jq "[.[] | select(.target == \"tag\" and .name == \"$TAG_RULESET\") | .id][0] // empty")
   got=""
-  [ -z "$tid" ] || got=$(read_gh api "repos/$REPO/rulesets/$tid" --jq '"\(.enforcement) \([.rules[].type] | sort | join(",")) \([.bypass_actors[] | "\(.actor_type):\(.actor_id)"] | sort | join(","))"')
-  if [[ "$got" == active\ * ]] && [[ ",${got#* }" == *,creation* ]] && [[ "$got" == *update* ]] && [[ "$got" == *deletion* ]] && [[ ",${got##* }," == *",Integration:$app,"* ]]; then ok "v* tags: made, moved or deleted only by admins and GitHub Actions"; else bad "the $TAG_RULESET ruleset (${got:-none}; want creation, update and deletion of v* tags limited, GitHub Actions ($app) allowed): bash release/setup-github.sh sets it"; fi
+  [ -z "$tid" ] || got=$(read_gh api "repos/$REPO/rulesets/$tid" --jq '"\(.enforcement) \([.rules[].type] | sort | join(","))"')
+  rules=",${got#* },"
+  if [[ "$got" == active\ * ]] && [[ "$rules" == *,update,* ]] && [[ "$rules" == *,deletion,* ]] && [[ "$rules" == *,non_fast_forward,* ]] && [[ "$rules" != *,creation,* ]]; then ok "v* tags: anyone who may push makes one; only admins move or delete it"; else bad "the $TAG_RULESET ruleset (${got:-none}; want active, update, deletion and non_fast_forward of v* tags limited, creation not): bash release/setup-github.sh sets it"; fi
   if [ "$PROBLEMS" -eq 0 ]; then echo "GitHub: everything the release run needs is there."; exit 0; fi
   REPORTED=1
   echo "GitHub: $PROBLEMS missing or different (above). Nothing was changed." >&2
@@ -240,23 +254,21 @@ else
   try gh api -X POST "repos/$REPO/rulesets" --input - <<< "$body" > /dev/null
 fi
 echo "set main: PRs only, $REQUIRED_CHECKS passing, no force-push or deletion"
-step "looking up the GitHub Actions app's id"
-app=$(gh_run gh api /apps/github-actions --jq .id) || fail "GitHub wouldn't show the GitHub Actions app (its message is above): $(why_gh); then run this again."
-[[ "$app" =~ ^[0-9]+$ ]] || fail "GitHub gave \"$app\" as the GitHub Actions app's id, not a number. Report this: it is a bug in release/setup-github.sh, or GitHub's answer changed."
 step "reading the $TAG_RULESET ruleset"
 tid=$(gh_run gh api "repos/$REPO/rulesets" --jq "[.[] | select(.target == \"tag\" and .name == \"$TAG_RULESET\") | .id][0] // empty") ||
   fail "GitHub wouldn't list the repo's rulesets (its message is above): $(why_gh); then run this again."
-# A new one: the repo admin role (5) may bypass it, as GitHub's own form makes it. One there keeps its rules, tags and
-# bypass list, and gains what is missing.
+# A new one: the repo admin role (5) may bypass it, as GitHub's own form makes it. One there keeps its tags, bypass list
+# and other rules, gains what is missing, and loses a creation rule: release-on-merge.yml makes the tag with the
+# workflow token. (update takes no parameters here: they are optional, and only for branches.)
 current='{"rules":[],"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]}'
 if [ -n "$tid" ]; then current=$(gh_run gh api "repos/$REPO/rulesets/$tid") || fail "GitHub wouldn't show ruleset $tid (its message is above): $(why_gh); then run this again."; fi
-body=$(jq --arg name "$TAG_RULESET" --argjson app "$app" '
-  [{type:"creation"},{type:"update",parameters:{update_allows_fetch_and_merge:false}},{type:"deletion"},{type:"non_fast_forward"}] as $want
-  | (.rules // []) as $have | (.bypass_actors // []) as $by
+body=$(jq --arg name "$TAG_RULESET" '
+  [{type:"update"},{type:"deletion"},{type:"non_fast_forward"}] as $want
+  | [(.rules // [])[] | select(.type != "creation")] as $have
   | {name:$name, target:"tag", enforcement:"active",
      conditions:{ref_name:{include:(((.conditions.ref_name.include // []) + ["refs/tags/v*"]) | unique), exclude:(.conditions.ref_name.exclude // [])}},
      rules:($have + [$want[] | select(.type as $t | ($have | map(.type) | index($t)) == null)]),
-     bypass_actors:([$by[] | {actor_id, actor_type, bypass_mode}] + (if any($by[]; .actor_type == "Integration" and .actor_id == $app) then [] else [{actor_id:$app, actor_type:"Integration", bypass_mode:"always"}] end))}' <<< "$current") ||
+     bypass_actors:[(.bypass_actors // [])[] | {actor_id, actor_type, bypass_mode}]}' <<< "$current") ||
   fail "the tag ruleset's JSON couldn't be built from what GitHub returned. Report this: it is a bug in release/setup-github.sh, or GitHub's answer changed."
 if [ -z "$tid" ]; then
   step "creating the $TAG_RULESET ruleset"
@@ -264,10 +276,14 @@ if [ -z "$tid" ]; then
 elif jq -e --argjson b "$body" '{enforcement, conditions, rules, bypass_actors: [.bypass_actors[] | {actor_id, actor_type, bypass_mode}]} == ($b | {enforcement, conditions, rules, bypass_actors})' <<< "$current" > /dev/null; then
   echo "the $TAG_RULESET ruleset is set already"
 else
-  step "updating the $TAG_RULESET ruleset $tid: GitHub Actions ($app) may make v* tags, beside what it had"
+  if jq -e 'any(.rules[]?; .type == "creation")' <<< "$current" > /dev/null; then
+    step "updating the $TAG_RULESET ruleset $tid: removing its creation rule, so release-on-merge.yml can make v* tags"
+  else
+    step "updating the $TAG_RULESET ruleset $tid: v* tags never moved or deleted but by admins"
+  fi
   try gh api -X PUT "repos/$REPO/rulesets/$tid" --input - <<< "$body" > /dev/null
 fi
-echo "set v* tags: made, moved or deleted only by admins and GitHub Actions"
+echo "set v* tags: anyone who may push makes one; only admins move or delete it"
 step "making the workflows' default token read-only"
 try gh api -X PUT "repos/$REPO/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false > /dev/null
 echo "set workflow tokens: read-only unless a workflow asks for more"
