@@ -250,8 +250,10 @@ export const APP = {
   "app.fix.login-items": { kind: "fix", text: "On {mac}, open System Settings, General, Login Items & Extensions, and turn on Taskbox under App Background Activity. macOS asks for an admin's name and password once.", app: true },
   "app.remove.background-left": { kind: "fix", text: "taskbox's background process ({why}): turn it off in System Settings, General, Login Items", app: true },
   "app.remove.key-left": { kind: "bug", text: "a Secure Enclave key of taskbox's ({hash}) is still on this Mac: choose Remove… again, and if it stays, this is {BUG}", app: true },
+  "app.remove.key-stuck": { kind: "fix", text: "a Secure Enclave key of taskbox's ({hash}) is still on this Mac: macOS's sc_auth hadn't deleted it after {seconds} seconds, so Remove went on without it. To delete it, run sc_auth delete-ctk-identity -h {hash}", app: true },
   "app.remove.key": { kind: "label", text: "taskbox's Secure Enclave key on this Mac", app: true },
   "app.remove.keys": { kind: "label", text: "taskbox's Secure Enclave keys on this Mac", app: true },
+  "app.remove.person-key-unanswered": { kind: "fix", text: "this Mac's taskbox approval key, in the keychain: macOS asked for Touch ID or the password to delete it, and no answer came within {minutes} minutes, so Remove went on without it. It does nothing without taskbox, and installing taskbox again uses it", app: true },
   "app.remove.person-key-kept": { kind: "fix", text: "this Mac's taskbox approval key, in the keychain, because Touch ID or the password wasn't given: it does nothing without taskbox, and installing taskbox again uses it", app: true },
   "app.remove.admin-title": { kind: "label", text: "Removing taskbox needs an admin", app: true },
   "app.remove.admin-why": {
