@@ -611,6 +611,11 @@ func PeerHeadline(p *Machine, f *Facts, now int64) *Headline {
 		}
 		return &Headline{Word: "Offline", Detail: say(id, "mac", p.Name), Since: ptr(since)}
 	case "not-answering":
+		// The network lists it online and its address answers, but connects to taskbox's port keep timing out:
+		// something between the Macs blocks it.
+		if port, ok := f.Network.Blocked[p.ID]; ok {
+			return &Headline{Word: "Needs you", Detail: say("mac.port-blocked", "mac", p.Name, "port", strconv.FormatInt(port, 10)), Since: ptr(since)}
+		}
 		// The line is short enough for the menu: which account to log in as, and where. The whole reason is More.
 		who := ""
 		disk := false
