@@ -2,7 +2,7 @@
 // nowhere else, the repo named once (release/appcast.ts REPO), docs that name only commands that exist, and every
 // script failing loudly and cleaning up.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FEED, REPO } from "../release/appcast.ts";
 import { CHANNEL, NAMESPACE } from "../release/channel.ts";
@@ -11,7 +11,14 @@ import { repin } from "../scripts/pin-images.ts";
 const ROOT = join(import.meta.dir, "..");
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
 // The tree as checked out, without git (a VM's copy has none): what is built, fetched or installed is left out.
-const tracked = [...new Bun.Glob("**/*").scanSync({ cwd: ROOT, dot: true })].filter((f) => !/(^|\/)(node_modules|\.git|build|build\.noindex|\.build)(\/|$)/.test(f)).sort();
+const SKIP = new Set(["node_modules", ".git", "build", "build.noindex", ".build"]);
+const walk = (dir: string): string[] =>
+  readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    return SKIP.has(e.name) ? [] : e.isDirectory() ? walk(rel) : [rel];
+  });
+// Pruned, never scanned: parallel tests create and delete temp folders under node_modules/.cache, and a scan into them throws ENOENT.
+const tracked = walk("").sort();
 test("the tree is read", () => expect(tracked).toContain("versions.json"));
 type Pin = { version?: string; url?: string; sha256?: string };
 type Image = { tag: string; image: string };
