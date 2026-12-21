@@ -10,7 +10,7 @@
 # Nothing is installed on MAC but the image's SIP-on copy, which it keeps as a local VM.
 # MAC, the Mac's name as taskbox status shows it, is asked for once and kept in ~/.config/taskbox/selftest.
 # CANDIDATE_PKG=FILE tries a local build's pkg (app/build.sh, release/pkg.sh) in the draft's place; unsigned, the
-# Developer ID checks are left to a candidate's run.
+# Developer ID checks are left to a candidate's run. MODES picks some of fresh, upgrade, helper and person.
 set -u
 USAGE="Type release/selftest.sh VERSION, with VERSION the candidate's, like 4.0.0-rc.7."
 VERSION=${1:-}
@@ -54,7 +54,7 @@ trap '/bin/rm -rf "$WORK"' EXIT
   if [ -n "${CANDIDATE_PKG:-}" ]; then
     case "$CANDIDATE_PKG" in */Taskbox-v"$VERSION".pkg) ;; *) echo "selftest v$VERSION: failed: CANDIDATE_PKG must be a Taskbox-v$VERSION.pkg"; exit 1 ;; esac
     /bin/rm -f "$WORK/kit/app/candidate/"*.pkg && /bin/cp "$CANDIDATE_PKG" "$WORK/kit/app/candidate/" || exit 1
-    /usr/sbin/pkgutil --check-signature "$CANDIDATE_PKG" > /dev/null 2>&1 || : > "$WORK/kit/unsigned"
+    /usr/sbin/pkgutil --check-signature "$CANDIDATE_PKG" > /dev/null 2>&1 || : > "$WORK/kit/app/unsigned"
     echo "done: the candidate is the local build $CANDIDATE_PKG"
   fi
   # The approval probe: the app's own PersonKey.swift and what it uses, with the copy table's words (Copy.swift,
@@ -75,13 +75,13 @@ trap '/bin/rm -rf "$WORK"' EXIT
   (cd "$REPO" && bun --no-install "$HERE/selftest-person.ts" text "$AT") > "$WORK/kit/person/text" || { echo "selftest v$VERSION: failed: the proof text wasn't made"; exit 1; }
   /bin/cp "$HERE/selftest-mac.sh" "$HERE/selftest-guest.sh" "$HERE/selftest-sip.sh" "$HERE/selftest-person.sh" "$HERE/selftest-keys.swift" "$HERE/selftest-allow.swift" "$WORK/kit/"
   echo "done: the kit is ready; taskbox sends it to $MAC as a host job"
-  "$TASKBOX" run --kind host --on "$MAC" --source "$WORK/kit" --out "$WORK/out" -- /bin/sh selftest-mac.sh "$IMAGE"
+  "$TASKBOX" run --kind host --on "$MAC" --source "$WORK/kit" --out "$WORK/out" -- /bin/sh -c 'MODES=$1 exec /bin/sh selftest-mac.sh "$2"' sh "${MODES:-}" "$IMAGE"
   code=$?
   [ -d "$WORK/out" ] && /bin/cp -R "$WORK/out/." "$LOG_DIR/" && echo "the scenarios' logs, and what each VM knew about taskbox: $LOG_DIR"
   if [ -s "$WORK/out/person/sig" ]; then
     echo "checking the approval with a real agent ..."
     (cd "$REPO" && bun --no-install "$HERE/selftest-person.ts" check "$AT" "$(/bin/cat "$WORK/out/person/pub")" "$WORK/out/person/sig") || code=1
-  elif [ $code -eq 0 ]; then
+  elif [ $code -eq 0 ] && case " ${MODES:-person} " in *" person "*) true ;; *) false ;; esac; then
     echo "failed: no approval came back from $MAC"
     code=1
   fi

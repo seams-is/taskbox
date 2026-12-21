@@ -10,6 +10,7 @@
 #            the helper allowed in Login Items and answering, then another binary in its place refused by
 #            macOS (its spawn constraint), taskbox saying so, and the helper back once the pkg is installed again
 # The pkgs are the release run's own, Developer ID signed and notarized; the guest checks that too.
+# Each mode runs in a copy of the image with SIP on (selftest-sip.sh), as Macs in use have it.
 # Every step prints done or failed; a failed step prints what to do and the end of its log. The last line
 # is "selftest MODE: passed" or "selftest MODE: failed".
 set -u
@@ -179,7 +180,12 @@ removed_all() {
   done
   /usr/sbin/pkgutil --pkg-info is.seams.taskbox > /dev/null 2>&1 && { echo "the installer still records is.seams.taskbox"; ok=1; }
   /bin/launchctl print "gui/$(/usr/bin/id -u)/is.seams.taskbox.agent" > /dev/null 2>&1 && { echo "launchd still has is.seams.taskbox.agent"; ok=1; }
-  /bin/ls "$HOME/.Trash" | /usr/bin/grep -q '^Taskbox' || { echo "Taskbox.app isn't in the Trash"; ok=1; }
+  # With SIP on, macOS keeps the Trash from being listed (privacy), so the report's word stands for it then.
+  if /bin/ls "$HOME/.Trash" > /dev/null 2>&1; then
+    /bin/ls "$HOME/.Trash" | /usr/bin/grep -q '^Taskbox' || { echo "Taskbox.app isn't in the Trash"; ok=1; }
+  else
+    /usr/bin/grep -q '^- Taskbox.app (in the Trash)$' "$LOGS/removed.txt" || { echo "the report doesn't say Taskbox.app went to the Trash"; ok=1; }
+  fi
   /usr/bin/grep -q '^- Softnet' "$LOGS/removed.txt" || { echo "the report doesn't name Softnet"; ok=1; }
   /usr/bin/grep -q '^Not removed' "$LOGS/removed.txt" && ok=1
   [ $ok -eq 0 ] && echo "Remove took away the app, the agent, the CLI link, Softnet, the account record, the receipt and this account's files"
@@ -311,9 +317,9 @@ FAILED=0
 FIX_BUG="This is a bug in the release: fix it and build a new candidate."
 CAND_PKG=$(/bin/ls "$KIT"/app/candidate/Taskbox-v*.pkg)
 HELPER="$APP/Contents/Helpers/taskbox-host"
-# A release candidate's pkg is signed; a local build's isn't (release/selftest.sh marks the kit "unsigned").
+# A release candidate's pkg is signed; a local build's isn't (release/selftest.sh marks it, app/unsigned).
 CANDIDATE_SIGNED=1
-[ -e "$KIT/unsigned" ] && CANDIDATE_SIGNED=0
+[ -e "$KIT/app/unsigned" ] && CANDIDATE_SIGNED=0
 candidate_trusted() {
   if [ $CANDIDATE_SIGNED = 0 ]; then echo "a local build's pkg, unsigned: Developer ID and notarization are left to a candidate's run"; return 0; fi
   pkg_trusted "$CAND_PKG"
@@ -338,7 +344,7 @@ fresh)
 upgrade)
   say "selftest upgrade: candidate v$CANDIDATE, from the app v$APPFROM"
   say "scenario 2: the candidate's pkg over v$APPFROM"
-  if step install-app "v$APPFROM's pkg didn't install and set up in this VM: check the base image (its user must be logged in, with sudo without a password)." app_install; then
+  if step install-app "v$APPFROM's pkg didn't install and set up in this VM. What the VM knew about taskbox is kept with the self-test's logs (upgrade/vm)." app_install; then
     app_snapshot > "$LOGS/app.before"
     if step update "$FIX_BUG" app_update; then
       say "scenario 4: the basic commands, after the update"

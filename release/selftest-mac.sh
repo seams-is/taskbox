@@ -135,9 +135,11 @@ gone() {
   RUN_PID=""
 }
 
-# 3. One fresh VM per mode, from the pinned image (the helper's from its SIP-on copy, selftest-sip.sh); each
-# deleted before the next. person makes its own (selftest-person.sh), under the same lease.
+# 3. One fresh VM per mode, from the pinned image's SIP-on copy (selftest-sip.sh): the image comes with SIP off, and
+# Macs in use have it on.
+# Each VM is deleted before the next. person makes its own from the image (selftest-person.sh), under the same lease.
 result=0
+SIP=""
 for mode in $MODES; do
   if [ $mode = person ]; then
     VM="taskbox-selftest-$(/bin/date +%s)-$$-person"
@@ -147,10 +149,8 @@ for mode in $MODES; do
     VM=""
     continue
   fi
-  from=$IMAGE
-  if [ $mode = helper ]; then
-    from=$(/bin/bash "$KIT/selftest-sip.sh" "$IMAGE" "$TART") || { echo "failed: the SIP-on copy of $IMAGE couldn't be made (above)"; result=1; continue; }
-  fi
+  [ -n "$SIP" ] || SIP=$(/bin/bash "$KIT/selftest-sip.sh" "$IMAGE" "$TART") || { echo "failed: the SIP-on copy of $IMAGE couldn't be made (above)"; exit 1; }
+  from=$SIP
   VM="taskbox-selftest-$(/bin/date +%s)-$$-$mode"
   echo "$mode: cloning $from"
   "$TART" clone "$from" "$VM" || { echo "failed: Tart couldn't clone $from. Check that the Mac can pull it."; exit 1; }
