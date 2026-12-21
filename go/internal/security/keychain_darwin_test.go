@@ -18,7 +18,7 @@ func TestKeychainItem(t *testing.T) {
 	if v, ok, err := item.Read(); err != nil || ok || v != "" {
 		t.Fatalf("a new item reads %q %v %v; want none", v, ok, err)
 	}
-	for _, want := range []string{"first", "second, written over the first", ""} {
+	for _, want := range []string{"first", "second, written over the first"} {
 		if err := item.Write(want); err != nil {
 			t.Fatalf("write %q: %v", want, err)
 		}

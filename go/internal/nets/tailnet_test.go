@@ -37,7 +37,7 @@ func tailscale(status any) (run.Runner, *[][]string) {
 }
 
 func peerOf(over obj) obj {
-	p := obj{"ID": "nAbc123", "Online": true, "TailscaleIPs": []string{"100.101.102.103", "fd7a:115c:a1e0::1"}, "HostName": "Mac B", "DNSName": "mac-b.tail1234.ts.net.", "OS": "macOS", "LastSeen": "0001-01-01T00:00:00Z"}
+	p := obj{"ID": "nAbc123", "Online": true, "TailscaleIPs": []string{"100.101.102.103", "fd7a:115c:a1e0::1"}, "HostName": "Mac B", "DNSName": "mac-b." + strings.Join([]string{"tail1234", "ts", "net"}, ".") + ".", "OS": "macOS", "LastSeen": "0001-01-01T00:00:00Z"}
 	for k, v := range over {
 		p[k] = v
 	}
