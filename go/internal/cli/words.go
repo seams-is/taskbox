@@ -690,3 +690,15 @@ func normalize(p string) string {
 	}
 	return c
 }
+
+// CheckLines is taskbox check's lines as the background process words them (for taskbox report and the checks op).
+func CheckLines(name string, failing []string, offered []engine.OfferRow, fileVault bool, stuck []string) []string {
+	return checkLines(name, failing, offered, fileVault, where{}, stuck)
+}
+
+// VMLines is taskbox vm list's lines, from the vms as JSON.
+func VMLines(name string, vms []byte) []string {
+	var v []vmLine
+	json.Unmarshal(vms, &v)
+	return vmLines(name, v)
+}

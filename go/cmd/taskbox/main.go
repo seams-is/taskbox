@@ -1,8 +1,8 @@
 //go:build darwin
 
 // taskbox in Go: the command line (go/internal/cli), joined to this Mac as bin.ts joins it. Stage 2 of the port
-// from TypeScript: the background process (taskbox agent run) stays the TypeScript build's until stage 3, and
-// this binary isn't shipped until it has both. It speaks the same socket protocol as the TypeScript CLI.
+// from TypeScript: taskbox agent run is the background process in Go (go/internal/service), and this binary isn't
+// shipped until it has the work executors too. It speaks the same socket protocol as the TypeScript CLI.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/seams-is/taskbox/go/internal/copy"
 	"github.com/seams-is/taskbox/go/internal/js"
 	"github.com/seams-is/taskbox/go/internal/security"
+	"github.com/seams-is/taskbox/go/internal/service"
 	"github.com/seams-is/taskbox/go/internal/shell"
 )
 
@@ -74,8 +75,7 @@ func main() {
 		}
 	}
 	if len(argv) >= 2 && argv[0] == "agent" && argv[1] == "run" {
-		fmt.Fprintln(os.Stderr, copy.Say("bin.no-agent"))
-		os.Exit(1)
+		os.Exit(service.RunAgent(exe, version))
 	}
 	os.Exit(cli.Main(argv, realIO(home, exe)))
 }

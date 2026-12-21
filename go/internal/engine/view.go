@@ -906,3 +906,10 @@ func QuitEnds(m *Model) []string {
 	}
 	return out
 }
+
+// ProgressOf is an open item's progress as every Mac is told it (the view's items row and the status answer's).
+func ProgressOf(i *Item) StatusItem {
+	var row StatusItem
+	progressOf(i, &row)
+	return row
+}

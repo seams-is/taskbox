@@ -261,6 +261,7 @@ type Sent struct {
 	OK                          bool
 	Key                         string
 	Body                        Body
+	Raw                         json.RawMessage // Body as it came, keys in order
 	Why, Code                   string
 	Unreached, Unsigned, Unsent bool
 }
@@ -473,7 +474,7 @@ func (ps *Peers) Send(p, kind string, body any, to string) Sent {
 		}
 		return Sent{Why: why, Code: code}
 	}
-	return Sent{OK: true, Key: o.Key, Body: b}
+	return Sent{OK: true, Key: o.Key, Body: b, Raw: o.M.Body}
 }
 
 // AnswerOf reads a paired Mac's signed answer to env (an upload or outputs request) as ok or its reason.
@@ -773,7 +774,7 @@ func (ps *Peers) ReceiveUpload(raw json.RawMessage, body io.Reader) any {
 	if in == nil {
 		return r.say(js.Obj{{K: "refused", V: why}}, "")
 	}
-	if err := Await(ps.a.l, func() error { return in.Stream(body) }); err != nil {
+	if err := Outside(ps.a.l, func() error { return in.Stream(body) }); err != nil {
 		in.Abort()
 		return r.say(js.Obj{{K: "refused", V: copy.Say("peer.code-stopped", "why", err.Error())}}, "")
 	}
@@ -1522,4 +1523,22 @@ var (
 // HostOf is an address's host part.
 func HostOf(address string) string {
 	return hostPort.ReplaceAllString(hostBracket.ReplaceAllString(address, "$1"), "$1")
+}
+
+// BodyOf reads a JSON object as raw fields (empty for anything else).
+func BodyOf(raw json.RawMessage) Body { return bodyOf(raw) }
+
+// OrderedObject reads a JSON object keeping its keys in order, each value raw.
+func OrderedObject(b []byte) (js.Obj, bool) { return orderedObject(b) }
+
+// Obj is the OpResult as the socket and the bridge write it.
+func (r OpResult) Obj() js.Obj {
+	if r.OK {
+		return js.Obj{{K: "ok", V: true}, {K: "body", V: r.Body}}
+	}
+	o := optS(js.Obj{{K: "ok", V: false}, {K: "why", V: r.Why}}, "code", r.Code)
+	if r.Unreached {
+		o = append(o, js.KV{K: "unreached", V: true})
+	}
+	return o
 }

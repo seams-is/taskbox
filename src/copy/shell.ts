@@ -70,7 +70,6 @@ export const SHELL = {
   "bin.broke-off": { kind: "bug", text: "taskbox's answer broke off ({why}). This is {BUG}; taskbox log shows what the background process said." },
   "bin.no-answer": { kind: "fix", text: "Taskbox opened, but taskbox didn't answer in 30 s. Taskbox's menu says why; its log is {log}." },
   // The Go port's command line, before it has the background process too (go/cmd/taskbox): never shipped so.
-  "bin.no-agent": { kind: "bug", text: "this taskbox is the command line only: it has no background process to run. This is {BUG}." },
   // Running a program (run.ts): a caller's mistake, never a person's.
   "run.full-path": { kind: "bug", text: "a program is run by its full path. This is {BUG}." },
   "run.setting": { kind: "bug", text: "a setting taskbox doesn't pass on. This is {BUG}." },

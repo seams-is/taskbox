@@ -7,24 +7,34 @@
 // test's world stands still while the Go agent works, and goes on once the agent's loop is quiet: what settle() gives
 // a TypeScript agent. So the same tests, with the same expectations, pass for both.
 import { afterAll, mock } from "bun:test";
-import { appendFileSync, closeSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, constants, mkdtempSync, openSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { machineId } from "../src/engine/index.ts";
 import * as real from "../src/shell/agent.ts";
 import type { AgentDeps } from "../src/shell/agent.ts";
+import * as svc from "../src/shell/service.ts";
+import type { ShellParts } from "../src/shell/service.ts";
+import { PEER_PORT } from "../src/shell/wire.ts";
 import type { Executor, ExecutorCtx } from "../src/shell/effects.ts";
 import { onLog } from "../src/shell/work/folder.ts";
 
 const bin = process.env.TASKBOX_GO_AGENT;
-// The TypeScript class, held before the mock puts GoAgent in its place (real.Agent is a live binding).
-const TsAgent = real.Agent;
 const live = new Set<Proc>();
-const counts = { go: 0, bun: 0 };
+// go: agents a test made; shells: whole background processes (service.ts startShell), each a Go agent too.
+const counts = { go: 0, shells: 0 };
 // TASKBOX_GO_AGENT_ERRS: a folder for each Go agent's stderr (a hang's dump goes there on SIGUSR1)
 const errs = process.env.TASKBOX_GO_AGENT_ERRS;
 let procs = 0;
 
+// TASKBOX_GO_AGENT_MIXED: Bun and Go Macs side by side (mixed-pairing.test.ts). Only the background processes of the
+// Macs the test names in globalThis.taskboxGoMacs are Go; every other Mac is Bun's own, its Agent too.
+const mixed = process.env.TASKBOX_GO_AGENT_MIXED === "1";
+
 if (bin) {
-  mock.module(join(import.meta.dir, "..", "src", "shell", "agent.ts"), () => ({ ...real, Agent: GoAgent }));
+  if (!mixed) mock.module(join(import.meta.dir, "..", "src", "shell", "agent.ts"), () => ({ ...real, Agent: GoAgent }));
+  const bunStart = svc.startShell; // taken before the mock below puts pick in its place, in svc too
+  const pick = async (p: ShellParts) => (!mixed || (globalThis as { taskboxGoMacs?: Set<string> }).taskboxGoMacs?.has(await p.host.name()) ? goStartShell(p) : bunStart(p));
+  mock.module(join(import.meta.dir, "..", "src", "shell", "service.ts"), () => ({ ...svc, startShell: pick }));
   afterAll(() => {
     for (const p of live) p.close();
     if (process.env.TASKBOX_GO_AGENT_COUNT) appendFileSync(process.env.TASKBOX_GO_AGENT_COUNT, `${JSON.stringify(counts)}\n`);
@@ -54,6 +64,9 @@ class Proc {
   private execs = "";
   private inSync: number[] = [];
   private hasNow = "";
+  private sentNow = 0;
+  private nb?: number;
+  private poller?: ReturnType<typeof setInterval>;
   closed = false;
 
   constructor(private g: GoAgent) {
@@ -66,11 +79,54 @@ class Proc {
     live.add(this);
   }
 
+  // A whole background process also hears from the world outside the test's calls: its socket and its listeners,
+  // which run its loop and call the test with no call of the test's under way. While this thread isn't reading,
+  // its own end is read without waiting, a millisecond at a time; the clock's moves go across with it.
+  poll(): void {
+    if (this.poller) return;
+    this.nb = openSync(join(this.dir, "req"), constants.O_RDONLY | constants.O_NONBLOCK);
+    this.poller = setInterval(() => this.drain(), 1);
+  }
+
+  private drain(): void {
+    if (this.closed) return;
+    const now = this.g.d.clock.now();
+    const l: Record<string, unknown> = { t: "now", now };
+    if (this.extras(l) || now !== this.sentNow) {
+      this.sentNow = now;
+      const b = Buffer.from(`${JSON.stringify(l)}\n`);
+      for (let at = 0; at < b.length; ) at += writeSync(this.ans, b, at);
+    }
+    let any = false;
+    for (;;) {
+      const nl = this.buf.indexOf(10);
+      if (nl >= 0) {
+        const l = this.buf.subarray(0, nl).toString("utf8");
+        this.buf = this.buf.subarray(nl + 1);
+        this.handle(JSON.parse(l) as Line);
+        any = true;
+        continue;
+      }
+      let n = 0;
+      try {
+        n = readSync(this.nb!, this.chunk, 0, this.chunk.length, null);
+      } catch (x) {
+        if ((x as { code?: string }).code === "EAGAIN") break;
+        throw x;
+      }
+      if (n === 0) break;
+      this.buf = Buffer.concat([this.buf, this.chunk.subarray(0, n)]);
+    }
+    if (any) this.settle();
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
     live.delete(this);
+    if (this.poller) clearInterval(this.poller);
     try {
+      if (this.nb !== undefined) closeSync(this.nb);
       closeSync(this.ans);
       closeSync(this.req);
     } catch {}
@@ -83,21 +139,36 @@ class Proc {
     // Made inside the answer to one of the agent's sync calls: the agent runs it there, as a nested call runs.
     if (l.t === "call" && this.inSync.length) l.in = this.inSync.at(-1);
     l.seq = ++this.sent;
-    l.now = this.g.d.clock.now();
-    // A test may change what executors the Mac has (d.executors) at any time: the agent hears it with the next line.
+    l.now = this.sentNow = this.g.d.clock.now();
+    this.extras(l);
+    const b = Buffer.from(`${JSON.stringify(l)}\n`);
+    for (let at = 0; at < b.length; ) at += writeSync(this.ans, b, at);
+  }
+
+  // What the agent was made with: only a change from it is sent again (a resend would undo what startShell wrapped).
+  sentDeps(has: string[], execs: unknown): void {
+    this.hasNow = has.join(",");
+    this.execs = JSON.stringify(execs);
+  }
+
+  // A test may change what executors the Mac has (d.executors), or what else it has, at any time: the agent hears
+  // it with the next line.
+  private extras(l: Record<string, unknown>): boolean {
     const execs = this.g.d.executors.map((x) => ({ name: x.name, handles: [...x.handles] }));
     const sig = JSON.stringify(execs);
+    let any = false;
     if (sig !== this.execs) {
       this.execs = sig;
       l.execs = execs;
+      any = true;
     }
     const has = this.g.has().join(",");
     if (has !== this.hasNow) {
       this.hasNow = has;
       l.has = this.g.has();
+      any = true;
     }
-    const b = Buffer.from(`${JSON.stringify(l)}\n`);
-    for (let at = 0; at < b.length; ) at += writeSync(this.ans, b, at);
+    return any;
   }
 
   private read(): Line {
@@ -255,15 +326,11 @@ export class GoAgent {
   private watchers = new Map<number, () => void>();
   readonly ctx!: ExecutorCtx;
 
-  constructor(readonly d: AgentDeps) {
-    // The whole background process (service.ts startShell, the e2e tests) needs the agent's ticker and peer hooks
-    // in this process: it keeps the TypeScript agent until service.ts is ported too, and the count says so. Only
-    // startShell gives an agent update (its Sparkle check); no test's own agent has one.
-    if (d.update !== undefined) {
-      counts.bun++;
-      // biome-ignore lint/correctness/noConstructorReturn: the TypeScript agent in this one's place
-      return new TsAgent(d) as unknown as GoAgent;
-    }
+  // parts: the whole background process's parts, when startShell made it (goStartShell).
+  constructor(
+    readonly d: AgentDeps,
+    readonly parts?: ShellParts,
+  ) {
     counts.go++;
     this.p = new Proc(this);
     this.ctx = {
@@ -277,10 +344,15 @@ export class GoAgent {
       report: (f) => void this.p.call("ctx.report", f),
       log: (l, level, attrs) => void this.p.call("ctx.log", l, level ?? "info", attrs ?? null),
     } as ExecutorCtx;
-    this.p.call("new", {
-      paths: d.paths, self: d.self, pid: process.pid, version: d.version, key: d.key.key, now: d.clock.now(), has: this.has(),
-      executors: d.executors.map((x) => ({ name: x.name, handles: [...x.handles] })),
-    });
+    if (!parts) this.p.call("new", this.setup());
+  }
+
+  setup() {
+    const d = this.d;
+    const has = this.has();
+    const executors = d.executors.map((x) => ({ name: x.name, handles: [...x.handles] }));
+    this.p.sentDeps(has, executors);
+    return { paths: d.paths, self: d.self, pid: process.pid, version: d.version, key: d.key.key, now: d.clock.now(), has, executors };
   }
 
   // The optional deps this Mac has now: a test may give one after the agent is made (Object.assign(agent.d, ...)).
@@ -330,6 +402,18 @@ export class GoAgent {
         return void onLog(a(0), () => queueMicrotask(() => this.p.closed || this.p.call("logWritten", a(0))));
       case "watched":
         return this.watchers.get(a(0))?.();
+      case "net.listen":
+        return this.parts!.networks[a(0)]!.listen();
+      case "net.reads": {
+        const n = this.parts!.networks[a(0)]!.reads?.();
+        return n === undefined || Number.isNaN(n) ? -1 : n;
+      }
+      case "b.read":
+        return this.parts!.binding.read() ?? null;
+      case "b.write":
+        return void this.parts!.binding.write(a(0));
+      case "b.machine":
+        return this.parts!.binding.machine();
     }
     throw new Error(`go-agent: the Go agent asked for ${fn} at once, which this harness doesn't serve`);
   }
@@ -390,8 +474,56 @@ export class GoAgent {
       }
       case "panicked":
         throw new Error(`go-agent: the Go agent hit a bug: ${a(0)}`);
+      case "shell.unregister":
+        return this.parts!.unregister();
+      case "restarter.init":
+        return this.parts!.restarter!.init();
     }
+    if (fn.startsWith("h.")) return this.hostFn(fn.slice(2), args);
     throw new Error(`go-agent: the Go agent asked for ${fn}, which this harness doesn't serve`);
+  }
+
+  // The setup host's calls (service.ts SetupHost), from the Go background process.
+  private async hostFn(fn: string, args: unknown[]): Promise<unknown> {
+    const h = this.parts!.host;
+    const a = (i: number) => args[i] as never;
+    switch (fn) {
+      case "macos":
+        return h.macos();
+      case "account":
+        return h.account();
+      case "accounts":
+        return h.accounts();
+      case "openUsers":
+        return h.openUsers();
+      case "accountGone":
+        return h.accountGone(a(0));
+      case "checks":
+        return h.checks(a(0));
+      case "tailscale":
+        return h.tailscale();
+      case "nearby":
+        return h.nearby!({ withoutTailscale: a(0) });
+      case "directAddress":
+        return h.directAddress?.() ?? "";
+      case "lan":
+        return h.lan?.() ?? "";
+      case "discover":
+        return h.discover?.(a(0));
+      case "undiscover":
+        return h.undiscover?.(a(0));
+      case "newTlsKey":
+        return h.newTlsKey!();
+      case "installTailscale":
+        return h.installTailscale!();
+      case "tools":
+        return h.tools(a(0));
+      case "github":
+        return h.github((r) => void this.p.call("h.progress", a(0), r.detail));
+      case "recheckPerson":
+        return h.recheckPerson?.();
+    }
+    throw new Error(`go-agent: the Go background process asked its host for ${fn}, which this harness doesn't serve`);
   }
 
   // --- The agent, as tests use it ---
@@ -460,6 +592,9 @@ export class GoAgent {
   restart = (by: string, now: boolean) => this.p.call("restart", by, now) as ReturnType<real.Agent["restart"]>;
   receive = (raw: unknown, from: string) => this.p.callAsync("receive", raw, from) as ReturnType<real.Agent["receive"]>;
   async receiveUpload(raw: unknown, body: AsyncIterable<Uint8Array>) {
+    // Go reads an upload's bytes as it reads a socket's (Outside): its loop is quiet meanwhile, so its calls are
+    // served as they come, not only while the test waits on it.
+    this.p.poll();
     const parts: Uint8Array[] = [];
     let why = "";
     try {
@@ -601,6 +736,11 @@ export class GoAgent {
       },
     };
   }
+  // The values a job's secrets hold, which the log cuts (a test sets them as a job's payload would).
+  get jobSecrets() {
+    const p = this.p;
+    return { set: (id: string, values: string[]) => void p.call("jobSecrets.set", id, values) };
+  }
   get exporter() {
     const p = this.p;
     return {
@@ -621,4 +761,30 @@ export class GoAgent {
       },
     };
   }
+}
+
+// startShell, with the Go background process (go/internal/service) in its place: the agent's deps are the test's
+// own, as a GoAgent's are, and its socket and its listeners for other Macs are real.
+async function goStartShell(p: ShellParts): Promise<Awaited<ReturnType<typeof svc.startShell>>> {
+  counts.shells++;
+  const name = await p.host.name();
+  const d = {
+    paths: p.paths, clock: p.clock, self: { id: machineId(p.key.key), name, uid: p.uid }, version: p.version ?? svc.SHELL_VERSION, key: p.key, host: p.host, transport: p.transport, executors: p.executors,
+    lifecycle: undefined as never, notify: (t: string) => p.log(`notice: ${t}`), log: p.log,
+    ...(p.person ? { person: p.person } : {}), ...(p.handover ? { handover: p.handover } : {}), ...(p.update ? { update: p.update } : {}), ...(p.about ? { about: p.about } : {}),
+    ...(p.restart ? { restart: p.restart } : {}), ...(p.restarter ? { restartDue: () => p.restarter!.restartDue() } : {}), ...(p.connect ? { connect: p.connect } : {}),
+  } as AgentDeps;
+  const g = new GoAgent(d, p);
+  // Whom each network allows and answers, read once: the tests' networks are loopback.
+  const candidates = (n: ShellParts["networks"][number]) => [...new Set(["127.0.0.1", "::1", ...n.listen()])];
+  const h = p.host as unknown as Record<string, unknown>;
+  const spec = {
+    networks: p.networks.map((n) => ({ allowed: candidates(n).filter((ip) => n.allows(ip)), answered: candidates(n).filter((ip) => (n.answers ?? n.allows)(ip)), tls: n.tls === true })),
+    ...(p.tls ? { tls: { key: p.tls.key, cert: p.tls.cert } } : {}),
+    peerPort: p.peerPort ?? PEER_PORT, uid: p.uid, name, callerWhy: p.caller(undefined) ?? null, restarter: p.restarter !== undefined,
+    hostHas: ["nearby", "dialDirect", "newTlsKey", "installTailscale"].filter((k) => h[k] !== undefined),
+  };
+  g.p.poll();
+  await g.p.callAsync("new-shell", g.setup(), spec);
+  return { agent: g as unknown as real.Agent, peerPort: () => (g.p.call("shell.port") as number) || undefined, stop: () => void g.p.call("shell.stop") };
 }

@@ -423,3 +423,6 @@ func (p *Pinned) Close() {
 
 // String is for logs: never the key.
 func (id *Identity) String() string { return fmt.Sprintf("tls identity %s", fingerprint(id.DER)[:16]) }
+
+// IdentityOf is a key and its certificate, PEM, as one identity: a test's, made by tls.ts.
+func IdentityOf(keyPEM, certPEM string) (*Identity, error) { return identityOf(keyPEM, certPEM) }

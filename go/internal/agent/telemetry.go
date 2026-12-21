@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"sort"
@@ -271,4 +272,55 @@ func StuckJobs(m *engine.Model, now int64, lastOutput func(id string) int64) []s
 	}
 	sort.Strings(out)
 	return out
+}
+
+// UnmarshalJSON reads what MarshalJSON writes: a paired Mac's about.
+func (c *counts) UnmarshalJSON(b []byte) error {
+	o, _ := orderedObject(b)
+	c.order, c.n = nil, map[string]int{}
+	for _, kv := range o {
+		var n int
+		json.Unmarshal(kv.V.(json.RawMessage), &n)
+		c.order = append(c.order, kv.K)
+		c.n[kv.K] = n
+	}
+	return nil
+}
+
+// UnmarshalJSON reads what MarshalJSON writes: a paired Mac's about.
+func (s *Snapshot) UnmarshalJSON(b []byte) error {
+	var w struct {
+		At, Start int64
+		Process   struct {
+			Pid            int
+			Uptime, Memory float64
+			CPU            CPU
+		}
+		App *struct {
+			At, Pid        int64
+			Uptime, Memory float64
+		}
+		Jobs struct {
+			Active    map[string]map[string]int
+			Ended     counts
+			Durations map[string]*Histogram
+			Errors    counts
+		}
+		Workers struct{ Available, Busy, Offline int }
+		Export  *ExportStatus
+	}
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	*s = Snapshot{At: w.At, Start: w.Start, App: w.App, Ended: &w.Jobs.Ended, Durations: w.Jobs.Durations, Errors: &w.Jobs.Errors, Export: w.Export, Active: map[string][3]int{}}
+	s.Process.Pid, s.Process.Uptime, s.Process.Memory, s.Process.CPU = w.Process.Pid, w.Process.Uptime, w.Process.Memory, w.Process.CPU
+	s.Workers.Available, s.Workers.Busy, s.Workers.Offline = w.Workers.Available, w.Workers.Busy, w.Workers.Offline
+	for k, by := range w.Jobs.Active {
+		var a [3]int
+		for i, st := range runStates {
+			a[i] = by[st]
+		}
+		s.Active[k] = a
+	}
+	return nil
 }

@@ -33,3 +33,6 @@ func IDsOf(raw []byte, selfID string) map[string]string {
 	}
 	return idsOf(m.Self.Name, &m.Peers, selfID)
 }
+
+// WarmUnwanted is why no warm VM should be there now, or "" (the engine's own rule, for hub.ts keepWarm).
+func WarmUnwanted(m *Model) string { return warmUnwanted(m) }

@@ -236,6 +236,13 @@ func (b *bridge) read(r io.Reader) {
 			}
 			b.mu.Unlock()
 			b.l.Go(func() { b.serve(m) })
+		case "now":
+			// The test's clock moved, or its deps changed, with nothing for this agent: what a socket's request
+			// reads as now, and what it has.
+			b.now.Store(m.Now)
+			if m.Execs != nil || m.Has != nil {
+				b.l.Go(func() { b.took(m) })
+			}
 		case "fire":
 			b.l.Go(func() {
 				b.took(m)
@@ -285,10 +292,42 @@ func ServeBridge(dir string) {
 	b = &bridge{l: &Loop{}, w: bufio.NewWriter(w), syncs: map[int64]chan inLine{}, waits: map[int64]*Future[inLine]{}, timers: map[int64]func(){}, closers: map[int64]func(){}, ins: map[int64]*Incoming{}, inline: make(chan inLine, 1024)}
 	b.l.Quiet = func() { b.write(js.Obj{{K: "t", V: "idle"}, {K: "seq", V: b.seq.Load()}}) }
 	b.l.Panicked = func(why string) {
+		fmt.Fprintln(os.Stderr, "go-agent: panicked:", why)
 		b.write(js.Obj{{K: "t", V: "call"}, {K: "id", V: b.next.Add(1)}, {K: "fn", V: "panicked"}, {K: "args", V: []any{why}}, {K: "sync", V: false}})
 	}
 	b.read(r)
 }
+
+// --- For a package above this one: the background process put together (service), served on the same pipes ---
+
+// Bridge is one test Mac's pipes.
+type Bridge = bridge
+
+// BridgeExt serves the calls a package above this one adds (handled), before this one's own.
+var BridgeExt func(b *Bridge, fn string, args []json.RawMessage) (v any, handled bool, err error)
+
+// Call asks the test, holding the loop, as the agent's deps do.
+func (b *bridge) Call(fn string, sync bool, args ...any) (json.RawMessage, error) {
+	v, err := b.call(fn, sync, args...)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func (b *bridge) Loop() *Loop { return b.l }
+
+// DepsOf is the deps the test's setup (new's argument) names, each part the test's own.
+func (b *bridge) DepsOf(raw json.RawMessage) (Deps, error) {
+	var s setup
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return Deps{}, err
+	}
+	return b.deps(s), nil
+}
+
+// SetAgent is the agent the test's calls act on.
+func (b *bridge) SetAgent(a *Agent) { b.a = a }
 
 // --- What the agent reads, from the test ---
 
@@ -718,6 +757,11 @@ func (b *bridge) dispatch(fn string, args []json.RawMessage) (v any, err error) 
 			err = fmt.Errorf("go-agent: %s panicked: %v\n%s", fn, x, debug.Stack())
 		}
 	}()
+	if BridgeExt != nil {
+		if v, ok, err := BridgeExt(b, fn, args); ok {
+			return v, err
+		}
+	}
 	a := b.a
 	if a == nil && fn != "new" {
 		return nil, errors.New("go-agent: no agent yet")
@@ -739,6 +783,9 @@ func (b *bridge) dispatch(fn string, args []json.RawMessage) (v any, err error) 
 		return nil, nil
 	case "turn":
 		a.Turn()
+		return nil, nil
+	case "jobSecrets.set":
+		a.jobSecrets = setValues(a.jobSecrets, arg[string](args, 0), arg[[]string](args, 1))
 		return nil, nil
 	case "readPeers":
 		a.Peers.ReadPeers()

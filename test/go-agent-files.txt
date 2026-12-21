@@ -42,3 +42,4 @@ status-size
 space
 work
 pair-grants
+socket-ops

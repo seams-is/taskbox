@@ -157,14 +157,17 @@ describe("taskbox log --since and --follow", () => {
       let code: number | undefined;
       const p = here.cli(["log", "box", "--follow"]).then((c) => void (code = c));
       await until(fm, "the first lines", () => here.out.includes("before"), 3_000);
-      const receive = box.agent.receive.bind(box.agent);
+      // The read held on its way, before that Mac answers it or after: here's own transport, whichever agent runs.
+      const t = here.agent.d.transport;
+      const post = t.post.bind(t);
       let open = false;
       let release!: () => void;
       const held = new Promise<void>((r) => (release = r));
-      spyOn(box.agent, "receive").mockImplementation(async (...a: Parameters<typeof receive>) => {
+      spyOn(t, "post").mockImplementation(async (...a: Parameters<typeof post>) => {
+        if ((JSON.parse(a[1].m) as { kind: string }).kind !== "read-log") return post(...a);
         open = true;
         if (when === "before") await held;
-        const r = await receive(...a);
+        const r = await post(...a);
         if (when === "after") await held;
         return r;
       });
@@ -219,9 +222,13 @@ describe("taskbox log --since and --follow", () => {
 describe("taskbox check MAC", () => {
   e2e("asks that Mac now rather than showing the last read, and says when it doesn't answer", async (fm) => {
     const { here, box } = await twoMacs(fm);
-    const read = spyOn(here.agent, "readPeer");
+    // Read now: a status read goes to that Mac while the command waits.
+    const t = here.agent.d.transport;
+    const post = t.post.bind(t);
+    const kinds: string[] = [];
+    spyOn(t, "post").mockImplementation(async (...a: Parameters<typeof post>) => (kinds.push((JSON.parse(a[1].m) as { kind: string }).kind), post(...a)));
     expect(await cli(fm, here, ["check", "box"])).toBe(0);
-    expect(read).toHaveBeenCalledWith(box.agent.model.self.id);
+    expect(kinds).toContain("status");
     expect(here.out.at(-1)).toBe("box: every check passes.");
     box.stop();
     expect(await cli(fm, here, ["check", "box"])).toBe(1);

@@ -241,7 +241,30 @@ func Marshal(v any) []byte {
 	if err := e.Encode(v); err != nil {
 		panic("js.Marshal: " + err.Error())
 	}
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+	return unescapeSeparators(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+}
+
+// unescapeSeparators writes U+2028 and U+2029 as they are, as JSON.stringify does: Go's encoder escapes them
+// always, for JSONP, whatever SetEscapeHTML says.
+func unescapeSeparators(b []byte) []byte {
+	if !bytes.Contains(b, []byte(`\u202`)) {
+		return b
+	}
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' || i+1 >= len(b) {
+			out = append(out, b[i])
+			continue
+		}
+		if i+5 < len(b) && string(b[i+1:i+5]) == "u202" && (b[i+5] == '8' || b[i+5] == '9') {
+			out = append(out, string(rune(0x2020+rune(b[i+5]-'0')))...)
+			i += 5
+			continue
+		}
+		out = append(out, b[i], b[i+1]) // an escape: the byte after the backslash is never the start of one
+		i++
+	}
+	return out
 }
 
 // Obj is an object whose keys keep the order they were put in, as a JavaScript object literal's do.

@@ -1045,6 +1045,7 @@ func (a *Agent) StopVM(vm string, by *engine.By) Said {
 type OpResult struct {
 	OK        bool
 	Body      Body
+	Raw       json.RawMessage // Body as it came, keys in order
 	Why       string
 	Code      string
 	Unreached bool
@@ -1077,7 +1078,7 @@ func (a *Agent) RemoteOp(peer, op string, body js.Obj, kind string) OpResult {
 		}
 		return OpResult{Why: r.Why, Code: r.Code, Unreached: r.Unreached}
 	}
-	return OpResult{OK: true, Body: r.Body}
+	return OpResult{OK: true, Body: r.Body, Raw: r.Raw}
 }
 
 func (a *Agent) older(peer, op string) OpResult {

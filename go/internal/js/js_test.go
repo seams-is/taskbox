@@ -44,3 +44,18 @@ func TestAsJavaScriptDoes(t *testing.T) {
 		t.Errorf("Marshal = %s", got)
 	}
 }
+
+// U+2028 and U+2029 as JSON.stringify writes them: as they are; an escaped backslash before "u2028" stays.
+func TestMarshalLineSeparators(t *testing.T) {
+	ls, ps, bs := string(rune(0x2028)), string(rune(0x2029)), `\`
+	for in, want := range map[string]string{
+		"a" + ls + "b" + ps + "c": `"a` + ls + "b" + ps + `c"`,
+		bs + "u2028":              `"` + bs + bs + `u2028"`,
+		bs + ls:                   `"` + bs + bs + ls + `"`,
+		"<&>":                     `"<&>"`,
+	} {
+		if got := string(Marshal(in)); got != want {
+			t.Errorf("Marshal(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
