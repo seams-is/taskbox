@@ -12,14 +12,18 @@
 #                                                in developer.apple.com, Identifiers: is.seams.taskbox with Keychain
 #                                                Sharing on; Profiles: Developer ID, for it; download the .provisionprofile
 # Sparkle's key is not here: it stays in your login Keychain, and you sign each release with release/publish.ts.
-# Settings: the release environment runs only from v* tags (no approval step: publishing the draft is the step);
+# Settings: the release environment runs only from main (release-on-merge.yml; no approval step: publishing the
+# draft is the step);
 # main takes changes only by PR, with CI passing, and is never force-pushed or deleted.
+# v* tags are made, moved or deleted only by the repo's admins and GitHub Actions (the release tags ruleset).
 set -euo pipefail
 # The repo: release/appcast.ts REPO (test/sources.test.ts keeps them the same).
 REPO=seams-is/taskbox
 # What the release run needs, and the checks main takes changes only with: the one list of each.
 SECRETS="DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER DEVELOPER_ID_PROFILE"
 REQUIRED_CHECKS="app compiled pr-check test typecheck"
+# The tag ruleset: v* tags made, moved or deleted only by the repo's admins and GitHub Actions (release-on-merge.yml).
+TAG_RULESET="release tags"
 MODE=set
 case "${1:-}" in
   "") ;;
@@ -132,7 +136,7 @@ if [ "$MODE" = check ]; then
   step "reading the repo's secrets (names only)"
   if grep -qx NAME_SEARCH <<< "$(read_gh secret list --repo "$REPO" --json name --jq '.[].name')"; then ok "NAME_SEARCH (private words the PR check blocks from this public repo)"; else bad "NAME_SEARCH, the private words the PR check blocks from this public repo: gh secret set NAME_SEARCH --repo $REPO < WORDS_FILE (one word a line)"; fi
   step "reading the release environment's rules"
-  if grep -qx 'tag v\*' <<< "$(read_gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')"; then ok "the release environment takes v* tags only"; else bad "the release environment's v* tag rule: bash release/setup-github.sh sets it"; fi
+  if [ "$(read_gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')" = "branch main" ]; then ok "the release environment takes main only"; else bad "the release environment's main-only rule: bash release/setup-github.sh sets it"; fi
   step "reading the workflows' default token"
   if [ "$(read_gh api "repos/$REPO/actions/permissions/workflow" --jq '"\(.default_workflow_permissions) \(.can_approve_pull_request_reviews)"')" = "read false" ]; then ok "workflow tokens read-only unless a workflow asks for more"; else bad "read-only workflow tokens: bash release/setup-github.sh sets them"; fi
   step "reading main's ruleset"
@@ -141,6 +145,13 @@ if [ "$MODE" = check ]; then
   got=""
   [ -z "$id" ] || got=$(read_gh api "repos/$REPO/rulesets/$id" --jq '"\(.enforcement) \([.rules[].type] | sort | join(",")) \([.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | sort | join(","))"')
   if [ "$got" = "$want" ]; then ok "main: PRs only, $REQUIRED_CHECKS passing, no force-push or deletion"; else bad "main's ruleset (${got:-none}; want $want): bash release/setup-github.sh sets it"; fi
+  step "looking up the GitHub Actions app's id"
+  app=$(read_gh api /apps/github-actions --jq .id)
+  step "reading the $TAG_RULESET ruleset"
+  tid=$(read_gh api "repos/$REPO/rulesets" --jq "[.[] | select(.target == \"tag\" and .name == \"$TAG_RULESET\") | .id][0] // empty")
+  got=""
+  [ -z "$tid" ] || got=$(read_gh api "repos/$REPO/rulesets/$tid" --jq '"\(.enforcement) \([.rules[].type] | sort | join(",")) \([.bypass_actors[] | "\(.actor_type):\(.actor_id)"] | sort | join(","))"')
+  if [[ "$got" == active\ * ]] && [[ ",${got#* }" == *,creation* ]] && [[ "$got" == *update* ]] && [[ "$got" == *deletion* ]] && [[ ",${got##* }," == *",Integration:$app,"* ]]; then ok "v* tags: made, moved or deleted only by admins and GitHub Actions"; else bad "the $TAG_RULESET ruleset (${got:-none}; want creation, update and deletion of v* tags limited, GitHub Actions ($app) allowed): bash release/setup-github.sh sets it"; fi
   if [ "$PROBLEMS" -eq 0 ]; then echo "GitHub: everything the release run needs is there."; exit 0; fi
   REPORTED=1
   echo "GitHub: $PROBLEMS missing or different (above). Nothing was changed." >&2
@@ -186,21 +197,27 @@ else
 fi
 
 echo "Settings."
-# The release environment: only from v* tags. No approval: the release run only leaves a draft, and publishing it
-# needs the Sparkle key on your Mac.
-step "setting the release environment: v* tags only, no approval step"
+# The release environment: only from main, where release-on-merge.yml runs. No approval: the release run only
+# leaves a draft, and publishing it needs the Sparkle key on your Mac.
+step "setting the release environment: main only, no approval step"
 try gh api -X PUT "repos/$REPO/environments/release" --input - > /dev/null <<EOF
 {"wait_timer":0,"reviewers":[],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
 EOF
-tag_only() {
-  local ids
-  step "making the $1 environment take v* tags only"
-  ids=$(gh_run gh api "repos/$REPO/environments/$1/deployment-branch-policies" --jq '.branch_policies[] | select(.type == "tag" and .name == "v*") | .id') ||
-    fail "GitHub wouldn't list the $1 environment's tag rules (its message is above): $(why_gh); then run this again."
-  if [ -n "$ids" ]; then echo "the $1 environment takes v* tags already"; else try gh api -X POST "repos/$REPO/environments/$1/deployment-branch-policies" -f name='v*' -f type=tag > /dev/null; fi
+main_only() {
+  local rules id type name
+  step "making the $1 environment take main only"
+  rules=$(gh_run gh api "repos/$REPO/environments/$1/deployment-branch-policies" --jq '.branch_policies[] | "\(.id) \(.type) \(.name)"') ||
+    fail "GitHub wouldn't list the $1 environment's rules (its message is above): $(why_gh); then run this again."
+  if grep -q ' branch main$' <<< "$rules"; then echo "the $1 environment takes main already"; else try gh api -X POST "repos/$REPO/environments/$1/deployment-branch-policies" -f name=main -f type=branch > /dev/null; fi
+  # Any other rule (the v* tags the release ran from before) goes.
+  while read -r id type name; do
+    [ -n "$id" ] && [ "$type $name" != "branch main" ] || continue
+    step "removing the $1 environment's $type rule $name"
+    try gh api -X DELETE "repos/$REPO/environments/$1/deployment-branch-policies/$id" > /dev/null
+  done <<< "$rules"
 }
-tag_only release
-echo "set the release environment: v* tags only, no approval step"
+main_only release
+echo "set the release environment: main only, no approval step"
 # main: PRs only, the CI checks passing, no force-push, no deletion.
 step "reading the repo's branch ruleset"
 id=$(gh_run gh api "repos/$REPO/rulesets" --jq '[.[] | select(.target == "branch") | .id][0] // empty') ||
@@ -223,6 +240,34 @@ else
   try gh api -X POST "repos/$REPO/rulesets" --input - <<< "$body" > /dev/null
 fi
 echo "set main: PRs only, $REQUIRED_CHECKS passing, no force-push or deletion"
+step "looking up the GitHub Actions app's id"
+app=$(gh_run gh api /apps/github-actions --jq .id) || fail "GitHub wouldn't show the GitHub Actions app (its message is above): $(why_gh); then run this again."
+[[ "$app" =~ ^[0-9]+$ ]] || fail "GitHub gave \"$app\" as the GitHub Actions app's id, not a number. Report this: it is a bug in release/setup-github.sh, or GitHub's answer changed."
+step "reading the $TAG_RULESET ruleset"
+tid=$(gh_run gh api "repos/$REPO/rulesets" --jq "[.[] | select(.target == \"tag\" and .name == \"$TAG_RULESET\") | .id][0] // empty") ||
+  fail "GitHub wouldn't list the repo's rulesets (its message is above): $(why_gh); then run this again."
+# A new one: the repo admin role (5) may bypass it, as GitHub's own form makes it. One there keeps its rules, tags and
+# bypass list, and gains what is missing.
+current='{"rules":[],"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]}'
+if [ -n "$tid" ]; then current=$(gh_run gh api "repos/$REPO/rulesets/$tid") || fail "GitHub wouldn't show ruleset $tid (its message is above): $(why_gh); then run this again."; fi
+body=$(jq --arg name "$TAG_RULESET" --argjson app "$app" '
+  [{type:"creation"},{type:"update",parameters:{update_allows_fetch_and_merge:false}},{type:"deletion"},{type:"non_fast_forward"}] as $want
+  | (.rules // []) as $have | (.bypass_actors // []) as $by
+  | {name:$name, target:"tag", enforcement:"active",
+     conditions:{ref_name:{include:(((.conditions.ref_name.include // []) + ["refs/tags/v*"]) | unique), exclude:(.conditions.ref_name.exclude // [])}},
+     rules:($have + [$want[] | select(.type as $t | ($have | map(.type) | index($t)) == null)]),
+     bypass_actors:([$by[] | {actor_id, actor_type, bypass_mode}] + (if any($by[]; .actor_type == "Integration" and .actor_id == $app) then [] else [{actor_id:$app, actor_type:"Integration", bypass_mode:"always"}] end))}' <<< "$current") ||
+  fail "the tag ruleset's JSON couldn't be built from what GitHub returned. Report this: it is a bug in release/setup-github.sh, or GitHub's answer changed."
+if [ -z "$tid" ]; then
+  step "creating the $TAG_RULESET ruleset"
+  try gh api -X POST "repos/$REPO/rulesets" --input - <<< "$body" > /dev/null
+elif jq -e --argjson b "$body" '{enforcement, conditions, rules, bypass_actors: [.bypass_actors[] | {actor_id, actor_type, bypass_mode}]} == ($b | {enforcement, conditions, rules, bypass_actors})' <<< "$current" > /dev/null; then
+  echo "the $TAG_RULESET ruleset is set already"
+else
+  step "updating the $TAG_RULESET ruleset $tid: GitHub Actions ($app) may make v* tags, beside what it had"
+  try gh api -X PUT "repos/$REPO/rulesets/$tid" --input - <<< "$body" > /dev/null
+fi
+echo "set v* tags: made, moved or deleted only by admins and GitHub Actions"
 step "making the workflows' default token read-only"
 try gh api -X PUT "repos/$REPO/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false > /dev/null
 echo "set workflow tokens: read-only unless a workflow asks for more"

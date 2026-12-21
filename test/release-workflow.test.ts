@@ -1,14 +1,16 @@
 // The workflows' safety rules, read from the files themselves (a public repo's Actions): every action pinned by
 // commit SHA, the token's rights given per job, no pull_request_target, no ${{ }} in a script, and the release's
-// secrets read only by its release job, in the release environment, and only through a step's env.
+// secrets read only by its release job, in the release environment, and only through a step's env; release-on-merge
+// passes them to it by name and reads none itself.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const REPO = join(import.meta.dir, "..");
 type Step = { uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; if?: string };
-type Job = { environment?: string | { name: string }; permissions?: Record<string, string>; steps?: Step[]; needs?: string; if?: string };
-type Workflow = { on: Record<string, unknown>; permissions?: unknown; jobs: Record<string, Job> };
+type Job = { environment?: string | { name: string }; permissions?: Record<string, string>; steps?: Step[]; needs?: string | string[]; if?: string; uses?: string; with?: Record<string, string>; secrets?: Record<string, string>; outputs?: Record<string, string> };
+type Workflow = { on: Record<string, unknown>; permissions?: unknown; concurrency?: unknown; jobs: Record<string, Job> };
+const SECRETS = ["DEVELOPER_ID_P12", "DEVELOPER_ID_P12_PASSWORD", "NOTARY_KEY", "NOTARY_KEY_ID", "NOTARY_ISSUER", "DEVELOPER_ID_PROFILE"];
 const read = (f: string) => readFileSync(join(REPO, f), "utf8");
 const flows = readdirSync(join(REPO, ".github/workflows")).map((f) => ({ f: `.github/workflows/${f}`, text: read(`.github/workflows/${f}`) }));
 const parse = (text: string) => Bun.YAML.parse(text) as Workflow;
@@ -57,7 +59,12 @@ describe("every workflow", () => {
             expect({ f, job: name, k, allowed }).toEqual({ f, job: name, k, allowed: true });
           }
         }
-        const jobText = JSON.stringify({ ...j, steps: (j.steps ?? []).map((s) => ({ ...s, env: undefined })) });
+        // release-on-merge's call of release.yml passes the release's secrets by name, each as itself, and nothing else.
+        if (f.endsWith("release-on-merge.yml") && name === "release") {
+          expect(j.uses).toBe("./.github/workflows/release.yml");
+          expect(j.secrets).toEqual(Object.fromEntries(SECRETS.map((k) => [k, `\${{ secrets.${k} }}`])));
+        }
+        const jobText = JSON.stringify({ ...j, secrets: f.endsWith("release-on-merge.yml") && name === "release" ? undefined : j.secrets, steps: (j.steps ?? []).map((s) => ({ ...s, env: undefined })) });
         expect({ f, job: name, outside: jobText.includes("secrets.") }).toEqual({ f, job: name, outside: false });
       }
     }
@@ -69,9 +76,14 @@ describe("the release workflow", () => {
   const steps = w.jobs.release!.steps!;
   const named = (part: string) => steps.find((s) => (s as { name?: string }).name?.includes(part))!;
 
-  test("runs only from a v* tag, one at a time, in the release environment, with only what it writes", () => {
-    expect(w.on).toEqual({ push: { tags: ["v*"] } });
+  test("runs only when release-on-merge calls it with the tag, in the release environment, with only what it writes", () => {
+    const call = w.on.workflow_call as { inputs: Record<string, { required: boolean; type: string }>; secrets: Record<string, { required: boolean }> };
+    expect(Object.keys(w.on)).toEqual(["workflow_call"]);
+    expect(call.inputs).toEqual({ tag: expect.objectContaining({ required: true, type: "string" }) });
+    expect(Object.keys(call.secrets)).toEqual(SECRETS);
     expect(Object.keys(w.jobs)).toEqual(["release"]);
+    expect(steps[0]!.with!.ref).toBe("refs/tags/${{ inputs.tag }}");
+    expect(named("its tag is on main").run).toContain('git merge-base --is-ancestor "$SHA" FETCH_HEAD');
     expect(w.jobs.release!.environment).toBe("release");
     expect(w.jobs.release!.permissions).toEqual({ contents: "write", "pull-requests": "read" });
   });
@@ -107,6 +119,38 @@ describe("the release workflow", () => {
     expect(go.run).toContain('go/stage0-proof.sh "$dir/taskbox" --notarize');
     expect(go.run).not.toContain("RUNNER_TEMP/out");
     expect(go.run).not.toMatch(/\bgh\b/);
+  });
+});
+
+describe("release-on-merge", () => {
+  const w = parse(read(".github/workflows/release-on-merge.yml"));
+
+  test("runs when CI ends on main, or by hand with dry_run on by default, one at a time", () => {
+    expect(w.on).toEqual({ workflow_run: { workflows: ["ci"], types: ["completed"], branches: ["main"] }, workflow_dispatch: { inputs: { dry_run: expect.objectContaining({ type: "boolean", default: true }) } } });
+    expect(w.concurrency).toEqual({ group: "release", "cancel-in-progress": false });
+    expect(parse(read(".github/workflows/ci.yml")).jobs).toBeDefined();
+    expect(read(".github/workflows/ci.yml")).toContain("\nname: ci\n");
+  });
+
+  test("decides only for a push to main of this repo that passed CI, read-only", () => {
+    const d = w.jobs.decide!;
+    for (const part of ["github.event.workflow_run.head_branch == 'main'", "github.event.workflow_run.event == 'push'", "github.event.workflow_run.head_repository.full_name == github.repository", "github.event.workflow_run.conclusion == 'success'"]) expect(d.if).toContain(part);
+    expect(d.permissions).toEqual({ contents: "read", checks: "read", actions: "read" });
+    const gate = d.steps!.find((s) => s.run === "bun release/gate.ts")!;
+    expect(gate.env!.RUN_HEAD_SHA).toBe("${{ github.event.workflow_run.head_sha }}");
+    expect(gate.env!.DRY_RUN).toBe("${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}");
+  });
+
+  test("only the tag job writes, and only once a tag is decided; the build runs after it, from that tag", () => {
+    expect(w.jobs.tag!.permissions).toEqual({ contents: "write" });
+    expect(w.jobs.tag!.needs).toBe("decide");
+    expect(w.jobs.tag!.if).toBe("needs.decide.outputs.tag != ''");
+    expect(w.jobs.tag!.steps!.map((s) => s.uses).filter(Boolean)).toEqual([]);
+    expect(w.jobs.tag!.steps![0]!.run).toContain('gh api -X POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA"');
+    expect(w.jobs.release!.needs).toEqual(["decide", "tag"]);
+    expect(w.jobs.release!.with).toEqual({ tag: "${{ needs.decide.outputs.tag }}" });
+    expect(w.jobs.release!.permissions).toEqual({ contents: "write", "pull-requests": "read" });
+    expect(Object.keys(w.jobs)).toEqual(["decide", "tag", "release"]);
   });
 });
 

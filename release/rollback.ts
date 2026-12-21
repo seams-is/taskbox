@@ -9,14 +9,14 @@
 //      hasn't installed VERSION never will.
 //   2. rolled forward. A Mac that installed VERSION keeps it until a newer version. This opens a PR, from main, that
 //      reverts each change VERSION brought since the release before it and sets the next version. Merge it once CI
-//      passes, then release it as any other: bun release/tag.ts NEXT, bun release/publish.ts NEXT.
+//      passes, which tags NEXT and builds its draft (release-on-merge.yml), then bun release/publish.ts NEXT.
 // --dry-run reads and checks everything and says what it would do, and changes nothing.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bundleVersion, FEED, feedSignedBy, itemsOf, pinnedKey, REPO } from "./appcast.ts";
+import { bundleVersion, compare, FEED, feedSignedBy, itemsOf, pinnedKey, REPO } from "./appcast.ts";
 import { byHand, CHANNEL, channelKeyProblem, putFeed } from "./channel.ts";
 import { confirm, type Run, spawn, Stop, tempWork } from "./publish.ts";
-import { ghOut, versionAt } from "./tag.ts";
+import { versionAt } from "./gate.ts";
 import { guardClone } from "./clone.ts";
 
 export interface Deps {
@@ -31,14 +31,13 @@ export interface Deps {
   ask(q: string): Promise<string | undefined>;
 }
 
-const VERSION = /^v?((0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-rc\.[1-9][0-9]{0,3})?)$/;
-const numeric = (v: string) => bundleVersion(v).split(".").map(Number);
-export function compare(a: string, b: string): number {
-  const x = numeric(a);
-  const y = numeric(b);
-  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
-  return 0;
+const lastLine = (r: Run) => (r.stderr.trim() || r.stdout.trim()).split("\n").pop()?.slice(0, 200) || `exit ${r.code}`;
+async function ghOut(d: Pick<Deps, "gh">, args: string[], what: string): Promise<string> {
+  const r = await d.gh(args);
+  if (r.code !== 0) throw new Stop(`${what} (${lastLine(r)}). Check gh is logged in with access to ${REPO} (gh auth status), then run this again.`);
+  return r.stdout.trim();
 }
+const VERSION = /^v?((0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})(-rc\.[1-9][0-9]{0,3})?)$/;
 // The version after VERSION that no tag has: the next candidate of a candidate, the next patch of a release.
 export function nextVersion(version: string, taken: Set<string>): string {
   let v = version;
@@ -172,7 +171,7 @@ async function forward(d: Deps, version: string, p: Plan): Promise<void> {
   const body = [`Rolls ${version} back: reverts what v${version} brought since v${p.good.version}, and sets the version to ${p.next}.`, "", ...p.changes.map((c) => `- ${c.sha.slice(0, 7)} ${c.subject}`), "", `From \`bun release/rollback.ts ${version}\`. ${p.tag} is a draft again and the feed serves v${p.good.version}'s.`].join("\n");
   const url = await ghOut(d, ["pr", "create", "--repo", REPO, "--base", "main", "--head", branch, "--title", `release: ${p.next}, rolling ${version} back to ${p.good.version}`, "--body", body], "the PR couldn't be opened");
   d.out(`  PR: ${url}`);
-  d.out(`Next: merge it once CI passes, then in Terminal: bun release/tag.ts ${p.next}, then bun release/publish.ts ${p.next}. Macs on ${version} take ${p.next} by themselves.`);
+  d.out(`Next: merge it once CI passes, which tags ${p.next} and builds its draft, then in Terminal: bun release/publish.ts ${p.next}. Macs on ${version} take ${p.next} by themselves.`);
 }
 
 export async function rollback(d: Deps, version: string, dryRun: boolean): Promise<number> {

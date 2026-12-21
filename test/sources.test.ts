@@ -79,7 +79,7 @@ describe("docs", () => {
   });
   test("docs/develop.md gives a command for each workflow", () => {
     const d = read("docs/develop.md");
-    for (const c of ["scripts/check.sh", "app/build.sh", "bun release/setup.ts", "bun release/tag.ts", "bun release/publish.ts", "bun release/rollback.ts", "scripts/clean.sh", "bun scripts/pin-images.ts"]) expect({ c, in: d.includes(c) }).toEqual({ c, in: true });
+    for (const c of ["scripts/check.sh", "app/build.sh", "bun release/setup.ts", "release-on-merge.yml", "bun release/publish.ts", "bun release/rollback.ts", "scripts/clean.sh", "bun scripts/pin-images.ts"]) expect({ c, in: d.includes(c) }).toEqual({ c, in: true });
   });
 });
 

@@ -20,6 +20,13 @@ export function bundleVersion(version: string): string {
   if (!m) throw new Error(`${version} isn't X.Y.Z or X.Y.Z-rc.N`);
   return `${m[1]}.${m[2]}.${m[3]}.${m[4] ?? "10000"}`;
 }
+// Release versions in order: below zero when a is older than b.
+export function compare(a: string, b: string): number {
+  const x = bundleVersion(a).split(".").map(Number);
+  const y = bundleVersion(b).split(".").map(Number);
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
+  return 0;
+}
 
 // sign_update's line for an archive: sparkle:edSignature="BASE64" length="BYTES".
 export function parseSignature(line: string): { edSignature: string; length: number } {
