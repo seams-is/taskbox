@@ -36,7 +36,7 @@ while ! printf '%s' "$MAC" | /usr/bin/grep -q -E '^[A-Za-z0-9][A-Za-z0-9._-]*$';
 done
 /bin/mkdir -p "$(dirname "$SETTINGS")"
 printf "MAC='%s'\n" "$MAC" > "$SETTINGS"
-IMAGE=$(/usr/bin/plutil -extract images.macos.image raw -o - "$REPO/versions.json")
+IMAGE=$(/usr/bin/plutil -extract selftestImage.image raw -o - "$REPO/versions.json")
 
 LOG_DIR="$HOME/Library/Logs/taskbox-selftest/v$VERSION-$(/bin/date +%Y%m%d-%H%M%S)"
 /bin/mkdir -p "$LOG_DIR"

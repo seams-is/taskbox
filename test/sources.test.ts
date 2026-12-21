@@ -14,8 +14,9 @@ const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
 const tracked = [...new Bun.Glob("**/*").scanSync({ cwd: ROOT, dot: true })].filter((f) => !/(^|\/)(node_modules|\.git|build|build\.noindex|\.build)(\/|$)/.test(f)).sort();
 test("the tree is read", () => expect(tracked).toContain("versions.json"));
 type Pin = { version?: string; url?: string; sha256?: string };
-const versions = JSON.parse(read("versions.json")) as { images: Record<string, { tag: string; image: string }> } & Record<string, unknown>;
-const pins = Object.entries(versions).filter(([k]) => k !== "images") as [string, Pin][];
+type Image = { tag: string; image: string };
+const versions = JSON.parse(read("versions.json")) as { images: Record<string, Image>; selftestImage: Image } & Record<string, unknown>;
+const pins = Object.entries(versions).filter(([k]) => k !== "images" && k !== "selftestImage") as [string, Pin][];
 const pin = (name: string) => versions[name] as Pin | undefined;
 // Files that may name pins: tests and their fixtures quote them, versions.json is where they live, the lockfile is bun's.
 const code = tracked.filter((f) => !/^(test\/|versions\.json$|bun\.lock$|THIRD_PARTY_NOTICES\.md$)/.test(f) && /\.(ts|sh|swift|yml|yaml|json|plist|md)$/.test(f));
@@ -25,7 +26,7 @@ describe("pins", () => {
     for (const [name, p] of pins) {
       expect({ name, url: /^https:\/\//.test(p.url ?? ""), sha: /^[0-9a-f]{64}$/.test(p.sha256 ?? "") }).toEqual({ name, url: true, sha: true });
     }
-    for (const [name, i] of Object.entries(versions.images)) expect({ name, ok: /@sha256:[0-9a-f]{64}$/.test(i.image) && i.image.startsWith(i.tag.replace(/:[^:/]+$/, "@")) }).toEqual({ name, ok: true });
+    for (const [name, i] of Object.entries({ ...versions.images, selftest: versions.selftestImage })) expect({ name, ok: /@sha256:[0-9a-f]{64}$/.test(i.image) && i.image.startsWith(i.tag.replace(/:[^:/]+$/, "@")) }).toEqual({ name, ok: true });
   });
 
   test("no file but versions.json pins a download or an image", () => {
