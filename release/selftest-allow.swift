@@ -1,14 +1,16 @@
 // What a person does at the VM's screen, for the self-test, in the VM:
-//   selftest-allow switch NAME   allows a background item in Login Items once System Settings shows it. NAME is the
-//                                row's: the developer's name for a signed app. The switch is found by accessibility
-//                                (macOS names it background-switch-NAME), not by its place on the screen.
+//   selftest-allow switch NAME...  allows a background item in Login Items once System Settings shows it. NAME is the
+//                                row's: the developer's name for a signed app on macOS 26, the app's name on macOS 27;
+//                                the first that shows is used. The switch is found by accessibility (macOS names it
+//                                background-switch-NAME), not by its place on the screen.
 //   selftest-allow type          types the line on stdin and Return, as into a password dialog.
 import AppKit
 import ApplicationServices
 
 let verb = CommandLine.arguments.dropFirst().first ?? ""
-let name = CommandLine.arguments.dropFirst(2).first ?? ""
-guard verb == "type" || (verb == "switch" && !name.isEmpty) else { print("usage: selftest-allow switch NAME | type"); exit(2) }
+let names = Array(CommandLine.arguments.dropFirst(2))
+guard verb == "type" || (verb == "switch" && !names.isEmpty) else { print("usage: selftest-allow switch NAME... | type"); exit(2) }
+var name = names.joined(separator: " or ")
 guard AXIsProcessTrusted() else { print("failed: this VM's user may not use accessibility, so nothing can be pressed or typed"); exit(1) }
 if verb == "type" {
   let text = readLine() ?? ""
@@ -31,7 +33,7 @@ func attr(_ e: AXUIElement, _ a: String) -> AnyObject? {
   return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil
 }
 func find(_ e: AXUIElement, _ depth: Int = 0) -> AXUIElement? {
-  if attr(e, kAXIdentifierAttribute) as? String == "background-switch-\(name)", attr(e, kAXSubroleAttribute) as? String == "AXSwitch" { return e }
+  if let id = attr(e, kAXIdentifierAttribute) as? String, let n = names.first(where: { id == "background-switch-\($0)" }), attr(e, kAXSubroleAttribute) as? String == "AXSwitch" { name = n; return e }
   guard depth < 40 else { return nil }
   for k in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { if let f = find(k, depth + 1) { return f } }
   return nil
@@ -54,5 +56,25 @@ for _ in 0..<60 {
   }
   usleep(500_000)
 }
+// What System Settings shows instead: each switch, and each element whose identifier names a switch or a background
+// item, so the log says what to match when macOS renames them.
+func shown(_ e: AXUIElement, _ depth: Int = 0, _ out: inout [String]) {
+  let id = attr(e, kAXIdentifierAttribute) as? String ?? ""
+  let sub = attr(e, kAXSubroleAttribute) as? String ?? ""
+  let role = attr(e, kAXRoleAttribute) as? String ?? ""
+  if sub == "AXSwitch" || role == "AXCheckBox" || id.lowercased().contains("switch") || id.lowercased().contains("background") {
+    out.append("\(role)/\(sub) id=\(id) title=\(attr(e, kAXTitleAttribute) as? String ?? "") description=\(attr(e, kAXDescriptionAttribute) as? String ?? "")")
+  }
+  guard depth < 40 else { return }
+  for k in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { shown(k, depth + 1, &out) }
+}
 print("failed: Login Items shows no switch for \(name) after 30 s")
+if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first {
+  let ax = AXUIElementCreateApplication(app.processIdentifier)
+  var out: [String] = []
+  for w in (attr(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { out.append("window: \(attr(w, kAXTitleAttribute) as? String ?? "")"); shown(w, 0, &out) }
+  print("System Settings shows:\n" + (out.isEmpty ? "no window" : out.joined(separator: "\n")))
+} else {
+  print("System Settings isn't running")
+}
 exit(1)

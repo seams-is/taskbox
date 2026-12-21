@@ -88,11 +88,11 @@ say() { echo "taskbox postinstall: $*"; } # not copy: install.log's tag for this
 # Run as root, always. TASKBOX_POSTINSTALL_TEST=DIR, and only when not root: a made-up Mac in the volume ($3),
 # owned by the test's user, with DIR's stand-ins for dscl and the screen's owner (test/postinstall.test.ts).
 if [ "$(/usr/bin/id -u)" = 0 ]; then
-  OWNER=0 DSCL=/usr/bin/dscl CONSOLE=/dev/console SUDO=/usr/bin/sudo
+  OWNER=0 GROUP=0 DSCL=/usr/bin/dscl CONSOLE=/dev/console SUDO=/usr/bin/sudo
 else
   B=${TASKBOX_POSTINSTALL_TEST:-}
   [ -n "$B" ] || { say "$(c_not_root)"; exit 1; }
-  OWNER=$(/usr/bin/id -u) DSCL=$B/dscl CONSOLE=$B/console SUDO=$B/sudo
+  OWNER=$(/usr/bin/id -u) GROUP=$(/usr/bin/id -g) DSCL=$B/dscl CONSOLE=$B/console SUDO=$B/sudo
 fi
 # --- root's own (the same in the preinstall and Remove's script: test/root-files.test.ts checks)
 # enter DIR: DIR is a real folder (no symlink) that OWNER owns and no one else may write, and the shell is now in
@@ -135,9 +135,10 @@ guid=$(guid_of "$user")
 printf '%s' "$guid" | /usr/bin/grep -q -E "$GUID_RE" || { say "$(c_guid_unread "$user")"; exit 1; }
 case "$user" in *[!A-Za-z0-9_.-]*) say "$(c_name_chars "$user")"; exit 1 ;; esac
 
-# A new file, made here by root (so root's, with the folder's group), then renamed over the old one.
+# A new file, made here, then renamed over the old one. A new file takes its folder's group (admin, for a folder made
+# in /Library/Application Support), so it is given to root and wheel by name.
 tmp=$(/usr/bin/mktemp ./binding.json.XXXXXX) || { say "$(c_cant_write_in "$DIR")"; exit 1; }
-if ! { printf '{"uid":%s,"guid":"%s","name":"%s"}\n' "$uid" "$guid" "$user" > "$tmp" && /bin/chmod 644 "$tmp" && /bin/mv -f "$tmp" binding.json; }; then
+if ! { printf '{"uid":%s,"guid":"%s","name":"%s"}\n' "$uid" "$guid" "$user" > "$tmp" && /usr/sbin/chown "$OWNER:$GROUP" "$tmp" && /bin/chmod 644 "$tmp" && /bin/mv -f "$tmp" binding.json; }; then
   /bin/rm -f "$tmp"
   say "$(c_cant_write "$DIR/binding.json")"
   exit 1
