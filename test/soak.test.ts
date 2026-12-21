@@ -30,10 +30,14 @@ const LEAK = LONG ? 1 : 100;
 // Resident memory is checked only in the long soak. In the short one CI's runner (all test files at once, memory
 // compressed and paged) showed it up 10.7 and 11.6 MB with the heap flat: that is the machine, not the agent.
 const RSS_RISE = LONG ? 10e6 : Infinity;
-// Today a job's start-item comes about 60 ms after its submit in CI (median; 300-500 ms at most), in the same turn:
-// the engine's steps over the 5,000-item model and the saves, with no structuredClone since #214 (67 ms with it).
-// Checked only with TASKBOX_SOAK=1.
-const START_MS = 100;
+// A job's start-item comes in the turn it was submitted (maxTurns 0, always checked), and costs the agent about
+// 40 ms of its own CPU time (median): the engine's steps over the 5,000-item model and the saves. The long soak
+// bounds that CPU time, not the wall-clock wait: on CI's shared runners the wait's median ran 51-292 ms (61-154
+// over the last nine runs) from machine noise alone, while on taskbox's test VM wall-clock and CPU both came to
+// 39-42 ms in six runs; on CI's first run of this check 61 ms of CPU for 62 of wall-clock, and 76 for 98 in the loaded short soak (CPU runs at or under the wait). The limit, 150 ms, is
+// above every CPU median seen on CI and 3.5 times the VM's. A blocked loop or a start that got slower costs CPU and is caught; a busy neighbour
+// is not. The wall-clock wait is still printed. Checked only with TASKBOX_SOAK=1.
+const START_MS = 150;
 
 interface Sample {
   turn: number;
@@ -46,7 +50,7 @@ async function soak(leak: boolean) {
   const p = Bun.spawn([process.execPath, join(import.meta.dir, "soak-rss.ts")], { stdout: "pipe", stderr: "inherit", env });
   const out = (await new Response(p.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
   expect(await p.exited).toBe(0);
-  const last = out.pop() as { started: number; maxTurns: number; ms: number[] };
+  const last = out.pop() as { started: number; maxTurns: number; ms: number[]; cpu: number[] };
   return { samples: out as Sample[], ...last };
 }
 
@@ -87,6 +91,7 @@ test.serial("soak: the agent and five watchers stay flat in memory, and a leak i
   expect(clean.started).toBe(TURNS);
   expect(clean.maxTurns).toBe(0);
   const ms = median(clean.ms);
-  console.log(`soak: a job's start ${ms.toFixed(0)} ms after its submit (median), ${Math.max(...clean.ms).toFixed(0)} ms at most`);
-  if (LONG) expect(ms).toBeLessThan(START_MS);
+  const cpu = median(clean.cpu);
+  console.log(`soak: a job's start ${ms.toFixed(0)} ms after its submit (median), ${Math.max(...clean.ms).toFixed(0)} ms at most; ${cpu.toFixed(0)} ms of the agent's CPU (median)`);
+  if (LONG) expect(cpu).toBeLessThan(START_MS);
 }, LONG ? 900_000 : 120_000);

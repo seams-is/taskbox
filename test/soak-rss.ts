@@ -2,7 +2,7 @@
 // paired Macs, a model at its kept-items cap, five watchers on the real local socket (the menu app's watch, app:
 // true, as app/Sources/Feed.swift asks) reading every line, and a job submitted over the socket and finishing every
 // turn. Every SAMPLE turns it prints its own memory as a JSON line: resident, and the heap after a full collection.
-// Last, a line with how long each job took from submit to its start-item effect. It reads only itself.
+// Last, a line with how long each job took from submit to its start-item effect, in wall-clock and in this process's CPU time. It reads only itself.
 // SOAK_TURNS, SOAK_SAMPLE: how long and how often. SOAK_LEAK=n: each watcher keeps n items of every line, a leak
 // on purpose, so the test sees its check fail.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -26,12 +26,19 @@ const PEER_ITEMS = 500;
 // records don't grow.
 const waitTurns = new Int32Array(TURNS).fill(-1);
 const waitMs = new Float64Array(TURNS);
+const waitCpu = new Float64Array(TURNS);
 let sentTurn = 0;
 let sentAt = 0;
+let sentCpu = 0;
+// This process's own CPU time (user + system), in ms: what the start cost, whatever else the machine was doing.
+const cpuNow = () => {
+  const c = process.cpuUsage();
+  return (c.user + c.system) / 1000;
+};
 class Timed extends FakeExecutor {
   turn = 0;
   override async handle(e: WorkEffect, ctx: ExecutorCtx) {
-    if (e.do === "start-item" && e.id === `soak-${sentTurn}`) (waitTurns[sentTurn - 1] = this.turn - sentTurn), (waitMs[sentTurn - 1] = performance.now() - sentAt);
+    if (e.do === "start-item" && e.id === `soak-${sentTurn}`) (waitTurns[sentTurn - 1] = this.turn - sentTurn), (waitMs[sentTurn - 1] = performance.now() - sentAt), (waitCpu[sentTurn - 1] = cpuNow() - sentCpu);
     return super.handle(e, ctx);
   }
 }
@@ -97,6 +104,7 @@ for (let t = 1; t <= TURNS; t++) {
   const id = `soak-${t}`;
   sentTurn = t;
   sentAt = performance.now();
+  sentCpu = cpuNow();
   const r = await ask(sock, { op: "command", event: { type: "submit", item: { id, kind: "linux", shape: "job", memoryGB: 4 } }, payload: { command: ["true"] } });
   if (!r.ok) throw new Error(`turn ${t}: the submit was refused: ${String(r.why)}`);
   running.push(id);
@@ -112,7 +120,7 @@ for (let t = 1; t <= TURNS; t++) {
   }
 }
 
-console.log(JSON.stringify({ started: waitTurns.filter((n) => n >= 0).length, maxTurns: Math.max(...waitTurns), ms: [...waitMs] }));
+console.log(JSON.stringify({ started: waitTurns.filter((n) => n >= 0).length, maxTurns: Math.max(...waitTurns), ms: [...waitMs], cpu: [...waitCpu] }));
 
 stopped = true;
 server.stop(true);
